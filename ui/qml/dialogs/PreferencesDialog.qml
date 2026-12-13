@@ -151,7 +151,9 @@ Components.DialogWindow {
 
         function setValue(key, newValue) {
             const changed = Object.assign({}, settingsState.pending)
-            if (settingsState.same(newValue, settingsState.bridgeValue(key))) {
+            // Selecting the same unavailable output asks to reopen it.
+            const reopen = key === "audioOutputId" && outputMissing && newValue === outputId
+            if (!reopen && settingsState.same(newValue, settingsState.bridgeValue(key))) {
                 delete changed[key]
             } else {
                 changed[key] = newValue

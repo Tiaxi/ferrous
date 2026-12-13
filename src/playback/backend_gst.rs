@@ -1546,16 +1546,21 @@ impl GstPlaybackRuntime {
     }
 
     fn route_output(&mut self, preference: AudioOutput, devices: Arc<[AudioDevice]>) {
-        let list_changed = devices != self.routing.devices;
+        // The UI may have seen a failed target as unavailable. A fresh
+        // selection or provider update restores the full list.
+        let refresh = devices != self.routing.devices || preference != self.routing.preference;
         let (changed, pause) = self.routing.update(preference, devices);
-        if list_changed {
+        if refresh || changed {
             let _ = self
                 .event_tx
                 .send(PlaybackEvent::AudioDevices(self.routing.devices.clone()));
         }
-        if !changed {
-            return;
+        if changed {
+            self.reopen_output(pause);
         }
+    }
+
+    fn reopen_output(&mut self, pause: bool) {
         if pause {
             self.pause();
         }
@@ -3267,7 +3272,12 @@ impl GstPlaybackRuntime {
                     .filter(|d| d.id != *target)
                     .cloned()
                     .collect();
-                self.route_output(self.routing.preference.clone(), remaining);
+                // Advertise the fallback without erasing the provider's
+                // list. Selecting the unavailable row again can reopen a
+                // still-connected device after a transient sink failure.
+                self.routing.target = None;
+                let _ = self.event_tx.send(PlaybackEvent::AudioDevices(remaining));
+                self.reopen_output(self.routing.preference.pause_on_disconnect);
                 return;
             }
         }
@@ -11266,6 +11276,36 @@ mod engine_tests {
                 })
                 .collect()
         }
+    }
+
+    #[test]
+    fn a_sink_error_allows_reselecting_a_still_connected_device() {
+        let mut engine = DirectEngine::start();
+        let sink = gst::ElementFactory::make("pulsesink").build().unwrap();
+        engine.runtime.output_sink = Some(sink.clone());
+        let device = AudioDevice::new("usb.1".into(), "DAC".into()).unwrap();
+        let output = AudioOutput {
+            device: Some(device.clone()),
+            ..Default::default()
+        };
+        engine
+            .runtime
+            .route_output(output.clone(), Arc::from([device]));
+        let error = gst::message::Error::builder(gst::ResourceError::OpenWrite, "failed to open")
+            .src(&sink)
+            .build();
+        engine.runtime.handle_bus_message(&error);
+        assert!(sink.property::<Option<String>>("device").is_none());
+        assert!(
+            matches!(engine.events.try_iter().last(), Some(PlaybackEvent::AudioDevices(list)) if list.is_empty())
+        );
+        engine
+            .runtime
+            .apply_command(PlaybackCommand::SetAudioOutput(output));
+        assert_eq!(sink.property::<String>("device"), "usb.1");
+        assert!(
+            matches!(engine.events.try_iter().last(), Some(PlaybackEvent::AudioDevices(list)) if list.len() == 1)
+        );
     }
 
     #[test]

@@ -2846,6 +2846,10 @@ void UiDialogsTest::playbackPageKeepsTheDeviceWhenOutputsChange() {
     QVERIFY(!bridge->property("pauseOnOutputDisconnect").toBool());
     QQuickItem *help = visibleNamed(prefs, QStringLiteral("audioOutputHelp"));
     QVERIFY(help && help->property("text").toString().contains(QStringLiteral("unavailable")));
+    QVERIFY(!dialog->property("modified").toBool());
+    QVERIFY(QMetaObject::invokeMethod(output, "activated", Q_ARG(int, 2)));
+    QVERIFY(dialog->property("modified").toBool());
+    click(prefs, visibleNamed(prefs, QStringLiteral("preferencesApplyButton")));
     QVERIFY(bridge->setProperty("audioDevices", QVariantList{other, dac}));
     QTRY_COMPARE(output->property("currentIndex").toInt(), 1);
     QVERIFY(help->property("text").toString().contains(QStringLiteral("desktop")));

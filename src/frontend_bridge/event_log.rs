@@ -36,6 +36,12 @@ const DEBUG_COMMAND_MAX_CHARS: usize = 400;
 
 /// `cmd` as `FERROUS_LOG=debug` logs it.
 pub(super) fn debug_command_line(cmd: &BridgeCommand) -> String {
+    if matches!(
+        cmd,
+        BridgeCommand::Settings(super::BridgeSettingsCommand::SetAudioOutput(_))
+    ) {
+        return "Command: Settings(SetAudioOutput)".into();
+    }
     let mut line = format!("Command: {cmd:?}");
     if let Some((cut, _)) = line.char_indices().nth(DEBUG_COMMAND_MAX_CHARS) {
         line.truncate(cut);
@@ -153,6 +159,18 @@ mod tests {
         assert!(line.contains("rustc "), "{line}");
         let config = crate::paths::config_dir().expect("a config directory");
         assert!(line.contains(&quoted_path(&config)), "{line}");
+    }
+
+    #[test]
+    fn debug_commands_leave_out_device_identifiers() {
+        let output = crate::playback::AudioOutput {
+            device: crate::playback::AudioDevice::new("serial.123".into(), "Private DAC".into()),
+            ..Default::default()
+        };
+        let line = debug_command_line(&BridgeCommand::Settings(
+            super::super::BridgeSettingsCommand::SetAudioOutput(output),
+        ));
+        assert_eq!(line, "Command: Settings(SetAudioOutput)");
     }
 
     #[test]
