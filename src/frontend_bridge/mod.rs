@@ -23,8 +23,8 @@ use crate::library::{
 };
 use crate::metadata::{MetadataEvent, MetadataService, TrackMetadata};
 use crate::playback::{
-    PathRenames, PlaybackCommand, PlaybackEngine, PlaybackEvent, PlaybackSnapshot, PlaybackState,
-    RepeatMode, ReplayGainSettings,
+    AudioDevice, AudioOutput, PathRenames, PlaybackCommand, PlaybackEngine, PlaybackEvent,
+    PlaybackSnapshot, PlaybackState, RepeatMode, ReplayGainSettings,
 };
 use crate::save_cause::{SaveCause, SaveProblem};
 use crate::worker_thread::{spawn_joinable, JoinableThread};
@@ -376,6 +376,7 @@ pub enum BridgeSettingsCommand {
     LoadFromDisk,
     SaveToDisk,
     SetVolume(f32),
+    SetAudioOutput(AudioOutput),
     /// How `ReplayGain` levels playback, which the engine applies from the
     /// next buffer it plays.
     SetReplayGain(ReplayGainSettings),
@@ -605,6 +606,7 @@ pub struct BridgeSearchResultRow {
 
 #[derive(Debug, Clone)]
 pub struct BridgeSnapshot {
+    pub audio_devices: Arc<[AudioDevice]>,
     pub playback: PlaybackSnapshot,
     /// Advances whenever a play starts, also when the same file plays
     /// again or a stopped track plays again.
@@ -801,6 +803,7 @@ pub struct BridgeIntegrationSettings {
 
 #[derive(Debug, Clone)]
 pub struct BridgeSettings {
+    pub audio_output: AudioOutput,
     /// Volume level on the cubic scale; see [`crate::playback::volume_level_to_gain`].
     pub volume: f32,
     pub replay_gain: ReplayGainSettings,
@@ -837,6 +840,7 @@ impl Default for BridgeSettings {
             || std::env::var_os("FERROUS_PROFILE").is_some();
         Self {
             volume: 1.0,
+            audio_output: AudioOutput::default(),
             replay_gain: ReplayGainSettings::default(),
             show_replay_gain_in_status_bar: true,
             fft_size: 8192,
@@ -883,6 +887,7 @@ impl Default for BridgeSettings {
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct BridgeState {
+    audio_devices: Arc<[AudioDevice]>,
     queue_detail_generation: u64,
     queue_detail_validation_requested: bool,
     playback: PlaybackSnapshot,
@@ -1138,6 +1143,7 @@ impl BridgeState {
             Vec::new()
         };
         BridgeSnapshot {
+            audio_devices: self.audio_devices.clone(),
             // The marks the engine reported, carried across the edits the
             // bridge made since, so they fit the rows the snapshot carries.
             playback: PlaybackSnapshot {
@@ -3343,6 +3349,9 @@ fn restore_initial_bridge_state(
     let volume = state.settings.volume;
     state.playback.volume = volume;
     commands::command_volume(state, playback, volume);
+    playback.command(PlaybackCommand::SetAudioOutput(
+        state.settings.audio_output.clone(),
+    ));
     playback.command(PlaybackCommand::SetReplayGain(state.settings.replay_gain));
     // Display mode first so self.display_mode is correct before
     // SetFftSize / SetSpectrogramViewMode restart the session.
@@ -10158,6 +10167,54 @@ mod tests {
         runtime.handle_wake(BridgeLoopWake::Tick, &event_tx);
         assert_eq!(runtime.state.settings.volume, 0.0);
         assert!(runtime.flags.settings_dirty);
+    }
+
+    #[test]
+    fn audio_output_is_restored_and_an_unplug_does_not_replace_the_preference() {
+        let _guard = test_guard();
+        let dac = AudioDevice::new("usb.2".into(), "USB DAC".into()).unwrap();
+        let output = AudioOutput {
+            device: Some(dac.clone()),
+            pause_on_disconnect: false,
+        };
+        let (engine_tx, engine_rx) = unbounded();
+        let playback = PlaybackEngine::from_command_sender(engine_tx);
+        let (analysis, _rx) = AnalysisEngine::new_with_spectrogram_output(None);
+        let mut options = BridgeRuntimeOptions {
+            settings: Some(BridgeSettings {
+                audio_output: output.clone(),
+                ..BridgeSettings::default()
+            }),
+            ..BridgeRuntimeOptions::default()
+        };
+        let (state, _lastfm, _events) =
+            prepare_initial_bridge_state(&mut options, &analysis, &playback);
+        assert!(engine_rx.try_iter().any(
+            |cmd| matches!(cmd, PlaybackCommand::SetAudioOutput(ref pref) if pref == &output)
+        ));
+        let mut runtime = BridgeLoopRuntime::new(BridgeRuntimeOptions::default(), None);
+        cut_off_workers(&mut runtime, &[]);
+        runtime.playback = playback;
+        runtime.state = state;
+        let (tx, rx) = event_channel();
+        for devices in [Arc::<[AudioDevice]>::from([dac]), Arc::default()] {
+            runtime.handle_wake(
+                BridgeLoopWake::Playback(PlaybackEvent::AudioDevices(devices.clone())),
+                &tx,
+            );
+            let snapshot = emitted_snapshots(&rx).pop().unwrap();
+            assert_eq!(snapshot.audio_devices, devices);
+            assert_eq!(snapshot.settings.audio_output, output);
+        }
+        runtime.flags.settings_dirty = false;
+        runtime.handle_wake(
+            BridgeLoopWake::Command(BridgeCommand::Settings(
+                BridgeSettingsCommand::SetAudioOutput(AudioOutput::default()),
+            )),
+            &tx,
+        );
+        assert!(runtime.flags.settings_dirty);
+        assert!(engine_rx.try_iter().any(|cmd| matches!(cmd, PlaybackCommand::SetAudioOutput(pref) if pref == AudioOutput::default())));
     }
 
     #[test]

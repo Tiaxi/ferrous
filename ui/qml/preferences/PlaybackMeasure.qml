@@ -50,6 +50,24 @@ Preferences.PageMeasure {
     }
 
     Preferences.MeasureRow {
+        Kirigami.FormData.label: I18n.i18nc("@label:listbox", "Audio output:")
+        Layout.preferredWidth: root.comboWidth
+        Layout.fillWidth: true
+        implicitHeight: showComboBox.implicitHeight
+    }
+
+    Preferences.MeasureCheckBox {
+        text: I18n.i18nc("@option:check", "Pause when the selected device disconnects")
+    }
+
+    Components.FormHelpText {
+        objectName: "audioOutputHelp"
+        uiPalette: root.uiPalette
+        endsGroup: true
+        text: root.settings.outputHelp
+    }
+
+    Preferences.MeasureRow {
         readonly property real listReach: modeComboBox.listReach
         Kirigami.FormData.label: I18n.i18nc("@label:listbox", "ReplayGain:")
         Layout.preferredWidth: root.comboWidth

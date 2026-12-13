@@ -288,10 +288,9 @@ impl SavedSettings {
     }
 }
 
-/// Settings keys whose values the log leaves out: the Last.fm account is
-/// the user's own. Secrets are never in the settings file; the session key
-/// is in the keyring.
-const UNLOGGED_SETTINGS_VALUES: &[&str] = &["lastfm_username"];
+/// Account names and output device identifiers (which can include serial
+/// numbers or hardware addresses) stay out of diagnostics.
+const UNLOGGED_SETTINGS_VALUES: &[&str] = &["lastfm_username", "audio_output"];
 
 /// Settings keys the log leaves out: `volume` repeats `volume_cubic`, as
 /// the gain older builds read.
@@ -368,13 +367,13 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_line_leaves_out_the_lastfm_account() {
+    fn the_settings_line_leaves_out_account_and_device_names() {
         let before = "lastfm_username=\nlog_scale=0\n";
-        let after = "lastfm_username=fixture-listener\nlog_scale=1\nunknown_key=7\n";
+        let after = "lastfm_username=fixture-listener\naudio_output=personal-device\nlog_scale=1\nunknown_key=7\n";
         let line = settings_change_line(before, after).expect("a change");
         assert_eq!(
             line,
-            "Settings changed: lastfm_username (changed), log_scale=1, unknown_key=7."
+            "Settings changed: lastfm_username (changed), audio_output (changed), log_scale=1, unknown_key=7."
         );
         assert!(!line.contains("fixture-listener"));
         assert_eq!(settings_change_line(after, after), None);

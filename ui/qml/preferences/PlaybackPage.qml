@@ -8,7 +8,7 @@ import FerrousUi 1.0
 import "../components" as Components
 import "." as Preferences
 
-// The Playback page: ReplayGain, which plays tracks at a similar loudness
+// Audio output and ReplayGain, which plays tracks at a similar loudness
 // from the gain tags in their files. Its other settings mean nothing while
 // it is off, so they are disabled then, as General's title strip is for a
 // viewer in the window, and the help under them stays readable: three
@@ -27,6 +27,61 @@ Preferences.PreferencesPage {
     // its own there, two ragged widths in one column).
     readonly property real comboWidth: Math.ceil(Math.max(Kirigami.Units.gridUnit * 11,
         modeComboBox.implicitWidth, showComboBox.implicitWidth))
+
+    Components.DialogComboBox {
+        id: outputBox
+        objectName: "audioOutputComboBox"
+        Kirigami.FormData.label: I18n.i18nc("@label:listbox", "Audio output:")
+        uiPalette: root.uiPalette
+        Layout.preferredWidth: root.comboWidth
+        Layout.fillWidth: true
+        textRole: "label"
+        model: {
+            const devices = root.settings.audioDevices
+            const rows = [{ id: "", name: "", label: I18n.i18nc("@item:inlistbox audio output", "System default") }]
+            for (const device of devices) {
+                const duplicate = devices.some(other => other.name === device.name && other.id !== device.id)
+                const label = duplicate
+                    ? I18n.i18nc("@item:inlistbox %1 device name, %2 identifier", "%1 (%2)", device.name, device.id)
+                    : device.name
+                rows.push({ id: device.id, name: device.name, label: label })
+            }
+            if (root.settings.outputMissing) {
+                const name = root.settings.outputName
+                rows.push({ id: root.settings.outputId, name: name,
+                    label: I18n.i18nc("@item:inlistbox audio output", "%1 (unavailable)", name) })
+            }
+            return rows
+        }
+        // Resolve against the installed model. The combo box resets its
+        // index as it takes a new model, even if the same ID is present.
+        currentIndex: model.findIndex(device => device.id === root.settings.outputId)
+        onActivated: function(index) {
+            const device = model[index]
+            root.settings.pendingOutputName = device.name
+            root.settings.setValue("audioOutputId", device.id)
+        }
+        Components.PlainToolTip {
+            visible: outputBox.hovered && !outputBox.popup.visible
+            message: outputBox.displayText
+            delay: Kirigami.Units.toolTipDelay
+        }
+    }
+
+    CheckBox {
+        objectName: "pauseOnOutputDisconnectCheckBox"
+        text: I18n.i18nc("@option:check", "Pause when the selected device disconnects")
+        enabled: root.settings.outputId !== ""
+        checked: root.settings.value("pauseOnOutputDisconnect")
+        onToggled: root.settings.setValue("pauseOnOutputDisconnect", checked)
+    }
+
+    Components.FormHelpText {
+        objectName: "audioOutputHelp"
+        uiPalette: root.uiPalette
+        endsGroup: true
+        text: root.settings.outputHelp
+    }
 
     // Each mode says what it does in the open list, which covers the help
     // under the box (the modes' rules were there, hidden while choosing).

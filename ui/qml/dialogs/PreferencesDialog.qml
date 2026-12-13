@@ -79,7 +79,8 @@ Components.DialogWindow {
         objectName: "preferencesSettings"
 
         // The settings of the dialog, by the bridge's property name; each
-        // has a setter named "set" and the name with a capital. Changes
+        // has a setter named "set" and the name with a capital, except
+        // for the two audio output settings sent together. Changes
         // wait in `pending` until they are applied.
         readonly property var keys: [
             "libraryWatchEnabled", "librarySortMode",
@@ -91,10 +92,27 @@ Components.DialogWindow {
             "showLevelMeter", "stretchShortTracks",
             "lastFmScrobblingEnabled", "lastFmSendScrobblesAtPlayEnd", "lastFmNowPlayingShortTracks",
             "lastFmShowScrobbleProgress",
-            "systemMediaControlsEnabled",
+            "systemMediaControlsEnabled", "audioOutputId", "pauseOnOutputDisconnect",
             "replayGainMode", "replayGainPreampDb", "replayGainUntaggedDb", "showReplayGainInStatusBar"
         ]
         property var pending: ({})
+        // Keep the label too if the device disappears before Apply.
+        property string pendingOutputName: ""
+        readonly property string outputId: value("audioOutputId") || ""
+        readonly property string outputName: pending.hasOwnProperty("audioOutputId")
+            ? pendingOutputName : (root.uiBridge.audioOutputName || "")
+        readonly property var audioDevices: root.uiBridge.audioDevices || []
+        readonly property bool outputMissing: outputId !== ""
+            && !audioDevices.some(device => device.id === outputId)
+        readonly property string outputHelp: {
+            if (outputMissing) {
+                return I18n.i18nc("@info", "The selected device is unavailable. Ferrous uses the system default.")
+            }
+            if (outputId && !value("pauseOnOutputDisconnect")) {
+                return I18n.i18nc("@info", "Your desktop may still pause playback when the device disconnects.")
+            }
+            return I18n.i18nc("@info", "This choice affects only Ferrous.")
+        }
         readonly property bool modified: Object.keys(settingsState.pending).length > 0
         // The values of a new install, from the bridge.
         readonly property var defaults: root.uiBridge.settingDefaults
@@ -133,7 +151,9 @@ Components.DialogWindow {
 
         function setValue(key, newValue) {
             const changed = Object.assign({}, settingsState.pending)
-            if (settingsState.same(newValue, settingsState.bridgeValue(key))) {
+            // Selecting the same unavailable output asks to reopen it.
+            const reopen = key === "audioOutputId" && outputMissing && newValue === outputId
+            if (!reopen && settingsState.same(newValue, settingsState.bridgeValue(key))) {
                 delete changed[key]
             } else {
                 changed[key] = newValue
@@ -143,10 +163,17 @@ Components.DialogWindow {
 
         function apply() {
             const changes = settingsState.pending
+            // The device and policy take effect together.
+            if (changes.hasOwnProperty("audioOutputId") || changes.hasOwnProperty("pauseOnOutputDisconnect")) {
+                root.uiBridge.setAudioOutput(outputId, outputId ? outputName : "", value("pauseOnOutputDisconnect"))
+            }
             // Cleared first: the bridge takes each value at once, so the
             // controls go on showing it.
             settingsState.pending = ({})
             for (const key in changes) {
+                if (key === "audioOutputId" || key === "pauseOnOutputDisconnect") {
+                    continue
+                }
                 const setter = "set" + key.charAt(0).toUpperCase() + key.slice(1)
                 root.uiBridge[setter](changes[key])
             }

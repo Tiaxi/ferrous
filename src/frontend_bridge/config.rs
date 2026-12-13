@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -679,6 +680,7 @@ pub(super) fn parse_settings_text(settings: &mut BridgeSettings, text: &str) {
         settings.display.show_level_meter = true;
     }
     settings.unknown_lines.clear();
+    settings.audio_output = crate::playback::AudioOutput::default();
     // The file has every changed shortcut; one it no longer has is the
     // default again.
     settings.keyboard_shortcuts = KeyboardShortcuts::default();
@@ -689,6 +691,14 @@ pub(super) fn parse_settings_text(settings: &mut BridgeSettings, text: &str) {
         let key = k.trim();
         let value = v.trim();
         match key {
+            "audio_output" => {
+                settings.audio_output.device = serde_json::from_str::<(String, String)>(value)
+                    .ok()
+                    .and_then(|(id, name)| crate::playback::AudioDevice::new(id, name));
+            }
+            "pause_on_output_disconnect" => {
+                parse_flag(value, &mut settings.audio_output.pause_on_disconnect);
+            }
             "volume" => legacy_volume_gain = parse_unit_f32(value).or(legacy_volume_gain),
             "volume_cubic" => volume_level = parse_unit_f32(value).or(volume_level),
             "fft_size" => {
@@ -914,6 +924,14 @@ pub(super) fn format_settings_text(settings: &BridgeSettings) -> String {
         settings.replay_gain.untagged_db,
         i32::from(settings.show_replay_gain_in_status_bar),
     );
+    if let Some(device) = &settings.audio_output.device {
+        let _ = writeln!(text, "audio_output={}", json!([device.id, device.name]));
+    }
+    text.push_str(if settings.audio_output.pause_on_disconnect {
+        "pause_on_output_disconnect=1\n"
+    } else {
+        "pause_on_output_disconnect=0\n"
+    });
     super::window_layout::format_settings(&settings.window, &mut text);
     super::queue_columns::format_settings(&settings.queue_columns, &mut text);
     super::keyboard_shortcuts::format_settings(&settings.keyboard_shortcuts, &mut text);
@@ -965,6 +983,18 @@ mod tests {
     }
 
     #[test]
+    fn invalid_or_missing_audio_output_uses_system_default() {
+        let mut settings = BridgeSettings::default();
+        for line in ["", "not-json", r#"["","DAC"]"#, r#"["a\nb","DAC"]"#] {
+            parse_settings_text(&mut settings, &format!("audio_output={line}\n"));
+            assert_eq!(
+                settings.audio_output,
+                crate::playback::AudioOutput::default()
+            );
+        }
+    }
+
+    #[test]
     fn level_meter_setting_roundtrips_both_values() {
         let mut settings = BridgeSettings::default();
         for enabled in [false, true] {
@@ -979,6 +1009,10 @@ mod tests {
     fn settings_roundtrip_text_format() {
         let settings = BridgeSettings {
             volume: 0.42,
+            audio_output: crate::playback::AudioOutput {
+                device: crate::playback::AudioDevice::new("sink.1".into(), "Ääni = USB".into()),
+                pause_on_disconnect: false,
+            },
             replay_gain: crate::playback::ReplayGainSettings {
                 mode: ReplayGainMode::Album,
                 preamp_db: -2.5,
@@ -1049,6 +1083,7 @@ mod tests {
         assert!(!parsed.integrations.lastfm_now_playing_short_tracks);
         assert!(parsed.integrations.lastfm_send_scrobbles_at_play_end);
         assert!(!parsed.library_watch_enabled);
+        assert_eq!(parsed.audio_output, settings.audio_output);
         assert_eq!(parsed.replay_gain, settings.replay_gain);
         assert!(!parsed.show_replay_gain_in_status_bar);
     }

@@ -747,6 +747,7 @@ private slots:
     void enterInATextFieldTakesTheTextNotTheDefaultButton();
     void everyConfigureSettingReachesTheBridge();
     void titleStripSettingIsOnlyForTheWholeScreen();
+    void playbackPageKeepsTheDeviceWhenOutputsChange();
     void playbackPageSetsReplayGainOnOkAndShowsItsSettings();
     void configureLeavesAPageTallerThanTheScreenTwoRowsToScroll_data();
     void configureLeavesAPageTallerThanTheScreenTwoRowsToScroll();
@@ -2816,6 +2817,50 @@ void UiDialogsTest::everyConfigureSettingReachesTheBridge() {
     QCOMPARE(bridge->property("dbRange").toDouble(), 145.0);
 }
 
+void UiDialogsTest::playbackPageKeepsTheDeviceWhenOutputsChange() {
+    DialogsWindow main;
+    QVERIFY(main.window);
+    QObject *bridge = bridgeOf(main.window);
+    const QVariantMap dac{{QStringLiteral("id"), QStringLiteral("usb.1")}, {QStringLiteral("name"), QStringLiteral("DAC")}};
+    const QVariantMap other{{QStringLiteral("id"), QStringLiteral("usb.2")}, {QStringLiteral("name"), QStringLiteral("DAC")}};
+    QVERIFY(bridge->setProperty("audioDevices", QVariantList{dac, other}));
+    QObject *dialog = openPreferences(main.window, kPlaybackPage);
+    QVERIFY(dialog);
+    QQuickWindow *prefs = windowOf(dialog);
+    QQuickItem *output = nullptr;
+    QTRY_VERIFY((output = visibleNamed(prefs, QStringLiteral("audioOutputComboBox"))));
+    QQuickItem *pause = visibleNamed(prefs, QStringLiteral("pauseOnOutputDisconnectCheckBox"));
+    QVERIFY(pause && !pause->isEnabled() && pause->property("checked").toBool());
+    QCOMPARE(output->property("displayText").toString(), QStringLiteral("System default"));
+    QVERIFY(QMetaObject::invokeMethod(output, "activated", Q_ARG(int, 2)));
+    QTRY_COMPARE(output->property("displayText").toString(), QStringLiteral("DAC (usb.2)"));
+    QVERIFY(pause->isEnabled());
+    click(prefs, pause);
+    QVERIFY(!pause->property("checked").toBool());
+    QVERIFY(bridge->property("audioOutputId").toString().isEmpty());
+    // Removing a pending device must not select the row that replaced it.
+    QVERIFY(bridge->setProperty("audioDevices", QVariantList{dac}));
+    QTRY_COMPARE(output->property("displayText").toString(), QStringLiteral("DAC (unavailable)"));
+    click(prefs, visibleNamed(prefs, QStringLiteral("preferencesApplyButton")));
+    QTRY_COMPARE(bridge->property("audioOutputId").toString(), QStringLiteral("usb.2"));
+    QVERIFY(!bridge->property("pauseOnOutputDisconnect").toBool());
+    QQuickItem *help = visibleNamed(prefs, QStringLiteral("audioOutputHelp"));
+    QVERIFY(help && help->property("text").toString().contains(QStringLiteral("unavailable")));
+    QVERIFY(!dialog->property("modified").toBool());
+    QVERIFY(QMetaObject::invokeMethod(output, "activated", Q_ARG(int, 2)));
+    QVERIFY(dialog->property("modified").toBool());
+    click(prefs, visibleNamed(prefs, QStringLiteral("preferencesApplyButton")));
+    QVERIFY(bridge->setProperty("audioDevices", QVariantList{other, dac}));
+    QTRY_COMPARE(output->property("currentIndex").toInt(), 1);
+    QVERIFY(help->property("text").toString().contains(QStringLiteral("desktop")));
+    click(prefs, visibleNamed(prefs, QStringLiteral("preferencesDefaultsButton")));
+    QTRY_COMPARE(output->property("currentIndex").toInt(), 0);
+    QVERIFY(!pause->isEnabled() && pause->property("checked").toBool());
+    QVERIFY(reject(dialog));
+    QCOMPARE(bridge->property("audioOutputId").toString(), QStringLiteral("usb.2"));
+    QVERIFY(!bridge->property("pauseOnOutputDisconnect").toBool());
+}
+
 void UiDialogsTest::playbackPageSetsReplayGainOnOkAndShowsItsSettings() {
     DialogsWindow main;
     QQuickWindow *window = main.window;
@@ -3488,7 +3533,8 @@ void UiDialogsTest::checkConfigureGroupsItsSettingsOnFourPages(QQuickWindow *win
         {kGeneralPage, {QStringLiteral("viewerFullscreenComboBox"), QStringLiteral("showFullscreenTitleStripCheckBox"),
              QStringLiteral("preventDisplaySleepInFullscreenCheckBox"),
              QStringLiteral("systemMediaControlsCheckBox")}},
-        {kPlaybackPage, {QStringLiteral("replayGainModeComboBox"), QStringLiteral("replayGainHelp"),
+        {kPlaybackPage, {QStringLiteral("audioOutputComboBox"), QStringLiteral("pauseOnOutputDisconnectCheckBox"),
+             QStringLiteral("replayGainModeComboBox"), QStringLiteral("replayGainHelp"),
              QStringLiteral("replayGainFallbackSpinBox"), QStringLiteral("replayGainPreampSpinBox"),
              QStringLiteral("replayGainGainsHelp"), QStringLiteral("replayGainShowComboBox")}},
         {kLastFmPage, {QStringLiteral("lastFmScrobblingCheckBox")}},
