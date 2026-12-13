@@ -131,7 +131,9 @@ impl PairProjection {
             .zip(right)
             .zip(&self.weights)
             .enumerate()
-            .skip(1)
+            // DC and the bins below the prism cannot contribute colour.
+            // Letting them win peak hold can hide a later visible trace.
+            .skip_while(|(_, (_, weights))| weights.iter().all(|&weight| weight == 0.))
         {
             let Some((y, power)) = self.point(a, b) else {
                 continue;
@@ -349,8 +351,8 @@ mod tests {
             // Swapping the channels mirrors both pan and phase about zero.
             let a = Complex32::new(2., 0.);
             let b = Complex32::new(1., -1.);
-            let left = [Complex32::default(), a, b];
-            let right = [Complex32::default(), b, a];
+            let left = [Complex32::default(), Complex32::default(), a, b];
+            let right = [Complex32::default(), Complex32::default(), b, a];
             plot.project(&left, &right, 1.);
 
             assert!(plot.row.chunks_exact(5).take(180).any(|p| p[3] > 0.));
@@ -384,6 +386,9 @@ mod tests {
         let mut spectrum = vec![Complex32::default(); 1025];
         // Several weaker treble bins add up in colour while the single
         // louder bass bin still supplies the frequency and dB readout.
+        // Leakage below the prism's lowest frequency cannot supply
+        // a visible peak, even if it is the loudest bin in the window.
+        spectrum[1].re = 100.;
         spectrum[4].re = 10.;
         spectrum[137].re = 5.;
         spectrum[138].re = 5.;

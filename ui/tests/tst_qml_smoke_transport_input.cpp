@@ -6317,6 +6317,25 @@ void TransportInputSmokeTest::spectralPairsFollowTheTrackLayout() {
     QTest::keyClick(window, Qt::Key_4, Qt::ControlModifier);
     QTRY_COMPARE(bridge->property("spectralPlotTag").toInt(), 3 | pair);
     checkOverlays();
+    // In a narrow pane the selectors keep their place below the corner
+    // as it appears. In a viewer a focused selector outlasts the strip.
+    auto *layer = switchPlate->parentItem();
+    QVERIFY(layer->setProperty("pairCorner", QSizeF(layer->width(), switchPlate->height())));
+    const qreal restingTop = sceneRectOf(first).top();
+    {
+        SteppedAnimationDriver animations;
+        QTest::mouseMove(window, sceneRectOf(surface).center().toPoint());
+        (void)animations.step(1000);
+        QCOMPARE(switchPlate->opacity(), 1.);
+        QCOMPARE(sceneRectOf(first).top(), restingTop);
+    }
+    QVERIFY(layer->setProperty("pairCorner", QSizeF(0, 0)));
+    QVERIFY(layer->setProperty("topInset", switchPlate->height()));
+    first->forceActiveFocus();
+    const qreal focusedTop = sceneRectOf(first).top();
+    QVERIFY(layer->setProperty("controlsLevel", 0.));
+    QCOMPARE(sceneRectOf(first).top(), focusedTop);
+
     bridge->setProperty("currentTrackChannels", 1);
     QTRY_VERIFY(!legend->property("enabled").toBool());
     QTRY_COMPARE(viewer->property("shownMode").toInt(), 0);

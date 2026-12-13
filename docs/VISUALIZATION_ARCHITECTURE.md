@@ -92,14 +92,16 @@ Phase and stops at the channel edges in Pan. Each row retains at least
 its original magnitude. When a column covers fewer than two windows,
 the filter gives neighboring rows more weight to keep sparse traces visible.
 
-The peak comparison uses the bin’s power before frequency weighting,
-with the square of the filter weight for neighboring rows. For each row, the window
-with the strongest individual contribution supplies all three color levels
-and the crosshair’s peak and FFT bin. This keeps simultaneous tones mixed
-without turning successive tones white when zoomed out. Qt uses the same
-peak selection when several rows or columns share a pixel. Qt maps each
-color level directly from the selected dB range to brightness. The legend
-samples the same color curves at −12 dBFS.
+Bins at or below 30 Hz have no color and do not compete for the peak.
+The worker splits each bin’s power between its two rows and uses squared
+filter weights for neighboring rows. The strongest contribution selects one
+window for all three colors and the peak readout. This keeps simultaneous
+tones mixed without turning successive tones white when zoomed out.
+
+Qt paints the strongest peak when several rows or columns share a pixel.
+The crosshair uses the rows in that pixel at the pointer’s time. Qt maps
+the selected dB range directly to brightness. The legend samples the
+same color curves at −12 dBFS.
 
 Command 92 selects the plot and ordered pair independently of the ordinary
 channel preference. Pair frames (0xA3) extend the 0xA2 header with that same

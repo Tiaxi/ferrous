@@ -12,6 +12,9 @@ Item {
     required property real topInset
     required property var plot
     required property size corner
+    // Only the label follows the fade. Keep the selectors in place while
+    // the pointer approaches them or a channel popup stays open.
+    required property bool cornerShown
     required property real readoutY
     readonly property bool channelHovered: pair.visible && (first.hovered || second.hovered)
     readonly property rect legendBounds: legend.visible
@@ -87,8 +90,8 @@ Item {
             Caption {
                 objectName: "spectralAxisLabel" + parent.index
                 anchors.right: parent.right
-                anchors.rightMargin: 8 + (parent.index === 0 ? root.corner.width : 0)
-                y: parent.index === 0 ? root.topInset + 4
+                anchors.rightMargin: 8 + (parent.index === 0 && root.cornerShown ? root.corner.width : 0)
+                y: parent.index === 0 ? (root.cornerShown ? root.topInset : 0) + 4
                     : parent.index === 4 ? -height - 4 : -height / 2
                 visible: Math.abs(root.readoutY - (parent.y + y + height / 2)) > height + 6
                     && (parent.index === 2 || root.height / 4 > height + 4)

@@ -420,14 +420,12 @@ Item {
         sourceComponent: Viewers.SpectralPairOverlay {
             controller: root.pairController
             colors: root.plotColors
-            topInset: root.controlsLevel > 0 ? root.topInset : 0
+            topInset: root.topInset
             plot: root.spectrum
-            // A hidden plate still reserves space for the crosshair, but
-            // the axis can return to the edge once the fade is over.
-            corner: (root.controlsInViewer ? root.controlsLevel > 0
-                     : (modeSwitch.visible && modeSwitch.opacity > 0)
-                       || (zoomPlate.visible && zoomPlate.opacity > 0))
-                ? root.pairCorner : Qt.size(0, 0)
+            corner: root.pairCorner
+            cornerShown: root.controlsInViewer ? root.controlsLevel > 0
+                : (modeSwitch.visible && modeSwitch.opacity > 0)
+                  || (zoomPlate.visible && zoomPlate.opacity > 0)
             readoutY: root.plotPointerOn && root.uiBridge.showSpectrogramCrosshair
                 ? root.pointerPosition.y : -100
             controlsLevel: root.controlsLevel
