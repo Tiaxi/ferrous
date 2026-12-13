@@ -234,9 +234,14 @@ bool decodePlaybackSection(const QByteArray &payload, DecodedPlayback *out) {
             || replayGainAuto > ReplayGainChoiceLast || !reader.readU64(&replayGainTrackToken))) {
         return false;
     }
+    quint8 stopAfterCurrent = 0;
+    if (!reader.atEnd() && (!reader.readU8(&stopAfterCurrent) || stopAfterCurrent > 1)) {
+        return false;
+    }
     if (!reader.atEnd()) {
         return false;
     }
+    out->stopAfterCurrent = stopAfterCurrent != 0;
     out->replayGainSource = static_cast<int>(replayGainSource);
     out->replayGainDb = replayGainDb;
     out->replayGainPreampDb = replayGainPreampDb;
@@ -952,6 +957,13 @@ QByteArray encodeCommandU32(quint16 cmdId, quint32 value) {
     payload.reserve(4);
     appendLe<quint32>(payload, value);
     return finalizeCommand(cmdId, payload);
+}
+
+QByteArray encodeCommandStopAfterCurrent(quint64 playSerial, bool enabled) {
+    QByteArray payload;
+    appendLe<quint64>(payload, playSerial);
+    appendLe<quint8>(payload, enabled ? 1 : 0);
+    return finalizeCommand(CmdSetStopAfterCurrent, payload);
 }
 
 QByteArray encodeCommandU64(quint16 cmdId, quint64 value) {

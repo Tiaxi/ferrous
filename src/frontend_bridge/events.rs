@@ -174,6 +174,7 @@ pub(super) fn playback_snapshot_urgency(
         || (previous.volume - next.volume).abs() > f32::EPSILON
         || previous.repeat_mode != next.repeat_mode
         || previous.shuffle_enabled != next.shuffle_enabled
+        || previous.stop_after_current != next.stop_after_current
         || previous.duration != next.duration
         // The UI holds its playhead at a seek target until the engine is
         // done with that seek.

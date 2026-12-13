@@ -945,6 +945,7 @@ private:
     void checkScaleItemIsOffInWaveformMode(QQuickWindow *window);
     void checkLevelMeterIsPartOfThePlot(QQuickWindow *window);
     void checkRepeatRadiosFollowTheBackendAndSetIt(QQuickWindow *window);
+    void checkStopAfterCurrent(QQuickWindow *window);
     void checkEditMenuNamesItsUndoAndRedoAndClearsTheQueue(QQuickWindow *window);
     void checkQueueContextMenuShowsKeysItDoesNotTake(QQuickWindow *window);
     void checkLibraryContextMenuNamesWhatItActsOn(MainWindowFixture &main);
@@ -1054,7 +1055,8 @@ void UiMenusTest::queueAndPlaybackItemsActOnTheBackend() {
     MainWindowFixture main(wideWindow());
     QQuickWindow *window = main.window;
     QVERIFY2(window != nullptr, "Main.qml failed to show");
-    runInTurn({[&] { checkRepeatRadiosFollowTheBackendAndSetIt(window); },
+    runInTurn({[&] { checkStopAfterCurrent(window); },
+               [&] { checkRepeatRadiosFollowTheBackendAndSetIt(window); },
                [&] { checkEditMenuNamesItsUndoAndRedoAndClearsTheQueue(window); },
                [&] { checkQueueContextMenuShowsKeysItDoesNotTake(window); },
                [&] { checkContextMenuOpensAtThePointer(window); },
@@ -2506,6 +2508,7 @@ void UiMenusTest::checkMenusListTheirItemsInOrder(QQuickWindow *window) {
              (QStringList{
                  QStringLiteral("item|Play|Space|media-playback-start"),
                  QStringLiteral("item|Stop|Ctrl+Shift+Space|media-playback-stop"),
+                 QStringLiteral("check|Stop After Current Track||"),
                  QStringLiteral("item|Previous|Ctrl+Left|media-skip-backward"),
                  QStringLiteral("item|Next|Ctrl+Right|media-skip-forward"),
                  QStringLiteral("sep"),
@@ -2701,6 +2704,36 @@ void UiMenusTest::checkHeadingsAreSkippedByThePointerAndTheKeyboard(QQuickWindow
     QTRY_COMPARE(menu->property("currentIndex").toInt(), indexOfItem(menu, shuffle));
     QTest::keyClick(menuWindow, Qt::Key_Escape);
     QTRY_VERIFY(!menu->property("visible").toBool());
+}
+
+void UiMenusTest::checkStopAfterCurrent(QQuickWindow *window) {
+    QObject *bridge = bridgeOf(window);
+    QObject *action = child(window, "stopAfterCurrentAction");
+    QQuickItem *indicator = named(window, "statusBarStopAfterCurrent");
+    QVERIFY(bridge && action && indicator);
+    bridge->setProperty("connected", true);
+    bridge->setProperty("playbackState", QStringLiteral("Stopped"));
+    QVERIFY(!action->property("enabled").toBool());
+    QVERIFY(!indicator->isVisible());
+    bridge->setProperty("playbackState", QStringLiteral("Playing"));
+    QVERIFY(action->property("enabled").toBool());
+    QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+    QTRY_VERIFY(indicator->isVisible());
+    QVERIFY(action->property("checked").toBool());
+    bridge->setProperty("playbackState", QStringLiteral("Paused"));
+    QVERIFY(action->property("enabled").toBool());
+    indicator->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(window, Qt::Key_Space);
+    QTRY_VERIFY(!bridge->property("stopAfterCurrent").toBool());
+    QVERIFY(!action->property("checked").toBool());
+    QVERIFY(!indicator->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+    QTRY_VERIFY(indicator->isVisible());
+    bridge->setProperty("playbackState", QStringLiteral("Stopped"));
+    bridge->setProperty("stopAfterCurrent", false);
+    QTRY_VERIFY(!action->property("checked").toBool());
+    QVERIFY(!indicator->isVisible());
+    bridge->setProperty("connected", false);
 }
 
 void UiMenusTest::checkRepeatRadiosFollowTheBackendAndSetIt(QQuickWindow *window) {

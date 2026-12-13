@@ -52,6 +52,7 @@ class Writer;
 class BridgeClient : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString playbackState READ playbackState NOTIFY playbackChanged)
+    Q_PROPERTY(bool stopAfterCurrent READ stopAfterCurrent NOTIFY playbackChanged)
     // Where playback is; see PlaybackClock.
     Q_PROPERTY(PlaybackClock *playbackClock READ playbackClock CONSTANT)
     Q_PROPERTY(QString durationText READ durationText NOTIFY playbackChanged)
@@ -411,6 +412,7 @@ public:
     bool logScale() const;
     int repeatMode() const;
     bool shuffleEnabled() const;
+    bool stopAfterCurrent() const { return m_stopAfterCurrent; }
     quint64 mutedChannelsMask() const;
     QList<bool> mutedChannels() const;
     quint64 soloedChannelsMask() const;
@@ -525,6 +527,7 @@ public:
     // the backend starts with when it has no settings file.
     Q_INVOKABLE QVariantMap settingDefaults() const;
     Q_INVOKABLE void setLogScale(bool value);
+    Q_INVOKABLE void setStopAfterCurrent(bool enabled);
     Q_INVOKABLE void setRepeatMode(int mode);
     Q_INVOKABLE void setShuffleEnabled(bool value);
     Q_INVOKABLE void toggleChannelMute(int channelIndex);
@@ -1267,6 +1270,7 @@ private:
     bool m_logScale{false};
     int m_repeatMode{0};
     bool m_shuffleEnabled{false};
+    bool m_stopAfterCurrent{false};
     quint64 m_mutedChannelsMask{0};
     quint64 m_soloedChannelsMask{0};
     int m_channelButtonsVisibility{1};

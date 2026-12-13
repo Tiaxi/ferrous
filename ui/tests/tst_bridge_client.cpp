@@ -327,6 +327,7 @@ private slots:
     void sameFileReplayReanchorsByTrackToken_data();
     void sameFileReplayReanchorsByTrackToken();
     void playSerialFollowsTheBridge();
+    void stopAfterCurrentNamesThePlayAndFollowsTheEngine();
     void noOpNextPreservesPosition();
     void playWhilePlayingSendsOnePlayCommandAndNoError();
     void queueSnapshotKeepsRawCoverPathsInRows();
@@ -4014,6 +4015,32 @@ void BridgeClientTest::sameFileReplayReanchorsByTrackToken() {
         // Rolling history remains continuous until the worker resets it.
         QVERIFY(item.m_positionJumpHoldActive);
     }
+}
+
+void BridgeClientTest::stopAfterCurrentNamesThePlayAndFollowsTheEngine() {
+    BridgeClient client;
+    isolateBridgeClient(client);
+    auto snapshot = playbackSnapshot(QStringLiteral("/fixture/track.wav"), 10.0, 4);
+    snapshot.playback.playSerial = 0xFFFF'FFFF'0000'000AULL;
+    QVERIFY(client.processBinarySnapshot(snapshot));
+    QByteArray sent;
+    client.m_sendCommandOverride = [&sent](const QByteArray &command) {
+        sent = command;
+        return true;
+    };
+    client.setStopAfterCurrent(true);
+    QCOMPARE(sent, QByteArray::fromHex("5900090000000a000000ffffffff01"));
+    QVERIFY(!client.stopAfterCurrent());
+    snapshot.playback.stopAfterCurrent = true;
+    client.resetPollChanges();
+    QVERIFY(client.processBinarySnapshot(snapshot));
+    QVERIFY(client.m_pollPlaybackChanged);
+    QVERIFY(client.stopAfterCurrent());
+    client.setStopAfterCurrent(false);
+    QCOMPARE(sent, QByteArray::fromHex("5900090000000a000000ffffffff00"));
+    snapshot.playback.stopAfterCurrent = false;
+    QVERIFY(client.processBinarySnapshot(snapshot));
+    QVERIFY(!client.stopAfterCurrent());
 }
 
 void BridgeClientTest::playSerialFollowsTheBridge() {
@@ -12484,6 +12511,12 @@ void BridgeClientTest::testPlaybackTrackTokenDecoding()
     QByteArray unknownChoice = payload;
     unknownChoice[withoutGain.size() + 14] = char(BinaryBridgeCodec::ReplayGainChoiceLast + 1);
     QVERIFY(!decode(unknownChoice, &truncated));
+    QVERIFY(!withGain.playback.stopAfterCurrent);
+    BinaryBridgeCodec::DecodedSnapshot armed;
+    QVERIFY(!decode(payload + QByteArray(1, char(2)), &truncated));
+    appendLe(quint8(1));
+    QVERIFY(decode(payload, &armed));
+    QVERIFY(armed.playback.stopAfterCurrent);
     QVERIFY(!decode(payload + QByteArray(1, '\0'), &truncated));
     payload = withoutGain;
 

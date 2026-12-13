@@ -314,6 +314,7 @@ ApplicationWindow {
         property bool spectrogramFrequencyCap: false
         property int repeatMode: 0
         property bool shuffleEnabled: false
+        property bool stopAfterCurrent: false
         property bool showFps: false
         property bool showLevelMeter: false
         property bool showSpectrogramCrosshair: false
@@ -452,6 +453,7 @@ ApplicationWindow {
         function setSpectrogramFrequencyCap(value) { spectrogramFrequencyCap = value }
         function setRepeatMode(mode) { repeatMode = mode }
         function setShuffleEnabled(value) { shuffleEnabled = value }
+        function setStopAfterCurrent(value) { stopAfterCurrent = value }
         function setShowFps(value) { showFps = value }
         function setShowLevelMeter(value) { showLevelMeter = value }
         // As BridgeClient::settingDefaults, which the bridge's tests check.
@@ -1308,6 +1310,17 @@ ApplicationWindow {
         onTriggered: uiBridge.stop()
     }
     Components.ShortcutAction {
+        id: stopAfterCurrentAction
+        objectName: "stopAfterCurrentAction"
+        shortcutId: "stop_after_current"
+        overrides: root.keyboardShortcutOverrides
+        text: I18n.i18nc("@action:inmenu", "Stop &After Current Track")
+        enabled: root.stopCanAct
+        checkable: true
+        checked: uiBridge.stopAfterCurrent
+        onTriggered: uiBridge.setStopAfterCurrent(checked)
+    }
+    Components.ShortcutAction {
         id: previousAction
         objectName: "previousAction"
         shortcutId: "previous"
@@ -1542,8 +1555,8 @@ ApplicationWindow {
             name: "playback",
             title: I18n.i18nc("@title:group keyboard shortcuts of the Playback menu", "Playback"),
             actions: [
-                playPauseAction, stopAction, previousAction, nextAction, seekBackwardAction,
-                seekForwardAction, shuffleAction, repeatOffAction, repeatOneAction, repeatAllAction,
+                playPauseAction, stopAction, stopAfterCurrentAction, previousAction, nextAction,
+                seekBackwardAction, seekForwardAction, shuffleAction, repeatOffAction, repeatOneAction, repeatAllAction,
                 volumeUpAction, volumeDownAction, muteAction
             ]
         },
@@ -1707,6 +1720,7 @@ ApplicationWindow {
                 action: stopAction
                 canAct: root.stopCanAct
             }
+            Components.AppMenuItem { action: stopAfterCurrentAction }
             Components.ConditionalMenuItem {
                 action: previousAction
                 canAct: root.skipCanAct

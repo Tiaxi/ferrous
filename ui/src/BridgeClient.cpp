@@ -2874,6 +2874,10 @@ void BridgeClient::setRepeatMode(int mode) {
         static_cast<quint8>(clamped)));
 }
 
+void BridgeClient::setStopAfterCurrent(bool enabled) {
+    sendBinaryCommand(BinaryBridgeCodec::encodeCommandStopAfterCurrent(m_currentPlaySerial, enabled));
+}
+
 void BridgeClient::setShuffleEnabled(bool value) {
     if (m_shuffleEnabled != value) {
         m_shuffleEnabled = value;
@@ -6576,6 +6580,12 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         m_repeatMode = repeatMode;
         changed = true;
         snapshotSignalChanged = true;
+    }
+    if (snapshot.playback.present && m_stopAfterCurrent != snapshot.playback.stopAfterCurrent) {
+        // The check and the indicator clear with the playback state.
+        m_stopAfterCurrent = snapshot.playback.stopAfterCurrent;
+        changed = true;
+        playbackSignalChanged = true;
     }
     if (m_shuffleEnabled != shuffleEnabled) {
         m_shuffleEnabled = shuffleEnabled;

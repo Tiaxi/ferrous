@@ -619,13 +619,20 @@ ToolBar {
             id: leadingGroups
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.preferredWidth: formatGroup.wholeWidth + leadingGroups.modesRoom
-            // The modes whole, at the format's x once none of it fits: no
-            // gap before them then.
-            Layout.minimumWidth: modesRow.visible ? Math.ceil(modesRow.width) : 0
+            // Keep the layout independent of which words fit. If even the
+            // stop glyph won't fit beside Repeat and Shuffle, give the
+            // cancellable action their place until this play ends.
+            readonly property real modesWidth: modesRow.active ? Math.ceil(modesRow.implicitWidth) : 0
+            readonly property real beforeStop: modesRow.visible
+                ? modesWidth + (stopAfterCurrent.visible ? root.groupGap : 0) : 0
+            Layout.preferredWidth: formatGroup.wholeWidth + modesWidth
+                + (stopAfterCurrent.visible ? stopAfterCurrent.fullWidth + (modesRow.active ? root.groupGap : 0) : 0)
+                + (modesRow.active || stopAfterCurrent.visible ? leadingGroups.modesGap : 0)
+            Layout.minimumWidth: Math.max(modesWidth, stopAfterCurrent.visible ? stopGlyph.implicitWidth : 0)
             readonly property real modesGap: root.formatParts.length > 0 ? root.groupGap : 0
-            readonly property real modesRoom: modesRow.visible
-                ? Math.ceil(modesRow.width) + leadingGroups.modesGap : 0
+            readonly property real modesRoom: modesRow.visible || stopAfterCurrent.visible
+                ? leadingGroups.beforeStop + (stopAfterCurrent.visible ? stopAfterCurrent.width : 0)
+                    + leadingGroups.modesGap : 0
 
             // The format group: "FLAC · 16-bit / 44.1 kHz · Stereo · 557 kbps".
             // It shows as many of its parts as fit whole in the room the
@@ -831,8 +838,10 @@ ToolBar {
             Row {
                 id: modesRow
                 objectName: "statusBarRepeatShuffle"
-                visible: root.showTrackSections && (root.uiBridge.repeatMode === 1
+                readonly property bool active: root.showTrackSections && (root.uiBridge.repeatMode === 1
                     || root.uiBridge.repeatMode === 2 || root.uiBridge.shuffleEnabled === true)
+                visible: active && (!stopAfterCurrent.visible
+                    || leadingGroups.width >= leadingGroups.modesWidth + root.groupGap + stopGlyph.implicitWidth)
                 spacing: root.groupGap
                 x: formatGroup.width > 0 ? formatGroup.width + leadingGroups.modesGap : 0
                 y: Math.round((parent.height - height) / 2)
@@ -877,6 +886,56 @@ ToolBar {
                         objectName: "statusBarShuffleLabel"
                         anchors.verticalCenter: parent.verticalCenter
                         text: I18n.i18nc("@info:status", "Shuffle")
+                    }
+                }
+            }
+
+            // Keep cancellation in reach when there is room only for the glyph.
+            ToolButton {
+                id: stopAfterCurrent
+                objectName: "statusBarStopAfterCurrent"
+                visible: root.showTrackSections && root.uiBridge.stopAfterCurrent === true
+                x: modesRow.x + leadingGroups.beforeStop
+                anchors.verticalCenter: parent.verticalCenter
+                readonly property int fullWidth: stopGlyph.implicitWidth + root.itemGap + Math.ceil(stopLabel.implicitWidth)
+                implicitWidth: leadingGroups.width >= leadingGroups.beforeStop + fullWidth
+                    ? fullWidth : stopGlyph.implicitWidth
+                implicitHeight: root.barHeight - 2
+                padding: 0
+                leftInset: -root.itemGap
+                rightInset: -root.itemGap
+                flat: true
+                focusPolicy: Qt.TabFocus
+                Accessible.name: I18n.i18nc("@action:button", "Cancel Stop After Current Track")
+                onClicked: root.uiBridge.setStopAfterCurrent(false)
+                Keys.onShortcutOverride: function(event) {
+                    event.accepted = KeyUtils.isPlainSpace(event)
+                }
+                StatusToolTip {
+                    owner: stopAfterCurrent
+                    message: stopAfterCurrent.Accessible.name
+                    visible: stopAfterCurrent.visible && (stopAfterCurrent.hovered || stopAfterCurrent.visualFocus)
+                }
+                background: Rectangle {
+                    radius: 3
+                    color: stopAfterCurrent.down ? root.uiPalette.pressed
+                        : stopAfterCurrent.hovered ? root.uiPalette.hover : "transparent"
+                    border.width: stopAfterCurrent.visualFocus ? 2 : 0
+                    border.color: root.uiPalette.focusRing
+                }
+                contentItem: Row {
+                    spacing: root.itemGap
+                    StatusGlyph {
+                        id: stopGlyph
+                        anchors.verticalCenter: parent.verticalCenter
+                        size: root.smallGlyphSize
+                        source: "media-playback-stop"
+                    }
+                    StatusLabel {
+                        id: stopLabel
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: stopAfterCurrent.width >= stopAfterCurrent.fullWidth
+                        text: I18n.i18nc("@info:status", "Stop After Current Track")
                     }
                 }
             }

@@ -111,6 +111,8 @@ pub struct PlaybackSnapshot {
     pub volume: f32,
     pub repeat_mode: RepeatMode,
     pub shuffle_enabled: bool,
+    /// Stop at this play's end, leaving the queue cursor and marks intact.
+    pub stop_after_current: bool,
     /// The channels of the current stream that are muted. Solos do not
     /// change this; a channel left out by a solo is silent without being
     /// muted.
@@ -266,6 +268,11 @@ pub enum PlaybackCommand {
     SetReplayGain(ReplayGainSettings),
     SetRepeatMode(RepeatMode),
     SetShuffle(bool),
+    /// Only for the track the listener was hearing when they asked.
+    SetStopAfterCurrent {
+        track_token: u64,
+        enabled: bool,
+    },
     /// Mute or unmute a channel.
     ToggleChannelMute(u8),
     /// Add a channel to the soloed channels, or remove it.
@@ -569,6 +576,24 @@ impl PlaybackShutdown {
             )),
         }
     }
+}
+
+/// A queued request can arrive after a stop or after the next stream
+/// started, even when both streams play the same file.
+fn set_stop_after_current(
+    queue: &mut queue::GaplessQueue,
+    snapshot: &mut PlaybackSnapshot,
+    track_token: u64,
+    enabled: bool,
+) -> Option<queue::CancelledAdvance> {
+    if snapshot.state == PlaybackState::Stopped
+        || snapshot.track_token != track_token
+        || snapshot.current.is_none()
+    {
+        return None;
+    }
+    snapshot.stop_after_current = enabled;
+    queue.set_stop_after_current(enabled)
 }
 
 fn stop_snapshot_at_terminal_eos(snapshot: &mut PlaybackSnapshot, now: MonotonicTime) {
@@ -1781,6 +1806,43 @@ mod tests {
         assert_eq!(snapshot.current.as_ref(), Some(&paths[0]));
         assert_eq!(snapshot.current_queue_index, Some(0));
         assert!(snapshot.position < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn stop_after_current_survives_a_seek_and_pause_but_not_a_track_change() {
+        let paths = [
+            PathBuf::from("/fixture/a.flac"),
+            PathBuf::from("/fixture/b.mp3"),
+        ];
+        let (engine, rx, clock) = play_into_window(&paths);
+        let arm = || PlaybackCommand::SetStopAfterCurrent {
+            track_token: 1,
+            enabled: true,
+        };
+        let events = handle(
+            &engine,
+            &rx,
+            [
+                arm(),
+                PlaybackCommand::Pause,
+                PlaybackCommand::Seek(Duration::from_secs(179)),
+                PlaybackCommand::Play,
+            ],
+        );
+        assert!(last_snapshot(&events).stop_after_current);
+        clock.advance(Duration::from_secs(1));
+        let events = handle(&engine, &rx, [PlaybackCommand::Poll, arm()]);
+        assert!(track_changes(&events).is_empty());
+        let stopped = last_snapshot(&events);
+        assert_eq!(stopped.state, PlaybackState::Stopped);
+        assert!(!stopped.stop_after_current);
+        let events = handle(
+            &engine,
+            &rx,
+            [PlaybackCommand::Play, arm(), PlaybackCommand::Next, arm()],
+        );
+        assert_eq!(last_snapshot(&events).current_queue_index, Some(1));
+        assert!(!last_snapshot(&events).stop_after_current);
     }
 
     #[test]

@@ -146,6 +146,7 @@ ApplicationWindow {
         property string playingQueueLengthText: ""
         property int repeatMode: 0
         property bool shuffleEnabled: false
+        property bool stopAfterCurrent: false
         property string currentTrackFormatLabel: "FLAC"
         property string currentTrackChannelLayoutText: "Stereo"
         property int currentTrackBitDepth: 16
@@ -3780,6 +3781,10 @@ void TransportStatusTest::statusBarFitsATagLoadBesideEveryGroup() {
     QVERIFY(statusBar && tagLoad && scan);
     harness.bridge->setProperty("repeatMode", 2);
     harness.bridge->setProperty("shuffleEnabled", true);
+    harness.bridge->setProperty("stopAfterCurrent", true);
+    QQuickItem *stopAfter = harness.item(QStringLiteral("statusBarStopAfterCurrent"));
+    QVERIFY(stopAfter && stopAfter->isVisible());
+    QCOMPARE(accessibleText(stopAfter, QAccessible::Name), QStringLiteral("Cancel Stop After Current Track"));
     harness.bridge->setProperty("libraryScanProcessed", 31);
     harness.bridge->setProperty("libraryScanTotal", 100);
     harness.bridge->setProperty("libraryScanInProgress", true);
@@ -3828,11 +3833,17 @@ void TransportStatusTest::statusBarFitsATagLoadBesideEveryGroup() {
         QVERIFY2(at.left() + drawn <= sceneRect(statusBar).right() + 0.5, qPrintable(what));
         right = at.left() + drawn;
     }
+    QQuickItem *modes = harness.item(QStringLiteral("statusBarRepeatShuffle"));
+    QVERIFY(modes);
+    QVERIFY(!modes->isVisible() || sceneRect(stopAfter).left() >= sceneRect(modes).right());
+    QVERIFY(sceneRect(stopAfter).right() <= sceneRect(tagLoad).left());
     QVERIFY(!tagLoad->property("truncated").toBool());
     QVERIFY(scan->width() >= scan->implicitWidth() - 0.5);
     statusBar->setProperty("tagLoadPending", false);
     QVERIFY(!tagLoad->isVisible());
     QVERIFY(scan->isVisible());
+    harness.bridge->setProperty("stopAfterCurrent", false);
+    QTRY_VERIFY(modes->isVisible() && !stopAfter->isVisible());
 }
 
 void TransportStatusTest::statusBarShowsTheScanWithItsBar() {

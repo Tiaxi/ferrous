@@ -1921,11 +1921,13 @@ impl GstPlaybackRuntime {
     /// `restart_at_current_position` or switch tracks before playback
     /// continues.
     fn cancel_pending_advance(&mut self, current_continues: bool) -> Option<CancelledAdvance> {
-        let cancelled = self
-            .queue_state
-            .lock()
-            .ok()
-            .and_then(|mut queue| queue.cancel_pending());
+        let cancelled = self.queue_state.lock().ok().and_then(|mut queue| {
+            if !current_continues {
+                self.snapshot.stop_after_current = false;
+                let _ = queue.set_stop_after_current(false);
+            }
+            queue.cancel_pending()
+        });
         self.release_staged_spectrogram(cancelled, current_continues);
         cancelled
     }
@@ -3002,6 +3004,21 @@ impl GstPlaybackRuntime {
             PlaybackCommand::SetReplayGain(settings) => self.set_replay_gain(settings),
             PlaybackCommand::SetRepeatMode(mode) => self.set_repeat_mode(mode),
             PlaybackCommand::SetShuffle(enabled) => self.set_shuffle(enabled),
+            PlaybackCommand::SetStopAfterCurrent {
+                track_token,
+                enabled,
+            } => {
+                let cancelled = self.queue_state.lock().ok().and_then(|mut queue| {
+                    super::set_stop_after_current(
+                        &mut queue,
+                        &mut self.snapshot,
+                        track_token,
+                        enabled,
+                    )
+                });
+                self.continue_after_cancelled_advance(cancelled);
+                self.emit_snapshot();
+            }
             PlaybackCommand::ToggleChannelMute(ch) => {
                 let mut mix = self.output_mix.load();
                 mix.toggle_mute(ch);
@@ -7932,6 +7949,125 @@ mod engine_tests {
         assert_eq!(engine.snapshot.state, PlaybackState::Playing);
         assert!(engine.snapshot.position < millis(2_000));
         assert!(engine.seeked.is_empty());
+    }
+
+    #[test]
+    fn stop_after_current_withdraws_a_staged_mark_and_finishes_the_track() {
+        let fixtures = Fixtures::new("stop-after-staged");
+        let a = fixtures.wav("a.wav", 4_000);
+        let b = fixtures.wav("b.wav", 4_500);
+        // Only the marked successor has samples above half scale.
+        let c = fixtures.dir.join("c.wav");
+        std::fs::write(&c, wav_bytes(WAV_RATE, 1, &vec![24_000; 40_000])).unwrap();
+        let mut engine = Engine::start();
+        let rendered = record_rendered(&engine.playbin);
+        engine.send(PlaybackCommand::LoadQueue(vec![a.clone(), b, c.clone()]));
+        engine.send(PlaybackCommand::SetShuffle(true));
+        engine.send(PlaybackCommand::SetRepeatMode(RepeatMode::One));
+        engine.send(PlaybackCommand::TogglePlayNext(vec![2]));
+        engine.send(PlaybackCommand::Play);
+        engine.wait_for_settled_window(&c);
+        let track_token = engine.snapshot.track_token;
+        engine.send(PlaybackCommand::SetStopAfterCurrent {
+            track_token,
+            enabled: true,
+        });
+        engine.wait_until("the staged successor was not withdrawn", |e| {
+            e.cancelled_staging == 1 && e.snapshot.stop_after_current
+        });
+        engine.wait_until("the current track did not finish", |e| {
+            e.snapshot.state == PlaybackState::Stopped
+        });
+        {
+            let buffers = rendered.lock().unwrap();
+            assert!(buffers.last().unwrap().stream_time > millis(3_700));
+            assert!(buffers.iter().all(|buffer| buffer.loud_at.is_none()));
+        }
+        assert_eq!(engine.changes.len(), 1);
+        assert_eq!(engine.snapshot.current.as_ref(), Some(&a));
+        assert_eq!(engine.snapshot.position, Duration::ZERO);
+        assert!(!engine.snapshot.stop_after_current);
+        assert_eq!(engine.snapshot.repeat_mode, RepeatMode::One);
+        assert!(engine.snapshot.shuffle_enabled);
+        assert_eq!(*engine.snapshot.play_next, [2]);
+        engine.send(PlaybackCommand::Play);
+        engine.wait_until("the stopped track did not replay", |e| {
+            e.snapshot.state == PlaybackState::Playing && e.snapshot.position_advancing
+        });
+        assert_eq!(engine.snapshot.current.as_ref(), Some(&a));
+        engine.send(PlaybackCommand::Next);
+        assert_change(&engine.wait_for_changes(2), &c, 2, Expect::Manual);
+    }
+
+    #[test]
+    fn cancelling_stop_after_current_allows_repeat_one_and_ignores_a_late_request() {
+        let fixtures = Fixtures::new("cancel-stop-after");
+        let a = fixtures.wav("a.wav", 5_000);
+        let mut engine = Engine::start();
+        engine.send(PlaybackCommand::SetRepeatMode(RepeatMode::One));
+        engine.send(PlaybackCommand::PlayQueue(vec![a.clone()]));
+        let track_token = engine.wait_for_changes(1).token;
+        let set = |enabled| PlaybackCommand::SetStopAfterCurrent {
+            track_token,
+            enabled,
+        };
+        engine.send(set(true));
+        engine.send(PlaybackCommand::Seek(millis(3_900)));
+        engine.wait_until("armed seek did not land", |e| {
+            e.snapshot.stop_after_current && e.snapshot.seek_landed_serial == 1
+        });
+        engine.wait_until("the pipeline did not ask for a successor", |e| {
+            e.trace.about_to_finish.returned.load(Ordering::SeqCst) > 0
+        });
+        assert!(engine.prepared.is_empty());
+        engine.send(set(false));
+        // Once about-to-finish has passed, EOS still picks the replay.
+        let replay = engine.wait_for_changes(2);
+        assert_eq!(replay.path, a);
+        assert!(matches!(replay.kind, TrackChangeKind::Natural));
+        assert_ne!(replay.token, track_token);
+        engine.send(set(true));
+        engine.send(PlaybackCommand::Pause);
+        engine.wait_until("replay did not pause", |e| {
+            e.snapshot.state == PlaybackState::Paused
+        });
+        assert!(!engine.snapshot.stop_after_current);
+        engine.send(PlaybackCommand::SetStopAfterCurrent {
+            track_token: replay.token,
+            enabled: true,
+        });
+        engine.wait_until("paused play was not armed", |e| {
+            e.snapshot.stop_after_current
+        });
+        engine.send(PlaybackCommand::Stop);
+        engine.wait_until("did not stop", |e| {
+            e.snapshot.state == PlaybackState::Stopped
+        });
+        assert!(!engine.snapshot.stop_after_current);
+    }
+
+    #[test]
+    fn stop_after_current_reports_a_failed_track_without_skipping_to_the_next() {
+        let fixtures = Fixtures::new("stop-after-error");
+        let mut engine = Engine::start();
+        engine.send(PlaybackCommand::PlayQueue(vec![
+            fixtures.wav("a.wav", 5_000),
+            fixtures.wav("b.wav", 4_000),
+        ]));
+        let track_token = engine.wait_for_changes(1).token;
+        engine.send(PlaybackCommand::SetStopAfterCurrent {
+            track_token,
+            enabled: true,
+        });
+        engine.wait_until("did not arm", |e| e.snapshot.stop_after_current);
+        engine.post_shared_error(gst::StreamError::Decode, "injected decoder failure");
+        assert_eq!(
+            engine.wait_for_errors(1).outcome,
+            PlaybackErrorOutcome::Stopped
+        );
+        assert_eq!(engine.changes.len(), 1);
+        assert_eq!(engine.snapshot.state, PlaybackState::Stopped);
+        assert!(!engine.snapshot.stop_after_current);
     }
 
     #[test]
