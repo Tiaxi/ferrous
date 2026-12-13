@@ -30,7 +30,7 @@ QtObject {
     readonly property int initialWidth: root.hasSavedGeometry ? root.saved.width : 1600
     readonly property int initialHeight: root.hasSavedGeometry ? root.saved.height : 980
     readonly property bool initiallyMaximized: root.saved.maximized === true
-    readonly property int initialVisualizationMode: root.saved.visualizationMode === 1 ? 1 : 0
+    readonly property int initialVisualizationMode: root.saved.visualizationMode >= 1 && root.saved.visualizationMode <= 3 ? root.saved.visualizationMode : 0
     readonly property bool initialFollowCurrentTrack: root.saved.followCurrentTrack !== false
 
     // The share of the split's width the library pane takes, and of the

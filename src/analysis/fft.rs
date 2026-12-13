@@ -87,6 +87,14 @@ impl StftComputer {
     }
 
     pub(super) fn take_row(&mut self) -> Option<&[f32]> {
+        self.take_complex()?;
+        for (power, bin) in self.row.iter_mut().zip(&self.fft_out) {
+            *power = bin.norm_sqr();
+        }
+        Some(&self.row)
+    }
+
+    pub(super) fn take_complex(&mut self) -> Option<&[Complex32]> {
         if !self.has_row() {
             return None;
         }
@@ -96,16 +104,13 @@ impl StftComputer {
         self.r2c
             .process_with_scratch(&mut self.fft_in, &mut self.fft_out, &mut self.scratch)
             .expect("FFT buffers match the plan that allocated them");
-        for (power, bin) in self.row.iter_mut().zip(&self.fft_out) {
-            *power = bin.norm_sqr();
-        }
         let advance = self.hop_size.min(self.pending_available());
         self.pending_start += advance;
         // A hop wider than the FFT can cross packet boundaries. Carry that
         // gap into subsequent enqueues instead of shortening the hop.
         self.pending_skip = self.hop_size - advance;
         self.compact_pending_if_needed();
-        Some(&self.row)
+        Some(&self.fft_out)
     }
 
     #[cfg(test)]
@@ -185,14 +190,23 @@ impl PeakHoldResampler {
     }
 
     pub(super) fn push(&mut self, row: &[f32]) -> Option<&[f32]> {
+        self.push_with(row, |peak, values| {
+            for (p, &v) in peak.iter_mut().zip(values) {
+                *p = p.max(v);
+            }
+        })
+    }
+
+    pub(super) fn push_with(
+        &mut self,
+        row: &[f32],
+        merge: impl FnOnce(&mut [f32], &[f32]),
+    ) -> Option<&[f32]> {
         if self.peak.len() != row.len() {
             self.peak = vec![f32::NEG_INFINITY; row.len()];
         }
 
-        // Peak-hold: element-wise max.
-        for (p, &v) in self.peak.iter_mut().zip(row.iter()) {
-            *p = p.max(v);
-        }
+        merge(&mut self.peak, row);
         self.accumulator += 1.0;
 
         if self.accumulator >= self.output_interval {

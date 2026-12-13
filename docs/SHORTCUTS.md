@@ -20,6 +20,7 @@ Press `Alt` with an underlined letter to open a menu.
 | Lower or raise volume by 5% | `Alt+Down` or `Alt+Up` |
 | Mute or unmute | `Ctrl+Shift+M` |
 | Switch to the spectrogram or waveform | `Ctrl+1` or `Ctrl+2` |
+| Switch to Spectral Pan or Spectral Phase on a track with at least two channels | `Ctrl+3` or `Ctrl+4` |
 | Open or close the visualization viewer | `F11` |
 | Open or close the album art viewer | `Shift+F11` |
 | Reset the visualization’s zoom | `Ctrl+0` |
@@ -80,8 +81,8 @@ the pointer. A band on the seek bar shows which part of the track you’re looki
 
 ### Explore a passage while the music plays
 
-Zoom into the waveform or use the **Centered** spectrogram. Panning and autoscroll
-work when the view shows only part of the track. The **Rolling** spectrogram
+Zoom into the waveform or use **Centered** mode in a spectral plot. Panning and autoscroll
+work when the view shows only part of the track. The **Rolling** plot
 always follows playback.
 
 | To | Do this |
@@ -99,13 +100,13 @@ While paused, the view stays put.
 
 Seeking from the keyboard, seek bar or desktop brings the view back to the playhead.
 So do stopping, starting another track and repeating the current one.
-Switching between the waveform and the **Centered** spectrogram keeps the
-passage you panned to. The **Rolling** spectrogram keeps the time scale
+Switching between the waveform and any **Centered** spectral plot keeps the
+passage you panned to. The **Rolling** plot keeps the time scale
 and shows the history up to the playhead.
 
 ### What Reset Zoom shows
 
-The waveform fits the whole track. The spectrogram returns to its usual time scale.
+The waveform fits the whole track. The spectral plots return to their usual time scale.
 By default, short tracks stretch to fill the view. To change this, open
 **Settings › Configure Ferrous… › Visualization** and clear
 **Stretch tracks shorter than the view to fill it**.

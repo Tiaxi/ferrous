@@ -75,6 +75,28 @@ Nyquist. At 96 kHz this roughly halves the bytes per column. Qt uses
 Both values come from the displayed session, so a change in playback’s
 reported rate cannot rescale existing columns.
 
+### Spectral Pan and Spectral Phase
+
+The [pair projection](../src/analysis/spectral_pair.rs) compares complex FFT
+bins from two synchronized native channels before computing power. Pan is
+the difference in magnitudes (second minus first) divided by the greater
+magnitude. Phase is the angle of the second bin times the conjugate of the
+first. Both channels must reach −100 dBFS in that bin. An unavailable
+channel silences the pair instead of duplicating a mono signal.
+
+The stronger magnitude contributes to three overlapping frequency bands.
+The worker sums their red, green and blue contributions independently on
+a 361-row axis and keeps each component’s peak over the column interval.
+The legend samples the same curves at −12 dBFS. A separate peak and FFT bin
+identify the strongest contribution for the crosshair.
+
+Command 92 selects the plot and ordered pair independently of the ordinary
+channel preference. Pair frames (0xA3) extend the 0xA2 header with that same
+four-byte tag. Qt rejects old plots and pairs before routing any columns.
+One lane uses six bytes per row, bottom first, with three color levels, the
+peak level and a little-endian 16-bit bin. The column stride includes all
+six bytes in both the ring and staging budgets.
+
 ## Spectrogram transitions
 
 The worker decodes columns in **sessions**. Each Qt pane stores them in a
@@ -173,7 +195,7 @@ abandon obsolete work. Shutdown wakes the relay.
 - A **reset** tells Qt how to place subsequent columns and whether to clear
   history. A centered refill of the same play can keep overlapping columns.
   A change in the data layout invalidates them.
-- A **chunk** packs all channels of one column together, one byte per bin.
+- A **chunk** packs all channels of one column together, one byte per frequency bin for an ordinary spectrogram.
   It carries the column index, sample rate, hop, FFT size and session width.
   A newer track token can arrive without a reset during rolling gapless playback.
 - A **completion** gives the decoded extent. Qt applies it to the matching

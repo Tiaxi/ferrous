@@ -158,6 +158,30 @@ thread_local! {
 /// Append the levels of an STFT row's first `bins` bins for `fft_size`,
 /// zero past the row's end.
 pub(super) fn append_quantized_row(out: &mut Vec<u8>, row: &[f32], bins: usize, fft_size: usize) {
+    with_quantizer(fft_size, |quantizer| quantizer.append_row(out, row, bins));
+}
+
+pub(super) fn append_pair(out: &mut Vec<u8>, row: &[f32], size: usize) {
+    with_quantizer(size, |quantizer| {
+        for pixel in row.chunks_exact(5) {
+            // RGB levels, strongest level, then the little-endian FFT bin.
+            out.extend(pixel[..4].iter().map(|&power| quantizer.level(power)));
+            // Bin indices are exact u16 values stored in the peak row.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let bin = pixel[4] as u16;
+            out.extend_from_slice(&bin.to_le_bytes());
+        }
+    });
+}
+
+/// The same RGB levels as one isolated -12 dBFS tone in a pair plot.
+pub(crate) fn prism_levels(hz: f32) -> u32 {
+    let [red, green, blue] =
+        super::spectral_pair::prism(hz).map(|weight| power_level(weight * weight, 12.));
+    u32::from_le_bytes([red, green, blue, 0])
+}
+
+fn with_quantizer(fft_size: usize, encode: impl FnOnce(&SpectrumQuantizer)) {
     QUANTIZER.with_borrow_mut(|cached| {
         if cached
             .as_ref()
@@ -165,9 +189,7 @@ pub(super) fn append_quantized_row(out: &mut Vec<u8>, row: &[f32], bins: usize, 
         {
             *cached = None;
         }
-        cached
-            .get_or_insert_with(|| SpectrumQuantizer::new(fft_size))
-            .append_row(out, row, bins);
+        encode(cached.get_or_insert_with(|| SpectrumQuantizer::new(fft_size)));
     });
 }
 

@@ -75,6 +75,7 @@ private slots:
     void followPlayheadBringsTheShownPlotBack();
     void seekBarMarksTheZoomedViewOfTheShownPlot();
     void plotSwitchKeepsThePassage();
+    void spectralPairsFollowTheTrackLayout();
     void fTypesInTheLibraryAndFollowsThePlayheadElsewhere();
     void ctrlEnterQueuesInTheLibraryOverAStoredShortcut();
     void usingThePlotTakesTheFocusFromTheLibrary();
@@ -1590,11 +1591,13 @@ void TransportInputSmokeTest::viewerStripHoldsItsTextAtALargeFont() {
         QCOMPARE(controls->property("dividerGap").toReal(), 10.0);
         QCOMPARE(sceneRectOf(close).left() - sceneRectOf(closeDivider).right(), 10.0);
         if (shown.surfaceName != QStringLiteral("albumArtSurface")) {
-            const QList<QQuickItem *> modes{itemNamed(strip, QStringLiteral("spectrogramStripModeButton0")),
-                                            itemNamed(strip, QStringLiteral("spectrogramStripModeButton1"))};
-            QVERIFY(modes.at(0) != nullptr && modes.at(1) != nullptr);
-            QCOMPARE(sceneRectOf(closeDivider).left() - sceneRectOf(modes.at(1)).right(), 10.0);
-            QCOMPARE(sceneRectOf(modes.at(1)).left() - sceneRectOf(modes.at(0)).right(), 8.0);
+            qreal edge = sceneRectOf(closeDivider).left();
+            for (int i = 3; i >= 0; --i) {
+                auto *mode = itemNamed(strip, QStringLiteral("spectrogramStripModeButton%1").arg(i));
+                QVERIFY(mode);
+                QVERIFY(sceneRectOf(mode).right() < edge);
+                edge = sceneRectOf(mode).left();
+            }
         }
         // Over the view, which keeps the whole window.
         auto *surface = window->findChild<QQuickItem *>(shown.surfaceName);
@@ -6234,6 +6237,76 @@ void TransportInputSmokeTest::seekBarMarksTheZoomedViewOfTheShownPlot() {
     QCOMPARE(seekState(), seekBefore);
 }
 
+void TransportInputSmokeTest::spectralPairsFollowTheTrackLayout() {
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);
+    QVERIFY(window);
+    auto *bridge = window->property("uiBridge").value<QObject *>();
+    auto *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    auto *surface = window->findChild<QQuickItem *>(QStringLiteral("mainSpectrogramSurface"));
+    QVERIFY(bridge && viewer && surface);
+    setPlayingTrack(bridge);
+    bridge->setProperty("currentTrackChannels", 6);
+    bridge->setProperty("spectrogramViewMode", 1);
+    QTest::keyClick(window, Qt::Key_3, Qt::ControlModifier);
+    QTRY_COMPARE(viewer->property("shownMode").toInt(), 2);
+    QTRY_COMPARE(surface->property("laneCount").toInt(), 1);
+    QTRY_VERIFY(visibleItemNamed(window, QStringLiteral("spectralFrequencyLegend")));
+    auto *first = visibleItemNamed(window, QStringLiteral("spectralChannel0"));
+    auto *second = visibleItemNamed(window, QStringLiteral("spectralChannel1"));
+    QVERIFY(first && second);
+    QVERIFY(QMetaObject::invokeMethod(first, "activated", Q_ARG(int, 5)));
+    QVERIFY(QMetaObject::invokeMethod(second, "activated", Q_ARG(int, 4)));
+    constexpr int pair = (5 << 8) | (4 << 16);
+    QTRY_COMPARE(bridge->property("spectralPlotTag").toInt(), 2 | pair);
+    // A replacement model resets a combo box's index even if only the
+    // speaker names changed. Both selectors must still match the analysis.
+    const QStringList labels{QStringLiteral("L"), QStringLiteral("R"), QStringLiteral("C"),
+                             QStringLiteral("LFE"), QStringLiteral("RL"), QStringLiteral("RR")};
+    const auto checkSelectors = [&](const QStringList &names) {
+        QCOMPARE(first->property("currentIndex").toInt(), 5);
+        QCOMPARE(first->property("currentText").toString(), names.at(5));
+        QCOMPARE(second->property("currentIndex").toInt(), 4);
+        QCOMPARE(second->property("currentText").toString(), names.at(4));
+        QCOMPARE(bridge->property("spectralPlotTag").toInt(), 2 | pair);
+    };
+    bridge->setProperty("currentTrackChannelLabels", labels);
+    checkSelectors(labels);
+    bridge->setProperty("currentTrackChannels", 0);
+    bridge->setProperty("currentTrackChannelLabels", QStringList{});
+    checkSelectors(labels);
+    auto next = labels;
+    next[4] = QStringLiteral("SL");
+    next[5] = QStringLiteral("SR");
+    bridge->setProperty("currentTrackChannelLabels", next);
+    bridge->setProperty("currentTrackChannels", 6);
+    checkSelectors(next);
+    QTest::keyClick(window, Qt::Key_4, Qt::ControlModifier);
+    QTRY_COMPARE(bridge->property("spectralPlotTag").toInt(), 3 | pair);
+    bridge->setProperty("currentTrackChannels", 1);
+    QTRY_COMPARE(viewer->property("shownMode").toInt(), 0);
+    QCOMPARE(viewer->property("visualizationMode").toInt(), 3);
+    QCOMPARE(bridge->property("spectralPlotTag").toInt(), 0);
+    QTest::keyClick(window, Qt::Key_3, Qt::ControlModifier);
+    QCOMPARE(viewer->property("visualizationMode").toInt(), 3);
+    bridge->setProperty("currentTrackChannels", 2);
+    QTRY_COMPARE(bridge->property("spectralPlotTag").toInt(), 3 | (1 << 16));
+    // A gapless successor's metadata comes after its path. No temporary
+    // switch to a different analysis should discard the rolling history.
+    QSignalSpy changes(bridge, SIGNAL(spectralPlotTagChanged()));
+    bridge->setProperty("currentTrackPath", QStringLiteral("/music/next.wav"));
+    bridge->setProperty("currentTrackChannels", 0);
+    QCOMPARE(viewer->property("shownMode").toInt(), 3);
+    bridge->setProperty("currentTrackChannels", 2);
+    QCOMPARE(changes.count(), 0);
+    bridge->setProperty("currentTrackChannels", 1);
+    QTest::keyClick(window, Qt::Key_2, Qt::ControlModifier);
+    bridge->setProperty("currentTrackChannels", 2);
+    QTRY_COMPARE(viewer->property("shownMode").toInt(), 1);
+    QCOMPARE(bridge->property("spectrogramViewMode").toInt(), 1);
+}
+
 void TransportInputSmokeTest::plotSwitchKeepsThePassage() {
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
@@ -6262,10 +6335,37 @@ void TransportInputSmokeTest::plotSwitchKeepsThePassage() {
     QTRY_VERIFY(plot->detached());
     QTRY_VERIFY(std::abs(plot->visibleStartSeconds() - 26.0) < 0.05);
     QTRY_VERIFY(std::abs(plot->visibleEndSeconds() - 34.0) < 0.05);
+    bridge->setProperty("currentTrackChannels", 2);
+    for (int mode : {2, 3, 0}) {
+        if (mode == 3)
+            bridge->setProperty("spectrogramViewMode", 1);
+        viewer->setProperty("visualizationMode", mode);
+        QCOMPARE(viewer->property("shownMode").toInt(), mode);
+        // Returning to Per Channel creates new lanes on the shared view.
+        auto *current = qobject_cast<SpectrogramItem *>(surface->property("viewPlot").value<QObject *>());
+        QVERIFY(current && current->detached());
+        if (plot != current) {
+            plot = current;
+            feedColumnStripes(*plot);
+        }
+        QTRY_VERIFY(std::abs(plot->visibleStartSeconds() - 26.0) < 0.05);
+        QTRY_VERIFY(std::abs(plot->visibleEndSeconds() - 34.0) < 0.05);
+    }
     viewer->setProperty("visualizationMode", 1);
     QTRY_VERIFY(wave->detached());
     QVERIFY(std::abs(wave->visibleStartSeconds() - 26.0) < 0.05);
     QVERIFY(std::abs(wave->visibleEndSeconds() - 34.0) < 0.05);
+
+    // Go straight from the waveform to one pair lane, before the new
+    // session has sent its metadata. Its first columns must use that center.
+    viewer->setProperty("visualizationMode", 3);
+    plot = qobject_cast<SpectrogramItem *>(surface->property("viewPlot").value<QObject *>());
+    QVERIFY(plot && plot->detached());
+    feedColumnStripes(*plot);
+    QTRY_VERIFY(std::abs(plot->visibleStartSeconds() - 26.0) < 0.05);
+    bridge->setProperty("spectrogramViewMode", 0);
+    viewer->setProperty("visualizationMode", 1);
+    QVERIFY(wave->detached());
 
     // Switching through a rolling plot stops panning. A waveform zoom
     // beyond the spectrogram's limit survives the round trip.

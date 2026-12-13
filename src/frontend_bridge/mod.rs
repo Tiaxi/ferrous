@@ -357,6 +357,7 @@ pub enum BridgeLibraryCommand {
 
 #[derive(Debug, Clone)]
 pub enum BridgeAnalysisCommand {
+    SetSpectralPlot(Option<crate::analysis::SpectralPair>),
     SetFftSize(usize),
     SetSpectrogramZoomLevel(f32),
     SetSpectrogramWidgetWidth(u32),
@@ -10764,6 +10765,7 @@ mod tests {
         runtime.analysis_rx = analysis_rx;
 
         let first = crate::analysis::PrecomputedSpectrogramChunk {
+            pair: None,
             track_token: 7,
             generation: 11,
             columns_u8: vec![1, 2],
@@ -10786,6 +10788,7 @@ mod tests {
             replaces_token: 0,
         };
         let second = crate::analysis::PrecomputedSpectrogramChunk {
+            pair: None,
             track_token: 7,
             generation: 11,
             columns_u8: vec![3, 4],

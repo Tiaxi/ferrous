@@ -31,6 +31,7 @@ Item {
     // The text's and the divider's 6 px from the plate's edge, less what
     // the plate has around them.
     property real inset: 0
+    property real maximumTextWidth: Infinity
     readonly property string toolTipText: root.shortcut.length > 0
         ? I18n.i18nc("@info:tooltip %1 is the shortcut of View › Follow Playhead",
             "Follow Playhead (%1) brings the view back to the playhead", root.shortcut)
@@ -52,7 +53,10 @@ Item {
         id: label
         objectName: "followNoticeText"
         x: root.width - root.implicitWidth
-        width: Math.ceil(label.implicitWidth)
+        width: Math.max(0, Math.min(root.maximumTextWidth, Math.ceil(label.implicitWidth)))
+        fontSizeMode: Text.HorizontalFit
+        minimumPointSize: Math.min(root.pointSize, 9)
+        elide: Text.ElideRight
         opacity: root.arrivalLevel
         height: root.height
         verticalAlignment: Text.AlignVCenter

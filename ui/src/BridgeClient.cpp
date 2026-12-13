@@ -2992,6 +2992,25 @@ void BridgeClient::setSpectrogramFrequencyCap(bool value) {
         static_cast<quint8>(value ? 1 : 0)));
 }
 
+void BridgeClient::setSpectralPlot(quint32 tag) {
+    if (tag == m_spectralPlot) {
+        return;
+    }
+    const auto mode = tag & 255U;
+    if (tag && ((mode != 2 && mode != 3) || tag >> 24 || ((tag >> 8) & 255U) == (tag >> 16))) {
+        return;
+    }
+    if (!sendBinaryCommand(BinaryBridgeCodec::encodeCommandU32(BinaryBridgeCodec::CmdSetSpectralPlot, tag))) {
+        return;
+    }
+    m_spectralPlot = tag;
+    for (const auto &route : std::as_const(m_spectrogramRoutes)) {
+        if (auto *item = qobject_cast<SpectrogramItem *>(route.item.data())) {
+            item->setSpectralPlot(tag);
+        }
+    }
+}
+
 void BridgeClient::setSpectrogramZoomLevel(float level) {
     sendBinaryCommand(BinaryBridgeCodec::encodeCommandF32(
         BinaryBridgeCodec::CmdSetSpectrogramZoomLevel, level));
@@ -3034,6 +3053,9 @@ void BridgeClient::registerSpectrogramItem(QObject *item, int channelIndex) {
         });
         route.destructionConnection = connect(view, &QObject::destroyed, this, &BridgeClient::scheduleSpectrogramActivityUpdate);
         observeSpectrogramWindow(view->window());
+    }
+    if (auto *plot = qobject_cast<SpectrogramItem *>(item)) {
+        plot->setSpectralPlot(m_spectralPlot);
     }
     observeSpectrogramFollow(item);
     scheduleSpectrogramActivityUpdate();
@@ -3342,7 +3364,7 @@ QVariantMap BridgeClient::windowLayoutMap(
     if (std::isfinite(saved.queueHeightRatio) && saved.queueHeightRatio >= 0.0F) {
         layout.insert(QStringLiteral("queueHeightRatio"), static_cast<double>(saved.queueHeightRatio));
     }
-    layout.insert(QStringLiteral("visualizationMode"), std::min<int>(saved.visualizationMode, 1));
+    layout.insert(QStringLiteral("visualizationMode"), std::min<int>(saved.visualizationMode, 3));
     layout.insert(QStringLiteral("followCurrentTrack"), saved.followCurrentTrack);
     layout.insert(QStringLiteral("panesLocked"), saved.panesLocked);
     return layout;
@@ -3378,7 +3400,7 @@ void BridgeClient::setWindowLayout(const QVariantMap &layout) {
         command.queueHeightRatio = static_cast<float>(ratio);
     }
     command.visualizationMode = static_cast<quint8>(
-        std::clamp(layout.value(QStringLiteral("visualizationMode")).toInt(), 0, 1));
+        std::clamp(layout.value(QStringLiteral("visualizationMode")).toInt(), 0, 3));
     command.followCurrentTrack =
         layout.value(QStringLiteral("followCurrentTrack"), true).toBool();
     command.panesLocked = layout.value(QStringLiteral("panesLocked")).toBool();
@@ -5761,7 +5783,7 @@ BridgeClient::parsePrecomputedSpectrogramFrame(const QByteArray &raw) {
     PrecomputedDispatchStats stats;
     // Frame layout (see encode_precomputed_spectrogram_chunk):
     // [0..4]   u32  payload_len
-    // [4]      u8   magic = 0xA2
+    // [4]      u8   magic = 0xA2 or 0xA3 for a pair
     // [5..13]  u64  track_token
     // [13..21] u64  generation
     // [21..23] u16  bins_per_column
@@ -5782,7 +5804,8 @@ BridgeClient::parsePrecomputedSpectrogramFrame(const QByteArray &raw) {
     // [69]     u8   column_placement (on a reset: 0 = in order, 1 = by column)
     // [70..78] u64  replaces_token (a hand-over: the columns of this token are
     //               track_token's from now on; 0 = none)
-    // [78..]   column_data
+    // [78..82] for magic 0xA3 only: CmdSetSpectralPlot tag
+    // [78..]   column_data (82.. for pairs)
     constexpr int kHeaderLen = 78;
     if (raw.size() < kHeaderLen) {
         return stats;
@@ -5812,7 +5835,8 @@ BridgeClient::parsePrecomputedSpectrogramFrame(const QByteArray &raw) {
 
     // Skip the 4-byte length prefix.
     const int base = 4;
-    if (d[base] != 0xA2) {
+    const bool paired = d[base] == 0xA3;
+    if ((!paired && d[base] != 0xA2) || (paired && raw.size() < kHeaderLen + 4)) {
         return stats;
     }
     const quint64 trackToken = readU64(base + 1);
@@ -5839,7 +5863,14 @@ BridgeClient::parsePrecomputedSpectrogramFrame(const QByteArray &raw) {
     const bool placedByColumn = d[base + 65] != 0;
     const quint64 replacesToken = readU64(base + 66);
 
-    const int dataOffset = kHeaderLen;
+    // A previous plot can still have frames queued, even with the same
+    // track token, channel count and stride. Reject them before creating lanes.
+    const quint32 tag = paired ? readU32(kHeaderLen) : 0;
+    if ((paired && (!tag || channelCount != 1 || (bins != SpectrogramItem::PairBytes && (bins || columns))))
+        || (tag != m_spectralPlot && (bins || columns || !bufferReset))) {
+        return stats;
+    }
+    const int dataOffset = kHeaderLen + (paired ? 4 : 0);
     const qint64 expectedDataLen =
         static_cast<qint64>(columns) * channelCount * bins;
     if (expectedDataLen < 0 || raw.size() - dataOffset < expectedDataLen) {

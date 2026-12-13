@@ -386,6 +386,7 @@ qt_add_qml_module(ferrous_ui_qml
         qml/preferences/VisualizationPage.qml
         qml/viewers/AlbumArtSurface.qml
         qml/viewers/AlbumArtViewerShell.qml
+        qml/viewers/SpectralPairOverlay.qml
         qml/viewers/PlotLayer.qml
         qml/viewers/SpectrogramSurface.qml
         qml/viewers/SpectrogramViewerShell.qml
@@ -406,6 +407,8 @@ qt_add_qml_module(ferrous_ui_qml
         qml/assets/no-art-mark-20-light.svg
         qml/assets/no-art-mark.svg
         qml/assets/no-art-mark-light.svg
+        qml/assets/spectral-pan-symbolic.svg
+        qml/assets/spectral-phase-symbolic.svg
         qml/assets/spectrogram-symbolic.svg
         qml/assets/waveform-symbolic.svg
         qml/assets/spectrogram-large-symbolic.svg

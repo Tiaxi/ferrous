@@ -47,9 +47,12 @@ Item {
     // the stereo placeholders while the channel count is unknown or the
     // queue is empty. Later metadata may name lanes but must not rebuild
     // the panes holding the analysis.
+    property bool paired: false
     property int analysisChannelCount: 0
-    readonly property bool perChannel: root.uiBridge.spectrogramViewMode === 1
+    onPairedChanged: root.analysisChannelCount = 0
+    readonly property bool perChannel: !root.paired && root.uiBridge.spectrogramViewMode === 1
     readonly property int laneCount: {
+        if (root.paired) return 1
         if (root.analysisChannelCount > 0) return root.analysisChannelCount
         if (!root.perChannel) return 1
         return !root.atRest && root.uiBridge.currentTrackChannels > 0
@@ -412,7 +415,7 @@ Item {
             for (let i = 0; i < spectrogramRepeater.count; ++i) {
                 const pane = spectrogramRepeater.itemAt(i)
                 if (pane && pane.spectrogramItem) {
-                    pane.spectrogramItem.channelMuted = root.uiBridge.isChannelSilent(i)
+                    pane.spectrogramItem.channelMuted = !root.paired && root.uiBridge.isChannelSilent(i)
                 }
             }
         }
@@ -491,7 +494,7 @@ Item {
                     id: spectrogramPaneItem
                     objectName: "spectrogramPaneItem"
                     anchors.fill: parent
-                    channelMuted: root.uiBridge.isChannelSilent(index)
+                    channelMuted: !root.paired && root.uiBridge.isChannelSilent(index)
                     floorColor: root.floorColor
                     restLineColor: root.restLineColor
                     playheadVisible: root.playheadVisible

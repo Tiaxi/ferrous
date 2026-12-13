@@ -1198,6 +1198,16 @@ unsafe fn tag_editor_call(
     )
 }
 
+/// Three spectrogram levels for the pair plots' frequency legend, red first.
+#[no_mangle]
+pub extern "C" fn ferrous_ffi_spectral_prism(hz: f32) -> u32 {
+    ffi_call(
+        "ferrous_ffi_spectral_prism",
+        |_| 0,
+        || crate::analysis::prism_levels(hz),
+    )
+}
+
 /// Shared retention policy used by the decoder and each Qt channel view.
 #[no_mangle]
 pub extern "C" fn ferrous_ffi_spectrogram_ring_capacity(
@@ -2594,7 +2604,7 @@ fn read_window_layout(reader: &mut BinaryReader<'_>) -> Result<WindowLayout, Str
     };
     let sidebar_width_ratio = ratio(reader.read_f32()?);
     let queue_height_ratio = ratio(reader.read_f32()?);
-    let visualization_mode = reader.read_u8()?.min(1);
+    let visualization_mode = reader.read_u8()?.min(3);
     let follow_current_track = reader.read_u8()? != 0;
     let panes_locked = reader.read_u8()? != 0;
     Ok(WindowLayout {
@@ -2753,6 +2763,19 @@ fn parse_analysis_command(
     reader: &mut BinaryReader<'_>,
 ) -> Result<Option<BridgeCommand>, String> {
     let command = match cmd_id {
+        92 => {
+            let [mode, first, second, reserved] = reader.read_u32()?.to_le_bytes();
+            let pair = match (mode, first, second, reserved) {
+                (0, 0, 0, 0) => None,
+                (2 | 3, a, b, 0) if a != b => Some(crate::analysis::SpectralPair {
+                    phase: mode == 3,
+                    first,
+                    second,
+                }),
+                _ => return Err("invalid spectral plot or channel pair".to_owned()),
+            };
+            BridgeAnalysisCommand::SetSpectralPlot(pair)
+        }
         57 => {
             let level = reader.read_f32()?;
             if !level.is_finite() || level <= 0.0 {
@@ -4032,7 +4055,7 @@ fn encode_analysis_frame(delta: &AnalysisDelta) -> Vec<u8> {
 
 /// Binary frame layout for precomputed spectrogram chunks:
 /// ```text
-/// [0]      u8   magic = 0xA2
+/// [0]      u8   magic = 0xA2, or 0xA3 for a pair
 /// [1..9]   u64  track_token
 /// [9..17]  u64  generation
 /// [17..19] u16  bins_per_column
@@ -4053,17 +4076,22 @@ fn encode_analysis_frame(delta: &AnalysisDelta) -> Vec<u8> {
 /// [65]     u8   column_placement (on a reset: 0 = in order, 1 = by column)
 /// [66..74] u64  replaces_token (a hand-over: the columns of the tokens from
 ///               this one to track_token are track_token's from now on; 0 = none)
-/// [74..]   column_data (column_count × channel_count × bins_per_column bytes)
+/// [74..78] only for magic 0xA3: mode, first and second channel, reserved byte
+/// [74..]   (78.. for pairs) column_data (column_count × channel_count × bins_per_column bytes)
 /// ```
 fn encode_precomputed_spectrogram_chunk(chunk: &PrecomputedSpectrogramChunk) -> Vec<u8> {
-    let header_len = 74;
+    let header_len = if chunk.pair.is_some() { 78 } else { 74 };
     let data_len = chunk.columns_u8.len();
     let total_len = header_len + data_len;
 
     let mut out = Vec::with_capacity(4 + total_len);
     // Frame length prefix (excluding the 4-byte length itself).
     out.extend_from_slice(&clamp_u32(total_len).to_le_bytes());
-    out.push(PRECOMPUTED_SPECTROGRAM_MAGIC);
+    out.push(if chunk.pair.is_some() {
+        0xA3
+    } else {
+        PRECOMPUTED_SPECTROGRAM_MAGIC
+    });
     out.extend_from_slice(&chunk.track_token.to_le_bytes());
     out.extend_from_slice(&chunk.generation.to_le_bytes());
     out.extend_from_slice(&chunk.bins_per_column.to_le_bytes());
@@ -4085,6 +4113,9 @@ fn encode_precomputed_spectrogram_chunk(chunk: &PrecomputedSpectrogramChunk) -> 
         chunk.column_placement == ColumnPlacement::ByColumn,
     ));
     out.extend_from_slice(&chunk.replaces_token.to_le_bytes());
+    if let Some(pair) = chunk.pair {
+        out.extend_from_slice(&pair.tag().to_le_bytes());
+    }
     out.extend_from_slice(&chunk.columns_u8);
     out
 }
@@ -4555,6 +4586,36 @@ mod tests {
         );
         assert_eq!(&bytes[68..72], &0.0_f32.to_le_bytes());
         assert_eq!(&bytes[80..84], &0.75_f32.to_le_bytes());
+    }
+
+    #[test]
+    fn spectral_plot_round_trip_preserves_the_ordered_pair() {
+        let parse = |payload: &[u8]| parse_binary_command(&encode_command(92, payload));
+        for mode in [2, 3] {
+            let tag = [mode, 5, 1, 0];
+            let Some(BridgeCommand::Analysis(BridgeAnalysisCommand::SetSpectralPlot(Some(pair)))) =
+                parse(&tag).unwrap()
+            else {
+                panic!("missing pair");
+            };
+            assert_eq!(pair.phase, mode == 3);
+            let mut chunk = test_precomputed_chunk(7, 0);
+            chunk.pair = Some(pair);
+            let bytes = encode_precomputed_spectrogram_chunk(&chunk);
+            assert_eq!(bytes[4], 0xA3);
+            assert_eq!(&bytes[78..82], &tag);
+            assert_eq!(&bytes[82..], &chunk.columns_u8);
+        }
+        assert!(matches!(
+            parse(&[0; 4]).unwrap(),
+            Some(BridgeCommand::Analysis(
+                BridgeAnalysisCommand::SetSpectralPlot(None)
+            ))
+        ));
+        for tag in [[2, 0, 0, 0], [1, 1, 2, 0], [3, 1, 2, 1]] {
+            assert!(parse(&tag).is_err());
+        }
+        assert!(parse(&[2, 0, 1]).is_err());
     }
 
     #[test]
@@ -5153,7 +5214,7 @@ mod tests {
         assert_eq!(
             layout,
             WindowLayout {
-                visualization_mode: 1,
+                visualization_mode: 3,
                 ..WindowLayout::default()
             }
         );
@@ -7424,6 +7485,7 @@ mod tests {
     #[test]
     fn precomputed_spectrogram_frame_includes_generation() {
         let chunk = PrecomputedSpectrogramChunk {
+            pair: None,
             track_token: 7,
             generation: 42,
             columns_u8: vec![1, 2, 3, 4],
@@ -7496,6 +7558,7 @@ mod tests {
         start_column_index: u32,
     ) -> PrecomputedSpectrogramChunk {
         PrecomputedSpectrogramChunk {
+            pair: None,
             track_token: 7,
             generation,
             columns_u8: vec![u8::try_from(start_column_index % 251).expect("sample byte")],
@@ -7544,6 +7607,7 @@ mod tests {
 
     fn spectral_fixture(generation: u64, start: u32) -> AnalysisEvent {
         AnalysisEvent::PrecomputedSpectrogramChunk(PrecomputedSpectrogramChunk {
+            pair: None,
             track_token: 1,
             generation,
             columns_u8: vec![127; 64 * 1_025 * 2],

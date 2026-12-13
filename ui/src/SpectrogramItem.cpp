@@ -70,10 +70,12 @@
 // A draw pass holds its own reference, so later setting changes cannot mutate
 // the inputs used by that pass. The global cache retains only weak references.
 struct SpectrogramProjection {
-    using Key = std::tuple<int, int, int, int, int, int, bool, double, bool>;
+    using Key = std::tuple<int, int, int, int, int, int, bool, double, bool, bool>;
     Key key;
     std::vector<std::pair<int, int>> binRanges;
     std::array<QRgb, 256> colors;
+    bool paired{false};
+    std::array<quint8, 256> levels{};
 };
 
 // How rasterizations reach their item, which may be gone by then. The item
@@ -1305,6 +1307,41 @@ private:
     size_t m_nextEntry{0};
 };
 
+// Pair columns carry RGB levels independently, followed by the peak
+// level and bin for the pointer. Reduce only the three colour components.
+using PairLevels = std::array<int, 3>;
+
+PairLevels pairLevels(const quint8 *column, std::pair<int, int> range) {
+    PairLevels result{};
+    for (int row = range.first; row <= range.second; ++row) {
+        for (size_t c = 0; c < result.size(); ++c) {
+            result[c] = std::max(result[c], int(column[6 * row + c]));
+        }
+    }
+    return result;
+}
+
+QRgb pairColor(const SpectrogramProjection &projection, PairLevels rgb) {
+    const auto &levels = projection.levels;
+    return qRgb(levels[rgb[0]], levels[rgb[1]], levels[rgb[2]]);
+}
+
+void rasterPair(const CanvasColumn &out, const SpectrogramProjection &projection,
+    const quint8 *const *columns, int count, double blend = -1.) {
+    for (int y = 0; y < out.height; ++y) {
+        const auto range = projection.binRanges[static_cast<size_t>(y)];
+        auto rgb = pairLevels(columns[0], range);
+        for (int i = 1; i < count; ++i) {
+            const auto next = pairLevels(columns[i], range);
+            for (size_t c = 0; c < rgb.size(); ++c) {
+                rgb[c] = blend < 0 ? std::max(rgb[c], next[c])
+                    : roundNonNegative(std::lerp(double(rgb[c]), double(next[c]), blend));
+            }
+        }
+        out.set(y, pairColor(projection, rgb));
+    }
+}
+
 template <typename Source>
 void rasterColumn(
     QImage &canvas,
@@ -1312,6 +1349,14 @@ void rasterColumn(
     qint64 displayIndex,
     SpectrogramRowMaxima<Source> &maxima) {
     const CanvasColumn out = canvasColumn(canvas, x);
+    if (maxima.projection().paired) {
+        if (const auto *column = maxima.source().column(displayIndex)) {
+            rasterPair(out, maxima.projection(), &column, 1);
+        } else {
+            fillCanvasColumn(out);
+        }
+        return;
+    }
     if (!maxima.draw(displayIndex, out)) {
         fillCanvasColumn(out);
     }
@@ -1348,6 +1393,10 @@ void rasterPeakHold(
         fillCanvasColumn(out);
         return;
     }
+    if (projection.paired) {
+        rasterPair(out, projection, columns.data(), validCount);
+        return;
+    }
     for (int y = 0; y < out.height; ++y) {
         const auto [binLo, binHi] = projection.binRanges[static_cast<size_t>(y)];
         quint8 rawMax = 0;
@@ -1370,6 +1419,15 @@ void rasterInterpolated(
     qint64 displayIndexR,
     double t,
     SpectrogramRowMaxima<Source> &maxima) {
+    if (maxima.projection().paired) {
+        const quint8 *columns[] = {maxima.source().column(displayIndexL), maxima.source().column(displayIndexR)};
+        if (columns[0] && columns[1]) {
+            rasterPair(canvasColumn(canvas, x), maxima.projection(), columns, 2, t);
+        } else {
+            rasterColumn(canvas, x, columns[0] ? displayIndexL : displayIndexR, maxima);
+        }
+        return;
+    }
     const quint8 *left = maxima.rows(displayIndexL);
     const quint8 *right = maxima.rows(displayIndexR);
     if (left == nullptr && right == nullptr) {
@@ -4019,8 +4077,10 @@ void SpectrogramItem::centerViewOn(double seconds) {
     {
         QMutexLocker lock(&m_stateMutex);
         if (m_displayMode != 1) return;
-        const auto geometry = followGeometryLocked();
-        if (geometry.wholeTrack || geometry.spanSeconds <= 0.0) return;
+        // The waveform may hand its center to a freshly created lane
+        // before the decoder reports its extent. The shared view accepts
+        // an anchor in seconds and checks the fit when the extent arrives.
+        if (followGeometryLocked().wholeTrack) return;
         position = std::max(0.0, currentRenderPositionSecondsLocked(m_now()));
     }
     follow->detach(seconds, 0.5);
@@ -4117,6 +4177,13 @@ SpectrogramItem::ZoomTargetView SpectrogramItem::centeredZoomTargetLocked(
     double positionSeconds,
     double columnsPerSecond) const {
     ZoomTargetView target;
+    // A new lane binds its zoom before its first metadata. There is no
+    // extent to project yet. Treating the one-column lower bound below as
+    // the whole track would reattach every lane on the shared view.
+    if (!m_precomputedTrackFrames && m_precomputedTotalColumnsEstimate <= 0
+        && m_precomputedMaxColumnIndex < 0) {
+        return target;
+    }
     const double backendZoom = backendZoomForRequestLocked();
     const int targetHop = columnHopForZoomLocked(backendZoom);
     if (targetHop <= 0 || columnsPerSecond <= 0.0 || m_precomputedSampleRateHz <= 0) {
@@ -5698,6 +5765,32 @@ bool SpectrogramItem::chunkLeavesLastFrameLocked(const ShownDataState &before,
         return false;
     }
     return firstColumn > m_idleView.shownRight;
+}
+
+QColor SpectrogramItem::prismColor(double hz, double range) const {
+    const auto rgb = ferrous_ffi_spectral_prism(static_cast<float>(hz));
+    const auto component = [range](quint32 value) {
+        const int level = static_cast<int>(value & 255U);
+        const double db = (level - 1) * 150.0 / 254.0 - 150.0;
+        return level ? qRound(255 * SpectrogramColorMap::position(db, range)) : 0;
+    };
+    return QColor(component(rgb), component(rgb >> 8), component(rgb >> 16));
+}
+
+void SpectrogramItem::setSpectralPlot(quint32 tag) {
+    {
+        QMutexLocker lock(&m_stateMutex);
+        if (m_spectralPlot == tag) {
+            return;
+        }
+        m_spectralPlot = tag;
+        invalidateMapping();
+        m_freqGridDirty = true;
+        m_crosshairDirty = true;
+    }
+    // A different representation invalidates the entire ring and any
+    // pending raster, but leaves zoom and the detached view anchor alone.
+    clearPrecomputed();
 }
 
 void SpectrogramItem::clearPrecomputed() {
@@ -8277,7 +8370,23 @@ void SpectrogramItem::updateCrosshairOverlayLocked(
             // Without one, the level's field stays, with a dash for its
             // number, so the readout keeps its form.
             QString level = crosshairDecibels(std::numeric_limits<double>::quiet_NaN());
-            if (bins != nullptr && row >= 0 && row < static_cast<int>(m_iToBin.size())) {
+            QString coordinate = crosshairFrequency(freqHz);
+            if (m_spectralPlot) {
+                const int index = m_iToBin[static_cast<size_t>(row)];
+                coordinate = (m_spectralPlot & 255U) == 3
+                    ? i18nc("@info phase difference in degrees", "%1°", 180 - index)
+                    : i18nc("@info pan from left to right", "%1%", qRound((180 - index) / 1.8));
+                if (bins && binCount == PairBytes && index >= 0 && index < PairRows) {
+                    const auto *pixel = bins + 6 * index;
+                    if (pixel[3]) {
+                        const int peak = pixel[4] + 256 * pixel[5];
+                        coordinate = i18nc("@info %1 is pan or phase, %2 the strongest frequency", "%1, %2",
+                            coordinate, crosshairFrequency(peak * binHzLocked()));
+                        level = crosshairDecibels((pixel[3] - 1) * 150.0 / 254.0 - 150.0,
+                            -SpectrogramColorMap::clampedDbRange(m_dbRange));
+                    }
+                }
+            } else if (bins != nullptr && row >= 0 && row < static_cast<int>(m_iToBin.size())) {
                 const int bin = m_iToBin[static_cast<size_t>(row)];
                 if (bin >= 0 && bin < binCount) {
                     // 1..255 spans -150..0 dBFS; 0 is silence.
@@ -8289,7 +8398,7 @@ void SpectrogramItem::updateCrosshairOverlayLocked(
                 }
             }
             valueText = i18nc("@info %1 is a frequency, %2 a level", "%1, %2",
-                              crosshairFrequency(freqHz), level);
+                              coordinate, level);
         }
     }
     QString timeText;
@@ -8377,8 +8486,10 @@ void SpectrogramItem::updateCrosshairOverlayLocked(
 }
 
 int SpectrogramItem::crosshairWidestValueWidthLocked() {
-    const double topHz = topFrequencyHzLocked();
-    return m_crosshairWidestValue.get(
+    const double topHz = m_spectralPlot ? m_sampleRateHz * 0.5 : topFrequencyHzLocked();
+    const int prefix = m_spectralPlot
+        ? QFontMetrics(CrosshairReadout::font(m_textScale)).horizontalAdvance(QStringLiteral("−180°, ")) : 0;
+    return prefix + m_crosshairWidestValue.get(
         CrosshairReadout::font(m_textScale), topHz, [topHz](const QFontMetrics &metrics) {
             // Each form at its most digits, as the readout's formatters write
             // them: the hertz just under a kilohertz, which round up to
@@ -8467,6 +8578,9 @@ void SpectrogramItem::updateFreqGridOverlayLocked(int width, int height) {
     m_freqGridCachedBinsPerColumn = m_binsPerColumn;
     if (!m_gridEnabled || width <= 0 || height <= 0 || m_binsPerColumn <= 1) {
         return;
+    }
+    if (m_spectralPlot) {
+        return; // The pair overlay owns the vertical scale and guides.
     }
     m_freqGrid.valid = true;
 
@@ -8948,8 +9062,15 @@ void SpectrogramItem::ensureMapping(int height) {
         return;
     }
 
-    m_iToBin = frequencyRowBins(height, m_binsPerColumn, binHzLocked(), m_logScale, &m_lowResEnd);
-
+    if (m_spectralPlot) {
+        m_iToBin.resize(static_cast<size_t>(height));
+        for (int i = 0; i < height; ++i) {
+            m_iToBin[static_cast<size_t>(i)] = roundNonNegative(
+                static_cast<double>(i) * (PairRows - 1) / std::max(1, height - 1));
+        }
+    } else {
+        m_iToBin = frequencyRowBins(height, m_binsPerColumn, binHzLocked(), m_logScale, &m_lowResEnd);
+    }
     m_mappingHeight = height;
 }
 
@@ -9105,7 +9226,7 @@ std::shared_ptr<const SpectrogramProjection> SpectrogramItem::precomputedProject
     const SpectrogramProjection::Key key{
         height, m_mappingHeight, m_binsPerColumn,
         m_precomputedBinsPerColumn, m_sampleRateHz, m_fftSize, m_logScale,
-        m_dbRange, m_channelMuted};
+        m_dbRange, m_channelMuted, m_spectralPlot != 0};
     if (m_precomputedProjection && m_precomputedProjection->key == key) {
         return m_precomputedProjection;
     }
@@ -9121,9 +9242,10 @@ std::shared_ptr<const SpectrogramProjection> SpectrogramItem::precomputedProject
     std::erase_if(cache, [](const auto &entry) { return entry.second.expired(); });
     auto projection = std::make_shared<SpectrogramProjection>();
     projection->key = key;
+    projection->paired = m_spectralPlot != 0 && m_precomputedBinsPerColumn == PairBytes;
     projection->binRanges.reserve(static_cast<size_t>(std::max(0, height)));
     const int mapSize = static_cast<int>(m_iToBin.size());
-    const int bins = std::max(1, m_precomputedBinsPerColumn);
+    const int bins = projection->paired ? PairRows : std::max(1, m_precomputedBinsPerColumn);
     for (int y = 0; y < height; ++y) {
         const int mi = height - 1 - y;
         int lo = 0;
@@ -9143,6 +9265,7 @@ std::shared_ptr<const SpectrogramProjection> SpectrogramItem::precomputedProject
         projection->binRanges.emplace_back(lo, hi);
     }
     const auto remap = buildPrecomputedDbRemapLocked();
+    projection->levels = remap;
     const auto &palette = m_channelMuted ? m_palette32Gray : m_palette32;
     const double scale = static_cast<double>(kGradientTableSize) / 255.0;
     for (size_t raw = 0; raw < projection->colors.size(); ++raw) {

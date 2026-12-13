@@ -261,6 +261,8 @@ enum CommandId : quint16 {
     // Two UTF-8 strings (ID and display name, empty for the default), then
     // whether to pause if the device disconnects (u8).
     CmdSetAudioOutput = 91,
+    // u32 LE: mode (0 ordinary, 2 Pan, 3 Phase), first and second channel, reserved.
+    CmdSetSpectralPlot = 92,
 };
 
 enum PlaylistSaveResult : quint8 {
