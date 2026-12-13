@@ -6414,6 +6414,17 @@ void TransportInputSmokeTest::plotSwitchKeepsThePassage() {
     feedColumnStripes(*plot);
     QCOMPARE(plot->sampleRateHz(), 48'000);
     checkDefault();
+    // After wheeling back to 100%, the next track still uses the default span.
+    const auto wheelZoom = [&](int steps) {
+        const QPointF point = wave->mapToScene(wave->boundingRect().center());
+        QWheelEvent wheel(point, window->mapToGlobal(point), QPoint(), QPoint(0, 120 * steps),
+            Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(wave, &wheel);
+    };
+    wheelZoom(1);
+    QVERIFY(reset->property("enabled").toBool());
+    wheelZoom(-1);
+    QVERIFY(!reset->property("enabled").toBool());
     bridge->setProperty("currentTrackPath", QStringLiteral("/fixture/second.wav"));
     bridge->setProperty("currentPlaySerial", 2);
     bridge->setProperty("durationSeconds", 340.0);
@@ -6422,7 +6433,7 @@ void TransportInputSmokeTest::plotSwitchKeepsThePassage() {
     bridge->setProperty("playbackState", QStringLiteral("Paused"));
     viewer->setProperty("visualizationMode", 0);
     QTRY_VERIFY(std::isfinite(plot->visibleStartSeconds()));
-    // No wheel input yet. The initial scale transfers in both displays,
+    // The initial scale transfers in both displays,
     // without turning the return trip into a manual spectrogram zoom.
     for (int display : {0, 1}) {
         bridge->setProperty("spectrogramDisplayMode", display);
@@ -6515,10 +6526,7 @@ void TransportInputSmokeTest::plotSwitchKeepsThePassage() {
     // round trip through the spectrogram must not restore the old zoom.
     viewer->setProperty("visualizationMode", 1);
     QVERIFY(wave->zoomLevel() > 1.0);
-    const QPointF point = wave->mapToScene(wave->boundingRect().center());
-    QWheelEvent wheel(point, window->mapToGlobal(point), QPoint(), QPoint(0, -120 * 60),
-        Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
-    QCoreApplication::sendEvent(wave, &wheel);
+    wheelZoom(-60);
     QCOMPARE(wave->zoomLevel(), 1.0);
     viewer->setProperty("visualizationMode", 0);
     viewer->setProperty("visualizationMode", 1);

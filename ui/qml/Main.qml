@@ -2395,7 +2395,11 @@ ApplicationWindow {
             ? spectrogramSurface.zoomLevel / spectrogramSurface.defaultZoomLevel
             : waveformSurface.waveformItem.zoomLevel / visualizationSurface.defaultWaveformZoom
 
-        readonly property bool zoomed: Math.abs(visualizationSurface.zoomLevel - 1.0) > 0.001
+        // A wheel round trip can return to 100% with a rounding error.
+        function isZoomed(relativeZoom) {
+            return Math.abs(relativeZoom - 1.0) > 0.001
+        }
+        readonly property bool zoomed: visualizationSurface.isZoomed(visualizationSurface.zoomLevel)
 
         // The shown plot's pointer, for the areas over it that take a press
         // for the focus, which would show an arrow of their own.
@@ -2411,11 +2415,11 @@ ApplicationWindow {
             ? visualizationSurface.settledMode : visualizationSurface.chosenMode
         readonly property bool viewZoomed: {
             if (visualizationSurface.viewBandMode === 0)
-                return Math.abs(spectrogramSurface.zoomLevel / spectrogramSurface.defaultZoomLevel - 1.0) > 0.001
+                return visualizationSurface.isZoomed(spectrogramSurface.zoomLevel / spectrogramSurface.defaultZoomLevel)
             const wave = waveformSurface.waveformItem
             const span = wave.visibleEndSeconds - wave.visibleStartSeconds
             return span > 0 && span < wave.durationSeconds
-                && Math.abs(wave.durationSeconds / span / visualizationSurface.defaultWaveformZoom - 1.0) > 0.001
+                && visualizationSurface.isZoomed(wave.durationSeconds / span / visualizationSurface.defaultWaveformZoom)
         }
         readonly property QtObject viewBandPlot: !visualizationSurface.viewZoomed ? null
             : visualizationSurface.viewBandMode === 0
@@ -2486,6 +2490,8 @@ ApplicationWindow {
             function onWheelZoomed() {
                 const level = waveformSurface.waveformItem.zoomLevel
                 visualizationSurface.wholeTrackPlay = level === 1 ? root.uiBridge.currentPlaySerial : -1
+                if (!visualizationSurface.zoomed)
+                    visualizationSurface.lastDefaultWaveformZoom = level
                 if (level === 1 || !visualizationSurface.zoomed)
                     spectrogramSurface.chooseZoom(0)
             }
@@ -2512,8 +2518,9 @@ ApplicationWindow {
         }
         function useDefaultScale() {
             const wave = waveformSurface.waveformItem
+            const relativeZoom = wave.zoomLevel / visualizationSurface.lastDefaultWaveformZoom
             if (visualizationSurface.wholeTrackPlay !== root.uiBridge.currentPlaySerial
-                    && (wave.zoomLevel === 1 || wave.zoomLevel === visualizationSurface.lastDefaultWaveformZoom))
+                    && (wave.zoomLevel === 1 || !visualizationSurface.isZoomed(relativeZoom)))
                 visualizationSurface.applyDefaultWaveformZoom()
         }
         readonly property var waveformScaleInputs: [visualizationSurface.defaultWaveformZoom,
@@ -2541,7 +2548,7 @@ ApplicationWindow {
                         Math.min(spectrum.maximumZoomLevel, requested))
                     // A round trip through the waveform need not restart
                     // analysis just to round the zoom to a whole sample hop.
-                    if (wave.zoomLevel > 1 && wave.zoomLevel !== visualizationSurface.defaultWaveformZoom
+                    if (wave.zoomLevel > 1 && visualizationSurface.isZoomed(wave.zoomLevel / visualizationSurface.defaultWaveformZoom)
                             && spectrum.spanAtZoom(projected) !== span) {
                         spectrogramSurface.chooseZoom(projected)
                     }

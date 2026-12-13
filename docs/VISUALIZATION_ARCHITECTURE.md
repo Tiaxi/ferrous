@@ -243,6 +243,9 @@ the view. The ordered channel pair, track token and column spacing must
 match. Changing tracks, switching between Rolling and Centered, or
 changing the FFT size or frequency cap discards the saved rings.
 Taking the window off screen releases them along with the active ring.
+Rolling history that still spans a gapless transition belongs to the
+continuous timeline. The first plot switch starts a new timeline for
+the playing file, so that history cannot be restored on return.
 
 These budgets exclude the rendered images, decoder state and work in flight.
 On glibc, [allocator setup](../ui/src/HeapAllocator.cpp) sets the mapping and

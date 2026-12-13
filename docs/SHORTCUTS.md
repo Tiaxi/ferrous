@@ -109,7 +109,9 @@ and shows the history up to the playhead.
 All plots return to the same time scale. To see the entire waveform, scroll out.
 By default, short tracks stretch to fill the view. To change this, open
 **Settings › Configure Ferrous… › Visualization** and clear
-**Stretch tracks shorter than the view to fill it**.
+**Stretch tracks shorter than the view to fill it**. With stretching off,
+a short track can leave empty space in a spectral plot. The waveform
+always fills the available width.
 
 ## Viewers
 
