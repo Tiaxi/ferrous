@@ -2848,6 +2848,8 @@ QVariantMap BridgeClient::settingDefaults() const {
         {QStringLiteral("lastFmShowScrobbleProgress"), defaults.lastFmShowScrobbleProgress},
         {QStringLiteral("lastFmNowPlayingShortTracks"), defaults.lastFmNowPlayingShortTracks},
         {QStringLiteral("lastFmSendScrobblesAtPlayEnd"), defaults.lastFmSendScrobblesAtPlayEnd},
+        {QStringLiteral("audioOutputId"), defaults.audioOutputId},
+        {QStringLiteral("pauseOnOutputDisconnect"), defaults.pauseOnOutputDisconnect},
         {QStringLiteral("replayGainMode"), defaults.replayGainMode},
         {QStringLiteral("replayGainPreampDb"), double(defaults.replayGainPreampDb)},
         {QStringLiteral("replayGainUntaggedDb"), double(defaults.replayGainUntaggedDb)},
@@ -3460,6 +3462,15 @@ double replayGainSettingDb(double db) {
 }
 
 } // namespace
+
+void BridgeClient::setAudioOutput(const QString &id, const QString &name, bool pause) {
+    if (sendBinaryCommand(BinaryBridgeCodec::encodeCommandAudioOutput(id, name, pause))) {
+        m_audioOutputId = id;
+        m_audioOutputName = name;
+        m_pauseOnOutputDisconnect = pause;
+        scheduleSnapshotChanged();
+    }
+}
 
 void BridgeClient::sendReplayGain() {
     sendBinaryCommand(BinaryBridgeCodec::encodeCommandReplayGain(
@@ -7263,6 +7274,18 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         : m_spectrogramFrequencyCap;
     if (m_spectrogramFrequencyCap != spectrogramFrequencyCap) {
         m_spectrogramFrequencyCap = spectrogramFrequencyCap;
+        changed = true;
+        snapshotSignalChanged = true;
+    }
+
+    if (snapshot.settings.present && (snapshot.settings.audioOutputId != m_audioOutputId
+        || snapshot.settings.audioOutputName != m_audioOutputName
+        || snapshot.settings.pauseOnOutputDisconnect != m_pauseOnOutputDisconnect
+        || snapshot.settings.audioDevices != m_audioDevices)) {
+        m_audioOutputId = snapshot.settings.audioOutputId;
+        m_audioOutputName = snapshot.settings.audioOutputName;
+        m_pauseOnOutputDisconnect = snapshot.settings.pauseOnOutputDisconnect;
+        m_audioDevices = snapshot.settings.audioDevices;
         changed = true;
         snapshotSignalChanged = true;
     }

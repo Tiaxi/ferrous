@@ -34,8 +34,8 @@ use crate::panic_guard;
 #[cfg(test)]
 use crate::panic_guard::test_hooks;
 use crate::playback::{
-    GainChoice, PathRenames, PlaybackState, RepeatMode, ReplayGainMode, ReplayGainReport,
-    ReplayGainSettings,
+    AudioDevice, AudioOutput, GainChoice, PathRenames, PlaybackState, RepeatMode, ReplayGainMode,
+    ReplayGainReport, ReplayGainSettings,
 };
 use crate::properties;
 use crate::tag_editor;
@@ -2724,6 +2724,24 @@ fn parse_settings_command(
         82 => BridgeSettingsCommand::SetShowReplayGainInStatusBar(reader.read_u8()? != 0),
         87 => BridgeSettingsCommand::SetLastFmNowPlayingShortTracks(reader.read_u8()? != 0),
         88 => BridgeSettingsCommand::SetLastFmSendScrobblesAtPlayEnd(reader.read_u8()? != 0),
+        91 => {
+            let id = reader.read_string()?;
+            let name = reader.read_string()?;
+            let device = if id.is_empty() && name.is_empty() {
+                None
+            } else {
+                Some(AudioDevice::new(id, name).ok_or("invalid audio output")?)
+            };
+            let pause_on_disconnect = match reader.read_u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err("invalid disconnect policy".into()),
+            };
+            BridgeSettingsCommand::SetAudioOutput(AudioOutput {
+                device,
+                pause_on_disconnect,
+            })
+        }
         _ => return Ok(None),
     };
     reader.expect_done()?;
@@ -3622,7 +3640,22 @@ fn encode_settings_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
         &mut out,
         u8::from(integrations.lastfm_send_scrobbles_at_play_end),
     );
+    push_audio_output(&mut out, snapshot);
     out
+}
+
+fn push_audio_output(out: &mut Vec<u8>, snapshot: &BridgeSnapshot) {
+    // Command 91: preferred ID, display name and disconnect policy.
+    let output = &snapshot.settings.audio_output;
+    let device = output.device.as_ref();
+    push_string(out, device.map_or("", |d| d.id.as_str()));
+    push_string(out, device.map_or("", |d| d.name.as_str()));
+    push_u8(out, u8::from(output.pause_on_disconnect));
+    push_u32(out, clamp_u32(snapshot.audio_devices.len()));
+    for device in snapshot.audio_devices.iter() {
+        push_string(out, &device.id);
+        push_string(out, &device.name);
+    }
 }
 
 /// The `ReplayGain` settings as command 81 lays them out: the u8 mode (0
@@ -4273,6 +4306,7 @@ mod tests {
 
     fn sample_snapshot() -> BridgeSnapshot {
         BridgeSnapshot {
+            audio_devices: Arc::default(),
             play_serial: 0,
             playback: PlaybackSnapshot {
                 state: PlaybackState::Playing,
@@ -4377,6 +4411,7 @@ mod tests {
             queue_undo: QueueUndoState::default(),
             settings: super::super::BridgeSettings {
                 volume: 0.75,
+                audio_output: AudioOutput::default(),
                 replay_gain: crate::playback::ReplayGainSettings::default(),
                 show_replay_gain_in_status_bar: true,
                 fft_size: 2048,
@@ -6404,14 +6439,13 @@ mod tests {
                 87,
                 BridgeSettingsCommand::SetLastFmNowPlayingShortTracks,
                 |settings, on| settings.integrations.lastfm_now_playing_short_tracks = on,
-                2,
+                2 + SETTINGS_AUDIO_OUTPUT_BYTES,
             ),
-            // The last byte of the section.
             (
                 88,
                 BridgeSettingsCommand::SetLastFmSendScrobblesAtPlayEnd,
                 |settings, on| settings.integrations.lastfm_send_scrobbles_at_play_end = on,
-                1,
+                1 + SETTINGS_AUDIO_OUTPUT_BYTES,
             ),
         ];
         for (id, command, set, from_end) in switches {
@@ -6452,7 +6486,9 @@ mod tests {
     /// The bytes after the ReplayGain settings, which end the settings
     /// section: whether a track too short to scrobble shows as now playing,
     /// and whether a scrobble is sent once its play ends.
-    const SETTINGS_AFTER_REPLAY_GAIN_BYTES: usize = 2;
+    const SETTINGS_AFTER_REPLAY_GAIN_BYTES: usize = 2 + SETTINGS_AUDIO_OUTPUT_BYTES;
+    // Two empty strings, the disconnect policy and an empty device list.
+    const SETTINGS_AUDIO_OUTPUT_BYTES: usize = 13;
 
     /// The bytes of no changed keyboard shortcuts and their generation,
     /// then of the ReplayGain settings and those after them, which end the
@@ -6661,6 +6697,34 @@ mod tests {
         assert!(settings
             [..settings.len() - SETTINGS_REPLAY_GAIN_BYTES - SETTINGS_AFTER_REPLAY_GAIN_BYTES]
             .ends_with(&keyboard_shortcuts_payload(&[], 2)));
+    }
+
+    #[test]
+    fn audio_output_command_and_device_list_round_trip() {
+        let mut snapshot = sample_snapshot();
+        let dac = AudioDevice::new("usb.1".into(), "DAC".into()).unwrap();
+        snapshot.audio_devices = Arc::from([dac.clone()]);
+        for device in [Some(dac.clone()), None] {
+            snapshot.settings.audio_output = AudioOutput {
+                device,
+                pause_on_disconnect: false,
+            };
+            let mut tail = Vec::new();
+            push_audio_output(&mut tail, &snapshot);
+            assert!(encode_settings_section(&snapshot).ends_with(&tail));
+            let mut list = Vec::new();
+            push_u32(&mut list, 1);
+            push_string(&mut list, &dac.id);
+            push_string(&mut list, &dac.name);
+            let payload = tail.strip_suffix(list.as_slice()).unwrap();
+            let parse = |bytes| parse_binary_command(&encode_command(91, bytes));
+            assert!(
+                matches!(parse(payload).unwrap(), Some(BridgeCommand::Settings(
+                BridgeSettingsCommand::SetAudioOutput(output))) if output == snapshot.settings.audio_output)
+            );
+            assert!(parse(&payload[..payload.len() - 1]).is_err());
+            assert!(parse(&tail).is_err());
+        }
     }
 
     /// Command 81's payload.

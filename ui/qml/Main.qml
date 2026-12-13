@@ -338,6 +338,10 @@ ApplicationWindow {
         property bool lastFmShowScrobbleProgress: true
         property bool lastFmNowPlayingShortTracks: true
         property bool lastFmSendScrobblesAtPlayEnd: false
+        property string audioOutputId: ""
+        property string audioOutputName: ""
+        property bool pauseOnOutputDisconnect: true
+        property var audioDevices: []
         property int replayGainMode: 0
         property double replayGainPreampDb: 0
         property double replayGainUntaggedDb: 0
@@ -469,6 +473,7 @@ ApplicationWindow {
                 spectrogramZoomEnabled: true, libraryWatchEnabled: true,
                 spectrogramFrequencyCap: false, lastFmShowScrobbleProgress: true,
                 lastFmNowPlayingShortTracks: true, lastFmSendScrobblesAtPlayEnd: false,
+                audioOutputId: "", pauseOnOutputDisconnect: true,
                 lastFmScrobblingEnabled: false, replayGainMode: 0, replayGainPreampDb: 0,
                 replayGainUntaggedDb: 0, showReplayGainInStatusBar: true
             }
@@ -490,6 +495,11 @@ ApplicationWindow {
         function setLastFmShowScrobbleProgress(value) { lastFmShowScrobbleProgress = value }
         function setLastFmNowPlayingShortTracks(value) { lastFmNowPlayingShortTracks = value }
         function setLastFmSendScrobblesAtPlayEnd(value) { lastFmSendScrobblesAtPlayEnd = value }
+        function setAudioOutput(id, name, pause) {
+            audioOutputId = id
+            audioOutputName = name
+            pauseOnOutputDisconnect = pause
+        }
         function setReplayGainMode(value) { replayGainMode = value }
         function setReplayGainPreampDb(value) { replayGainPreampDb = value }
         function setReplayGainUntaggedDb(value) { replayGainUntaggedDb = value }

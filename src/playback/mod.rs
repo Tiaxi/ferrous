@@ -11,7 +11,9 @@ use crossbeam_channel::{Receiver, Sender};
 use crate::analysis::AnalysisCommand;
 
 pub mod clock;
+pub mod output_device;
 pub use clock::{monotonic_now, MonotonicTime};
+pub use output_device::{AudioDevice, AudioOutput};
 pub(crate) mod play_next;
 pub use play_next::PlayNextRestore;
 pub mod replay_gain;
@@ -263,6 +265,7 @@ pub enum PlaybackCommand {
         expected: FileStamp,
     },
     SetVolume(f32),
+    SetAudioOutput(AudioOutput),
     /// Level tracks with their `ReplayGain` tags, from the next buffer the
     /// output plays. Apart from the volume, which stays the user's.
     SetReplayGain(ReplayGainSettings),
@@ -316,6 +319,7 @@ pub enum TrackChangeKind {
 
 #[derive(Debug, Clone)]
 pub enum PlaybackEvent {
+    AudioDevices(Arc<[AudioDevice]>),
     Snapshot(PlaybackSnapshot),
     /// The engine changed track. `snapshot` is its playback once the change
     /// is applied, in place of a separate [`PlaybackEvent::Snapshot`], so

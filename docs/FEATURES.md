@@ -28,6 +28,19 @@ To return to the saved queue, choose **File › Open Files…** and open the pla
 
 See [Keyboard and mouse](SHORTCUTS.md) for playback controls and shortcuts.
 
+### Audio output
+
+Choose **Settings › Configure Ferrous… › Playback › Audio output** to send
+music to a device such as a USB DAC while other apps keep using the desktop
+output. Choose **System default** to let the desktop route Ferrous again.
+
+Ferrous remembers the device. If it is unavailable at startup, playback uses
+the system default. Disconnecting the selected device during playback pauses
+the music by default. Clear **Pause when the selected device disconnects**
+to let Ferrous continue on the system default. Your desktop can still send a
+Pause command when you unplug a device. Ferrous switches back when the
+device reconnects. If paused, press Play to resume.
+
 ## Library
 
 Ferrous groups the music in your folders by artist and album. It scans the folders

@@ -249,6 +249,7 @@ private slots:
     void queueColumnWidthsAreDecodedFromTheSettingsAndTheWindowLayout();
     void settingsAreSentAndDecodedAsTheBackendHasThem_data();
     void settingsAreSentAndDecodedAsTheBackendHasThem();
+    void audioOutputPreferenceAndDevicesReachTheDialog();
     void replayGainSettingsAreSentAndDecodedAsTheBackendHasThem();
     void lastFmNowPlayingShortTracksIsSentAndEndsTheSettingsSection();
     void lastFmSendScrobblesAtPlayEndIsSentAndEndsTheSettingsSection();
@@ -3223,6 +3224,41 @@ QByteArray replayGainSettingsPayload(quint8 mode, float preampDb, float untagged
     out.setFloatingPointPrecision(QDataStream::SinglePrecision);
     out << mode << preampDb << untaggedDb << quint8(showInStatusBar ? 1 : 0);
     return payload;
+}
+
+void BridgeClientTest::audioOutputPreferenceAndDevicesReachTheDialog() {
+    BridgeClient client;
+    isolateBridgeClient(client);
+    QByteArray sent;
+    client.m_sendCommandOverride = [&sent](const QByteArray &command) {
+        sent = command;
+        return true;
+    };
+    client.setAudioOutput(QStringLiteral("usb.1"), QStringLiteral("DAC"), false);
+    QCOMPARE(qFromLittleEndian<quint16>(sent.constData()), quint16(91));
+    const QByteArray output = sent.mid(BinaryBridgeCodec::kCommandHeaderBytes);
+    QCOMPARE(output, QByteArray::fromHex("050000007573622e310300000044414300"));
+    QVERIFY(BinaryBridgeCodec::encodeCommandAudioOutput(QString(1025, u'a'), QStringLiteral("DAC"), true).isEmpty());
+
+    const QByteArray settings = replayGainSettingsPayload(0, 0, 0, true)
+        + QByteArray::fromHex("0100") + output + QByteArray::fromHex("01000000") + output.chopped(1);
+    const auto decode = [](const QByteArray &payload, BinaryBridgeCodec::DecodedSnapshot *snapshot) {
+        QString error;
+        return BinaryBridgeCodec::decodeSnapshotPacket(
+            packetWithSection(BinaryBridgeCodec::SectionSettings, payload), snapshot, &error);
+    };
+    BinaryBridgeCodec::DecodedSnapshot snapshot;
+    QVERIFY(decode(settings, &snapshot));
+    QVERIFY(client.processBinarySnapshot(snapshot));
+    QCOMPARE(client.audioOutputId(), QStringLiteral("usb.1"));
+    QCOMPARE(client.audioOutputName(), QStringLiteral("DAC"));
+    QVERIFY(!client.pauseOnOutputDisconnect());
+    QCOMPARE(client.audioDevices().size(), 1);
+    QCOMPARE(client.audioDevices().first().toMap().value(QStringLiteral("id")), QStringLiteral("usb.1"));
+    QVERIFY(!decode(settings.chopped(1), &snapshot));
+    QVERIFY(!decode(settings + 'x', &snapshot));
+    client.setAudioOutput({}, {}, true);
+    QCOMPARE(sent.mid(BinaryBridgeCodec::kCommandHeaderBytes), QByteArray::fromHex("000000000000000001"));
 }
 
 void BridgeClientTest::replayGainSettingsAreSentAndDecodedAsTheBackendHasThem() {
@@ -11471,7 +11507,9 @@ void BridgeClientTest::settingDefaultsAreANewBackendsSettings() {
     QVERIFY(snapshots.wait(5000));
     // Configure Ferrous's Defaults: what the backend starts with.
     const QVariantMap defaults = client->settingDefaults();
-    QCOMPARE(defaults.size(), 27);
+    QCOMPARE(defaults.size(), 29);
+    QCOMPARE(defaults.value(QStringLiteral("audioOutputId")).toString(), QString());
+    QCOMPARE(defaults.value(QStringLiteral("pauseOnOutputDisconnect")), QVariant(true));
     // The level meter is off for new installs.
     QCOMPARE(defaults.value(QStringLiteral("showLevelMeter")), QVariant(false));
     for (auto it = defaults.cbegin(); it != defaults.cend(); ++it) {

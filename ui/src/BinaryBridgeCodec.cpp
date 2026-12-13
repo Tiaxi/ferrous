@@ -613,6 +613,34 @@ bool readKeyboardShortcuts(Reader &reader, KeyboardShortcuts *out) {
     return true;
 }
 
+// Match AudioDevice::new and the empty pair for the system default.
+bool validDeviceText(const QString &text) {
+    return !text.trimmed().isEmpty() && text.toUtf8().size() <= 1024
+        && std::none_of(text.cbegin(), text.cend(), [](QChar c) { return c.category() == QChar::Other_Control; });
+}
+
+bool readAudioOutput(Reader &reader, DecodedSettings *out) {
+    quint8 pause = 0;
+    quint32 count = 0;
+    if (!reader.readUtf8(&out->audioOutputId) || !reader.readUtf8(&out->audioOutputName)
+        || ((!out->audioOutputId.isEmpty() || !out->audioOutputName.isEmpty())
+            && (!validDeviceText(out->audioOutputId) || !validDeviceText(out->audioOutputName)))
+        || !reader.readU8(&pause) || pause > 1 || !reader.readU32(&count)
+        || static_cast<qsizetype>(count) > reader.remaining() / 8) {
+        return false;
+    }
+    out->pauseOnOutputDisconnect = pause != 0;
+    for (quint32 i = 0; i < count; ++i) {
+        QString id;
+        QString name;
+        if (!reader.readUtf8(&id) || !reader.readUtf8(&name) || !validDeviceText(id) || !validDeviceText(name)) {
+            return false;
+        }
+        out->audioDevices.append(QVariantMap{{QStringLiteral("id"), id}, {QStringLiteral("name"), name}});
+    }
+    return true;
+}
+
 bool decodeSettingsSection(const QByteArray &payload, DecodedSettings *out) {
     if (!out) {
         return false;
@@ -726,7 +754,7 @@ bool decodeSettingsSection(const QByteArray &payload, DecodedSettings *out) {
     if (!reader.atEnd() && !reader.readU8(&lastFmSendScrobblesAtPlayEnd)) {
         return false;
     }
-    if (!reader.atEnd()) {
+    if ((!reader.atEnd() && !readAudioOutput(reader, out)) || !reader.atEnd()) {
         return false;
     }
     out->present = true;
@@ -1005,6 +1033,16 @@ QByteArray encodeCommandSpectrogramViewAnchor(quint64 trackToken, double centerS
     std::memcpy(&bits, &seconds, sizeof(bits));
     appendLe<quint64>(payload, bits);
     return finalizeCommand(CmdSetSpectrogramViewAnchor, payload);
+}
+
+QByteArray encodeCommandAudioOutput(const QString &id, const QString &name, bool pause) {
+    QByteArray payload;
+    if (((!id.isEmpty() || !name.isEmpty()) && (!validDeviceText(id) || !validDeviceText(name)))
+        || !appendUtf8(payload, id) || !appendUtf8(payload, name)) {
+        return {};
+    }
+    payload.append(static_cast<char>(pause));
+    return finalizeCommand(CmdSetAudioOutput, payload);
 }
 
 QByteArray encodeCommandReplayGain(quint8 mode, float preampDb, float untaggedDb) {

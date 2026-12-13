@@ -229,6 +229,10 @@ pub(super) fn process_playback_event(
     state: &mut BridgeState,
 ) -> SnapshotUrgency {
     match event {
+        PlaybackEvent::AudioDevices(devices) => {
+            state.audio_devices = devices;
+            SnapshotUrgency::Immediate
+        }
         PlaybackEvent::Snapshot(mut snapshot) => {
             if let Some(current) = snapshot.current.as_mut() {
                 remap_unacknowledged_engine_path(state, current);

@@ -26,6 +26,7 @@ use super::channel_mix::ChannelMix;
 use super::clock::{self, MonotonicClock, MonotonicTime};
 use super::file_source::{opened_file_upstream, Releases};
 use super::gain_stage::GainStage;
+use super::output_device::pulse::{Monitor, Routing};
 use super::parsebin_stall;
 use super::queue::{
     same_audio_extension, CancelledAdvance, CommittedAdvance, GaplessQueue, Handoff, ManualMove,
@@ -38,6 +39,7 @@ use super::{
     PlaybackErrorOutcome, PlaybackEvent, PlaybackSnapshot, PlaybackState, RepeatMode,
     ReplayGainReport, TrackChangeKind, TrackPick,
 };
+use super::{AudioDevice, AudioOutput};
 use crate::file_identity::{self, file_id, FileId, ResolvedPath, WatchedFile};
 
 /// Tracks that may fail in a row before playback stops. A track that plays
@@ -355,6 +357,9 @@ enum OutputRise {
 
 struct GstPlaybackRuntime {
     playbin: gst::Element,
+    monitor: Option<Monitor>,
+    output_sink: Option<gst::Element>,
+    routing: Routing,
     /// Shared with the about-to-finish callback, which hands a successor
     /// to playbin while it holds this lock. Lock order: this lock, then
     /// `stream_durations`. Apart from that handover, never call into
@@ -541,9 +546,12 @@ pub fn spawn_engine_on_test_output(
     exit_tx: Sender<EngineExit>,
 ) -> Sender<PlaybackCommand> {
     spawn_engine_with_output(analysis_tx, event_tx, failure, exit_tx, || {
-        Ok(gst::ElementFactory::make("fakesink")
-            .property("sync", true)
-            .build()?)
+        Ok((
+            gst::ElementFactory::make("fakesink")
+                .property("sync", true)
+                .build()?,
+            None,
+        ))
     })
 }
 
@@ -574,7 +582,7 @@ fn spawn_engine_with_output(
     event_tx: Sender<PlaybackEvent>,
     failure: &Arc<OnceLock<String>>,
     exit_tx: Sender<EngineExit>,
-    build_output: fn() -> anyhow::Result<gst::Element>,
+    build_output: fn() -> anyhow::Result<Output>,
 ) -> Sender<PlaybackCommand> {
     #[cfg(test)]
     wait_for_gstreamer_registry();
@@ -656,6 +664,9 @@ impl GstPlaybackRuntime {
         let (stream_volume, stream_volume_rx) = StreamVolumeWatch::new(1.0);
         Self {
             playbin,
+            monitor: None,
+            output_sink: None,
+            routing: Routing::default(),
             queue_state,
             analysis_tx,
 
@@ -1534,6 +1545,47 @@ impl GstPlaybackRuntime {
         self.emit_snapshot();
     }
 
+    fn route_output(&mut self, preference: AudioOutput, devices: Arc<[AudioDevice]>) {
+        let list_changed = devices != self.routing.devices;
+        let (changed, pause) = self.routing.update(preference, devices);
+        if list_changed {
+            let _ = self
+                .event_tx
+                .send(PlaybackEvent::AudioDevices(self.routing.devices.clone()));
+        }
+        if !changed {
+            return;
+        }
+        if pause {
+            self.pause();
+        }
+        if self.snapshot.state == PlaybackState::Stopped {
+            self.apply_output_device();
+        } else {
+            // Reopen even during preroll. This also lets the server choose
+            // the default again: setting a null device on a running stream
+            // is not a move to the default device.
+            self.restart = Some(RunRestart::Required);
+            self.restart_at_current_position();
+        }
+    }
+
+    fn apply_output_device(&self) {
+        if let Some(sink) = &self.output_sink {
+            // Keep WirePlumber from moving a named stream to speakers
+            // before the removal reaches us. We reopen on the default
+            // ourselves, paused or playing per the listener's policy.
+            let mut props = gst::Structure::new_empty("props");
+            if self.routing.target.is_some() {
+                props.set("node.dont-reconnect", "true");
+                props.set("node.dont-fallback", "true");
+                props.set("node.follow-default-target", "false");
+            }
+            sink.set_property("stream-properties", props);
+            sink.set_property("device", self.routing.target.as_deref());
+        }
+    }
+
     fn pause(&mut self) {
         if self.snapshot.state != PlaybackState::Playing {
             return;
@@ -1981,6 +2033,7 @@ impl GstPlaybackRuntime {
         };
         self.mute();
         let _ = self.set_pipeline_state(gst::State::Null);
+        self.apply_output_device();
         let _ = self.set_pipeline_state(gst::State::Ready);
         // Also drops a successor staged while the old run was stopping.
         self.begin_pipeline_run(true);
@@ -3001,6 +3054,9 @@ impl GstPlaybackRuntime {
             PlaybackCommand::Seek(pos) => self.seek(pos, 1),
             PlaybackCommand::Cue { position, expected } => self.cue(position, expected),
             PlaybackCommand::SetVolume(volume) => self.set_volume(volume),
+            PlaybackCommand::SetAudioOutput(output) => {
+                self.route_output(output, self.routing.devices.clone());
+            }
             PlaybackCommand::SetReplayGain(settings) => self.set_replay_gain(settings),
             PlaybackCommand::SetRepeatMode(mode) => self.set_repeat_mode(mode),
             PlaybackCommand::SetShuffle(enabled) => self.set_shuffle(enabled),
@@ -3195,6 +3251,26 @@ impl GstPlaybackRuntime {
             err.debug()
         );
         let error = err.error();
+        // Removal can race the provider notification or opening a stream.
+        // Fall back once for this target. Never skip a track for it, or
+        // interpret an input/decoder failure as a lost output.
+        if let Some(target) = &self.routing.target {
+            if self
+                .output_sink
+                .as_ref()
+                .is_some_and(|sink| err.src() == Some(sink.upcast_ref()))
+            {
+                let remaining = self
+                    .routing
+                    .devices
+                    .iter()
+                    .filter(|d| d.id != *target)
+                    .cloned()
+                    .collect();
+                self.route_output(self.routing.preference.clone(), remaining);
+                return;
+            }
+        }
         let file = input_file(err.src());
         let not_found = error.matches(gst::ResourceError::NotFound);
         let (file, detail) = match self.missing_plugin.take() {
@@ -3303,7 +3379,7 @@ impl GstPlaybackRuntime {
 fn start_gst_engine(
     event_tx: Sender<PlaybackEvent>,
     analysis_tx: Sender<AnalysisCommand>,
-    build_output: fn() -> anyhow::Result<gst::Element>,
+    build_output: impl FnOnce() -> anyhow::Result<Output>,
 ) -> anyhow::Result<(GstPlaybackRuntime, gst::Bus)> {
     gst::init().context("GStreamer could not be initialized")?;
     configure_raw_surround_decoding();
@@ -3319,7 +3395,7 @@ fn start_gst_engine(
     let output_mix = Arc::new(OutputMix::default());
     let gain_stage = GainStage::new();
 
-    let output = build_output()?;
+    let (output, monitor) = build_output()?;
     let output_segments = OutputSegments::observe(&output);
     let analysis_sink =
         build_audio_output_bin(analysis_tx.clone(), &output_mix, &gain_stage, &output)?;
@@ -3354,6 +3430,11 @@ fn start_gst_engine(
         stream_durations,
         stream_ends,
     );
+    if let Some(monitor) = monitor {
+        runtime.output_sink = Some(output);
+        runtime.route_output(AudioOutput::default(), monitor.devices());
+        runtime.monitor = Some(monitor);
+    }
     runtime.output_segments = output_segments;
     runtime.gain_stage = gain_stage;
     runtime.input_switches.connect(&runtime.playbin);
@@ -3431,6 +3512,10 @@ fn run_gst_engine(
     // stopped, there is none.
     let (wake_tx, wake_rx) = bounded::<()>(1);
     let located_rx = runtime.located_rx.clone();
+    let outputs = runtime
+        .monitor
+        .as_ref()
+        .map_or_else(crossbeam_channel::never, |monitor| monitor.changed.clone());
     let stream_volume_rx = runtime.stream_volume_rx.clone();
     runtime.releases.wake_with(wake_tx.clone());
     // Nothing posts on the bus of the stopped pipeline meanwhile, so every
@@ -3468,6 +3553,12 @@ fn run_gst_engine(
                 }
             }
             recv(wake_rx) -> _ => {}
+            recv(outputs) -> _ => {
+                runtime.drain_bus(bus);
+                if let Some(monitor) = &runtime.monitor {
+                    runtime.route_output(runtime.routing.preference.clone(), monitor.devices());
+                }
+            }
             recv(located_rx) -> located => {
                 if let Ok(located) = located {
                     runtime.drain_bus(bus);
@@ -4639,12 +4730,23 @@ fn mute_sample(format: gstreamer_audio::AudioFormatInfo, positive: bool) -> [u8;
     bytes
 }
 
-fn build_output_sink() -> anyhow::Result<gst::Element> {
-    let output_sink_name = std::env::var("FERROUS_GST_OUTPUT_SINK")
+type Output = (gst::Element, Option<Monitor>);
+
+fn build_output_sink() -> anyhow::Result<Output> {
+    let requested = std::env::var("FERROUS_GST_OUTPUT_SINK")
         .ok()
-        .filter(|sink| !sink.trim().is_empty())
-        .unwrap_or_else(|| "autoaudiosink".to_string());
-    gst::ElementFactory::make(&output_sink_name)
+        .filter(|sink| !sink.trim().is_empty());
+    // An override (including CTest's fake sink) owns its entire route.
+    // Probe on the GStreamer worker, before a saved queue can preroll.
+    if !cfg!(test) && requested.is_none() {
+        if let Some(monitor) = Monitor::start() {
+            if let Ok(sink) = gst::ElementFactory::make("pulsesink").build() {
+                return Ok((sink, Some(monitor)));
+            }
+        }
+    }
+    let output_sink_name = requested.as_deref().unwrap_or("autoaudiosink");
+    gst::ElementFactory::make(output_sink_name)
         .build()
         .or_else(|_| {
             eprintln!(
@@ -4652,6 +4754,7 @@ fn build_output_sink() -> anyhow::Result<gst::Element> {
             );
             gst::ElementFactory::make("autoaudiosink").build()
         })
+        .map(|sink| (sink, None))
         .map_err(|_| {
             anyhow!("no audio output is available; install the GStreamer good plugins (autoaudiosink)")
         })
@@ -7351,7 +7454,8 @@ mod engine_tests {
             let (analysis_tx, analysis) = unbounded();
             let (event_tx, events) = unbounded();
             let (mut runtime, bus) =
-                start_gst_engine(event_tx, analysis_tx, build_output).expect("engine starts");
+                start_gst_engine(event_tx, analysis_tx, || Ok((build_output()?, None)))
+                    .expect("engine starts");
             configure(&mut runtime);
             let playbin = runtime.playbin.clone();
             let queue = Arc::clone(&runtime.queue_state);
@@ -7467,6 +7571,7 @@ mod engine_tests {
                 PlaybackEvent::Error(error) => self.errors.push(error),
                 PlaybackEvent::Seeked { position } => self.seeked.push(position),
                 PlaybackEvent::PathsRemapped => {}
+                PlaybackEvent::AudioDevices(_) => {}
                 PlaybackEvent::OutsideVolume { level, .. } => self.outside_volumes.push(level),
             }
         }
@@ -10988,7 +11093,8 @@ mod engine_tests {
             let (analysis_tx, analysis) = unbounded();
             let (event_tx, events) = unbounded();
             let (mut runtime, bus) =
-                start_gst_engine(event_tx, analysis_tx, build_output).expect("engine starts");
+                start_gst_engine(event_tx, analysis_tx, || Ok((build_output()?, None)))
+                    .expect("engine starts");
             runtime.clock = clock;
             let trace = Trace::new(&runtime);
             Self {
@@ -11159,6 +11265,84 @@ mod engine_tests {
                     _ => None,
                 })
                 .collect()
+        }
+    }
+
+    #[test]
+    fn audio_output_follows_the_saved_device_without_resuming_or_changing_tracks() {
+        let fixtures = Fixtures::new("audio-output");
+        let a = fixtures.wav("a.wav", 1500);
+        let b = fixtures.wav("b.wav", 4000);
+        let dac = AudioDevice::new("usb.dac".into(), "USB DAC".into()).unwrap();
+        let devices: Arc<[AudioDevice]> = Arc::from([dac.clone()]);
+        for pause_on_disconnect in [true, false] {
+            let mut engine = DirectEngine::start();
+            let preference = AudioOutput {
+                device: Some(dac.clone()),
+                pause_on_disconnect,
+            };
+            // Only inspect the property of this sink in Null. The real
+            // pipeline plays to a clocked fake output throughout.
+            let sink = gst::ElementFactory::make("pulsesink").build().unwrap();
+            engine.runtime.output_sink = Some(sink.clone());
+            engine
+                .runtime
+                .apply_command(PlaybackCommand::SetAudioOutput(preference.clone()));
+            assert!(engine.runtime.routing.target.is_none());
+            engine
+                .runtime
+                .route_output(preference.clone(), devices.clone());
+            assert_eq!(sink.property::<String>("device"), dac.id);
+            let mode = if pause_on_disconnect {
+                RepeatMode::One
+            } else {
+                RepeatMode::All
+            };
+            engine.play_until_opened(vec![a.clone(), b.clone()], mode);
+            engine.wait_until("playing with a successor before disconnect", |r| {
+                r.snapshot.position >= millis(100)
+                    && r.queue_state.lock().unwrap().successor_handed_to_pipeline()
+            });
+            let token = engine.runtime.snapshot.track_token;
+            let position = engine.runtime.snapshot.position;
+            engine
+                .runtime
+                .route_output(preference.clone(), Arc::default());
+            engine.wait_until("fallback seek", |r| !r.restarting() && !r.seek_pending());
+            assert!(sink.property::<Option<String>>("device").is_none());
+            let expected = if pause_on_disconnect {
+                PlaybackState::Paused
+            } else {
+                PlaybackState::Playing
+            };
+            assert_eq!(engine.runtime.snapshot.state, expected);
+            assert!(
+                engine.runtime.snapshot.position
+                    >= position.saturating_sub(Duration::from_millis(25))
+            );
+            engine.runtime.route_output(preference, devices.clone());
+            engine.wait_until("reconnected", |r| !r.restarting() && !r.seek_pending());
+            assert_eq!(sink.property::<String>("device"), dac.id);
+            assert_eq!(engine.runtime.snapshot.state, expected);
+            assert_eq!(engine.runtime.snapshot.track_token, token);
+            assert_eq!(engine.runtime.snapshot.current.as_ref(), Some(&a));
+            engine
+                .runtime
+                .apply_command(PlaybackCommand::SetAudioOutput(AudioOutput::default()));
+            engine.wait_until("system default", |r| !r.restarting() && !r.seek_pending());
+            assert!(sink.property::<Option<String>>("device").is_none());
+            assert_eq!(engine.runtime.snapshot.state, expected);
+            if pause_on_disconnect {
+                engine.runtime.apply_command(PlaybackCommand::Play);
+            }
+            engine.wait_until("gapless successor after output change", |r| {
+                r.snapshot.track_token != token
+            });
+            assert_eq!(
+                engine.runtime.snapshot.current.as_ref(),
+                Some(if pause_on_disconnect { &a } else { &b })
+            );
+            assert!(engine.errors().is_empty());
         }
     }
 
@@ -13292,7 +13476,7 @@ mod engine_tests {
 
     #[test]
     fn engine_that_cannot_start_reports_why_and_fails_commands() {
-        fn no_output() -> anyhow::Result<gst::Element> {
+        fn no_output() -> anyhow::Result<Output> {
             Err(anyhow!("no audio output in this test"))
         }
         let (analysis_tx, _analysis) = unbounded();
@@ -15369,8 +15553,8 @@ mod engine_tests {
         let a = fixtures.wav("a.wav", 20_000);
         let (analysis_tx, _analysis) = unbounded();
         let (event_tx, events) = unbounded();
-        let (runtime, bus) =
-            start_gst_engine(event_tx, analysis_tx, fake_output).expect("engine starts");
+        let (runtime, bus) = start_gst_engine(event_tx, analysis_tx, || Ok((fake_output()?, None)))
+            .expect("engine starts");
         let playbin = runtime.playbin.downgrade();
         let (commands, command_rx) = unbounded();
         let thread = std::thread::spawn(move || run_gst_engine(runtime, &bus, &command_rx));
@@ -15702,7 +15886,9 @@ mod engine_tests {
             let (analysis_tx, analysis) = unbounded();
             let (engine, events) =
                 crate::playback::PlaybackEngine::spawn(|event_tx, failure, exit_tx| {
-                    spawn_engine_with_output(analysis_tx, event_tx, failure, exit_tx, fake_output)
+                    spawn_engine_with_output(analysis_tx, event_tx, failure, exit_tx, || {
+                        Ok((fake_output()?, None))
+                    })
                 });
             engine.command(PlaybackCommand::LoadQueue(vec![a.clone()]));
             engine.command(PlaybackCommand::Play);

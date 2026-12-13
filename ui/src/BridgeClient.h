@@ -167,6 +167,10 @@ class BridgeClient : public QObject {
     // the 64-bit mask itself stays in C++.
     Q_PROPERTY(QList<bool> mutedChannels READ mutedChannels NOTIFY playbackChanged)
     Q_PROPERTY(QList<bool> soloedChannels READ soloedChannels NOTIFY playbackChanged)
+    Q_PROPERTY(QString audioOutputId READ audioOutputId NOTIFY snapshotChanged)
+    Q_PROPERTY(QString audioOutputName READ audioOutputName NOTIFY snapshotChanged)
+    Q_PROPERTY(bool pauseOnOutputDisconnect READ pauseOnOutputDisconnect NOTIFY snapshotChanged)
+    Q_PROPERTY(QVariantList audioDevices READ audioDevices NOTIFY snapshotChanged)
     // How ReplayGain levels playback: a BinaryBridgeCodec::ReplayGainMode,
     // the preamp and the gain for files without gain tags, in dB, and
     // whether the status bar shows the gain it applies.
@@ -441,6 +445,10 @@ public:
     bool lastFmShowScrobbleProgress() const;
     bool lastFmNowPlayingShortTracks() const;
     bool lastFmSendScrobblesAtPlayEnd() const;
+    QString audioOutputId() const { return m_audioOutputId; }
+    QString audioOutputName() const { return m_audioOutputName; }
+    bool pauseOnOutputDisconnect() const { return m_pauseOnOutputDisconnect; }
+    QVariantList audioDevices() const { return m_audioDevices; }
     int replayGainMode() const;
     double replayGainPreampDb() const;
     double replayGainUntaggedDb() const;
@@ -610,6 +618,7 @@ public:
     Q_INVOKABLE void setLastFmNowPlayingShortTracks(bool value);
     Q_INVOKABLE void setLastFmSendScrobblesAtPlayEnd(bool value);
     // Each sends all three ReplayGain settings, with the one changed.
+    Q_INVOKABLE void setAudioOutput(const QString &id, const QString &name, bool pause);
     Q_INVOKABLE void setReplayGainMode(int mode);
     Q_INVOKABLE void setReplayGainPreampDb(double db);
     Q_INVOKABLE void setReplayGainUntaggedDb(double db);
@@ -1298,6 +1307,10 @@ private:
     bool m_lastFmShowScrobbleProgress{true};
     bool m_lastFmNowPlayingShortTracks{true};
     bool m_lastFmSendScrobblesAtPlayEnd{false};
+    QString m_audioOutputId;
+    QString m_audioOutputName;
+    bool m_pauseOnOutputDisconnect{true};
+    QVariantList m_audioDevices;
     int m_replayGainMode{BinaryBridgeCodec::ReplayGainOff};
     double m_replayGainPreampDb{0.0};
     double m_replayGainUntaggedDb{0.0};

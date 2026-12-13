@@ -233,6 +233,9 @@ fn handle_load_settings_from_disk(state: &mut BridgeState, context: &mut BridgeC
     context
         .playback
         .command(PlaybackCommand::SetReplayGain(state.settings.replay_gain));
+    context.playback.command(PlaybackCommand::SetAudioOutput(
+        state.settings.audio_output.clone(),
+    ));
     apply_analysis_spectrogram_settings(state, context.analysis);
     context.lastfm.command(LastFmCommand::SetEnabled(
         state.settings.integrations.lastfm_scrobbling_enabled,
@@ -325,6 +328,32 @@ fn set_keyboard_shortcuts(
     }
 }
 
+fn handle_audio_settings_command(
+    cmd: &BridgeSettingsCommand,
+    state: &mut BridgeState,
+    context: &mut BridgeCommandContext<'_>,
+) {
+    match cmd {
+        BridgeSettingsCommand::SetAudioOutput(output) => {
+            state.settings.audio_output.clone_from(output);
+            context
+                .playback
+                .command(PlaybackCommand::SetAudioOutput(output.clone()));
+        }
+        BridgeSettingsCommand::SetReplayGain(settings) => {
+            state.settings.replay_gain = settings.clamped();
+            context
+                .playback
+                .command(PlaybackCommand::SetReplayGain(state.settings.replay_gain));
+        }
+        BridgeSettingsCommand::SetShowReplayGainInStatusBar(show) => {
+            state.settings.show_replay_gain_in_status_bar = *show;
+        }
+        _ => return,
+    }
+    *context.settings_dirty = true;
+}
+
 fn handle_settings_bridge_command(
     cmd: &BridgeSettingsCommand,
     state: &mut BridgeState,
@@ -340,16 +369,10 @@ fn handle_settings_bridge_command(
             command_volume(state, context.playback, *volume);
             *context.settings_dirty = true;
         }
-        BridgeSettingsCommand::SetReplayGain(settings) => {
-            state.settings.replay_gain = settings.clamped();
-            context
-                .playback
-                .command(PlaybackCommand::SetReplayGain(state.settings.replay_gain));
-            *context.settings_dirty = true;
-        }
-        BridgeSettingsCommand::SetShowReplayGainInStatusBar(show) => {
-            state.settings.show_replay_gain_in_status_bar = *show;
-            *context.settings_dirty = true;
+        BridgeSettingsCommand::SetAudioOutput(_)
+        | BridgeSettingsCommand::SetReplayGain(_)
+        | BridgeSettingsCommand::SetShowReplayGainInStatusBar(_) => {
+            handle_audio_settings_command(cmd, state, context);
         }
         BridgeSettingsCommand::SetFftSize(size) => set_fft_size(state, context, *size),
         BridgeSettingsCommand::SetSpectrogramFrequencyCap(enabled) => {

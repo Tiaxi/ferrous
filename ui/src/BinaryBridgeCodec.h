@@ -258,6 +258,9 @@ enum CommandId : quint16 {
     CmdSetStopAfterCurrent = 89,
     // The displayed queue revision (u64) and the destination path.
     CmdSaveQueueAsPlaylist = 90,
+    // Two UTF-8 strings (ID and display name, empty for the default), then
+    // whether to pause if the device disconnects (u8).
+    CmdSetAudioOutput = 91,
 };
 
 enum PlaylistSaveResult : quint8 {
@@ -638,9 +641,11 @@ struct DecodedSettings {
     // Whether a track too short to scrobble is sent to Last.fm as now
     // playing; older backends send none.
     bool lastFmNowPlayingShortTracks{true};
-    // Whether a scrobble is sent once its play ends, which ends the
-    // section; older backends send none.
     bool lastFmSendScrobblesAtPlayEnd{false};
+    QString audioOutputId;
+    QString audioOutputName;
+    bool pauseOnOutputDisconnect{true};
+    QVariantList audioDevices;
 };
 
 // What the scrobble progress indicator shows. Mirrors ScrobbleIndicatorState
@@ -957,6 +962,7 @@ QByteArray encodeCommandF64(quint16 cmdId, double value);
 // one that follows it, and the f64 seconds the moved view is centred on (0
 // when it follows). A `centerSeconds` that is NaN follows the playhead.
 QByteArray encodeCommandSpectrogramViewAnchor(quint64 trackToken, double centerSeconds);
+QByteArray encodeCommandAudioOutput(const QString &id, const QString &name, bool pause);
 // CmdSetReplayGain: the u8 mode (ReplayGainMode), then the f32 preamp and the
 // f32 gain for files without gain tags, in dB.
 QByteArray encodeCommandReplayGain(quint8 mode, float preampDb, float untaggedDb);
