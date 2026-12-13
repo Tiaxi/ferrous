@@ -2389,11 +2389,11 @@ ApplicationWindow {
                 && visualizationSurface.settledMode === mode)
         }
 
-        // The shown plot's zoom, 1 at the default: the spectrogram's
-        // relative to its own, which stretches a short track.
+        // Each plot reports 100% at the same time scale, even though
+        // the waveform stores its zoom relative to the whole track.
         readonly property real zoomLevel: visualizationSurface.spectrogramShown
             ? spectrogramSurface.zoomLevel / spectrogramSurface.defaultZoomLevel
-            : waveformSurface.waveformItem.zoomLevel
+            : waveformSurface.waveformItem.zoomLevel / visualizationSurface.defaultWaveformZoom
 
         readonly property bool zoomed: Math.abs(visualizationSurface.zoomLevel - 1.0) > 0.001
 
@@ -2403,19 +2403,20 @@ ApplicationWindow {
             ? spectrogramSurface.pointerCursorShape
             : waveformSurface.pointerCursorShape
 
-        // The shown plot while it is zoomed, whose view the seek bar's band
-        // marks; null otherwise. The plot is the one whose playhead shows: through a mode switch, the
-        // one before until the chosen one has come in at all. The waveform
-        // is zoomed while its view shows less than the whole track, which a
-        // zoom out keeps showing until it has its detail.
+        // Through a switch the band follows the plot whose playhead shows.
+        // Use the waveform's displayed span, since a zoom out waits for
+        // detail. Neither the default view nor the whole track needs a band.
         readonly property int viewBandMode: visualizationSurface.modeSwitching
             && visualizationSurface.modeFade <= 0
             ? visualizationSurface.settledMode : visualizationSurface.chosenMode
-        readonly property bool viewZoomed: visualizationSurface.viewBandMode === 0
-            ? Math.abs(spectrogramSurface.zoomLevel / spectrogramSurface.defaultZoomLevel - 1.0) > 0.001
-            : waveformSurface.waveformItem.visibleEndSeconds
-                - waveformSurface.waveformItem.visibleStartSeconds
-                < waveformSurface.waveformItem.durationSeconds
+        readonly property bool viewZoomed: {
+            if (visualizationSurface.viewBandMode === 0)
+                return Math.abs(spectrogramSurface.zoomLevel / spectrogramSurface.defaultZoomLevel - 1.0) > 0.001
+            const wave = waveformSurface.waveformItem
+            const span = wave.visibleEndSeconds - wave.visibleStartSeconds
+            return span > 0 && span < wave.durationSeconds
+                && Math.abs(wave.durationSeconds / span / visualizationSurface.defaultWaveformZoom - 1.0) > 0.001
+        }
         readonly property QtObject viewBandPlot: !visualizationSurface.viewZoomed ? null
             : visualizationSurface.viewBandMode === 0
                 ? spectrogramSurface.viewPlot
@@ -2425,12 +2426,13 @@ ApplicationWindow {
         // does not reset a zoom chosen in the other plot.
         property real wholeTrackPlay: -1
         function resetZoom() {
-            visualizationSurface.wholeTrackPlay = root.uiBridge.currentPlaySerial
+            visualizationSurface.wholeTrackPlay = -1
             if (visualizationSurface.spectrogramShown)
                 spectrogramSurface.resetZoom()
             else
                 spectrogramSurface.chooseZoom(0)
-            waveformSurface.waveformItem.resetZoom()
+            waveformSurface.waveformItem.followPlayhead()
+            visualizationSurface.applyDefaultWaveformZoom()
         }
 
         // Whether the shown plot stays where a middle-drag panned it rather
@@ -2477,43 +2479,46 @@ ApplicationWindow {
                 waveformSurface.waveformItem.followPlayhead()
             }
         }
-        // A wheel zoom out to the whole track, like Reset Zoom, clears
-        // the paired zoom. A waveform simply starting at 1× leaves it alone.
+        // Wheeling out to the whole track is an explicit choice for
+        // this play. A replay can have the same path and duration.
         Connections {
             target: waveformSurface.waveformItem
             function onWheelZoomed() {
-                if (waveformSurface.waveformItem.zoomLevel === 1) {
-                    visualizationSurface.wholeTrackPlay = root.uiBridge.currentPlaySerial
+                const level = waveformSurface.waveformItem.zoomLevel
+                visualizationSurface.wholeTrackPlay = level === 1 ? root.uiBridge.currentPlaySerial : -1
+                if (level === 1 || !visualizationSurface.zoomed)
                     spectrogramSurface.chooseZoom(0)
-                }
             }
         }
 
-        // Prepare the hidden waveform at the initial spectrum's scale, so
-        // its first detail window has the resolution the switch will need.
-        // Leave an independent waveform zoom alone across automatic resets.
-        property real lastDefaultWaveformZoom: 1
+        // Use the same initial span whether the waveform is already on
+        // screen or preparing the first detail window while hidden.
         readonly property real defaultWaveformZoom: {
             const spectrum = spectrogramSurface.viewPlot
-            if (!spectrum || !spectrum.precomputedReady || !plotLayer.trackLoaded
-                    || spectrum.width <= 0 || spectrum.sampleRateHz <= 0)
-                return 0
-            const span = spectrum.spanAtZoom(spectrum.defaultZoomLevel)
-            return span > 0 ? waveformSurface.waveformItem.durationSeconds / span : 0
+            if (!spectrum || !plotLayer.trackLoaded || spectrum.width <= 0 || spectrum.sampleRateHz <= 0)
+                return 1
+            // A stretched spectrum fits all its FFT windows. Fit all
+            // samples too, including the tail past the last window center.
+            if (spectrum.defaultZoomLevel > 1)
+                return 1
+            const span = spectrum.spanAtZoom(1)
+            return span > 0 ? Math.max(1, waveformSurface.waveformItem.durationSeconds / span) : 1
+        }
+        property real lastDefaultWaveformZoom: 1
+        function applyDefaultWaveformZoom() {
+            const wave = waveformSurface.waveformItem
+            wave.zoomLevel = visualizationSurface.defaultWaveformZoom
+            visualizationSurface.lastDefaultWaveformZoom = wave.zoomLevel
         }
         function useDefaultScale() {
             const wave = waveformSurface.waveformItem
-            if (visualizationSurface.defaultWaveformZoom > 0
-                    && visualizationSurface.wholeTrackPlay !== root.uiBridge.currentPlaySerial
-                    && (wave.zoomLevel === 1 || wave.zoomLevel === visualizationSurface.lastDefaultWaveformZoom)) {
-                wave.zoomLevel = visualizationSurface.defaultWaveformZoom
-                visualizationSurface.lastDefaultWaveformZoom = wave.zoomLevel
-            }
+            if (visualizationSurface.wholeTrackPlay !== root.uiBridge.currentPlaySerial
+                    && (wave.zoomLevel === 1 || wave.zoomLevel === visualizationSurface.lastDefaultWaveformZoom))
+                visualizationSurface.applyDefaultWaveformZoom()
         }
-        onDefaultWaveformZoomChanged: {
-            if (visualizationSurface.spectrogramShown && !spectrogramSurface.zoomChosen)
-                visualizationSurface.useDefaultScale()
-        }
+        readonly property var waveformScaleInputs: [visualizationSurface.defaultWaveformZoom,
+            root.uiBridge.currentPlaySerial]
+        onWaveformScaleInputsChanged: visualizationSurface.useDefaultScale()
 
         // Switch in seconds. A waveform's 1× is the track, a spectrogram's
         // is a fixed time per pixel. Even the initial spectrum has a span
@@ -2536,7 +2541,8 @@ ApplicationWindow {
                         Math.min(spectrum.maximumZoomLevel, requested))
                     // A round trip through the waveform need not restart
                     // analysis just to round the zoom to a whole sample hop.
-                    if (wave.zoomLevel > 1 && spectrum.spanAtZoom(projected) !== span) {
+                    if (wave.zoomLevel > 1 && wave.zoomLevel !== visualizationSurface.defaultWaveformZoom
+                            && spectrum.spanAtZoom(projected) !== span) {
                         spectrogramSurface.chooseZoom(projected)
                     }
                     spectrum.centerViewOn(center)

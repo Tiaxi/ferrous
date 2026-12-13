@@ -4726,6 +4726,21 @@ void SpectrogramItem::applyPrecomputedChunk(const PrecomputedChunk &chunk) {
         clearHistoryOnReset ? 1 : 0, m_awaitingWorkerReset ? 1 : 0,
         complete ? 1 : 0);
 
+    // Publish the rate when the session takes over. Waiting for paint
+    // would leave the waveform's default span at the playback rate or
+    // the previous track's rate, with no change signal for its binding.
+    const auto adoptSessionRate = [this, sampleRate]() {
+        if (sampleRate <= 0) return false;
+        m_precomputedSampleRateHz = sampleRate;
+        m_precomputedSampleRateKnown = true;
+        if (m_sampleRateHz == sampleRate) return false;
+        m_sampleRateHz = sampleRate;
+        invalidateMapping();
+        m_freqGridDirty = true;
+        m_timeGridDirty = true;
+        m_crosshairDirty = true;
+        return true;
+    };
     const ShownDataState shownBefore = shownDataStateLocked();
     const qint64 firstWrittenSeq = m_ringWriteSeq;
     const qint64 maxColumnBefore = m_precomputedMaxColumnIndex;
@@ -5100,10 +5115,7 @@ void SpectrogramItem::applyPrecomputedChunk(const PrecomputedChunk &chunk) {
         }
         m_precomputedTrackFrames = trackFrames;
         m_precomputedEndColumn = std::max(0, endColumn);
-        if (sampleRate > 0) {
-            m_precomputedSampleRateHz = sampleRate;
-            m_precomputedSampleRateKnown = true;
-        }
+        const bool rateChanged = adoptSessionRate();
         if (hopSize > 0) {
             m_precomputedHopSize = hopSize;
         }
@@ -5136,6 +5148,9 @@ void SpectrogramItem::applyPrecomputedChunk(const PrecomputedChunk &chunk) {
         }
 
         lock.unlock();
+        if (rateChanged) {
+            emit sampleRateHzChanged();
+        }
         if (defaultChanged) {
             publishDefaultZoomChange();
         }
@@ -5331,13 +5346,10 @@ void SpectrogramItem::applyPrecomputedChunk(const PrecomputedChunk &chunk) {
     m_precomputedEndColumn = std::max(0, endColumn);
 
     // Only update rate/hop from chunks that carry actual column data.
+    const bool rateChanged = columns > 0 && adoptSessionRate();
     if (columns > 0) {
         if (appliedReset || appliedImplicitReset) {
             m_precomputedFrequencyCap = m_frequencyCap;
-        }
-        if (sampleRate > 0) {
-            m_precomputedSampleRateHz = sampleRate;
-            m_precomputedSampleRateKnown = true;
         }
         if (hopSize > 0) {
             m_precomputedHopSize = hopSize;
@@ -5744,6 +5756,9 @@ void SpectrogramItem::applyPrecomputedChunk(const PrecomputedChunk &chunk) {
     // setZoomLevel which re-acquires the mutex.
     lock.unlock();
 
+    if (rateChanged) {
+        emit sampleRateHzChanged();
+    }
     if (defaultChanged) {
         // The view's owner follows the default unless the user zoomed: a
         // zoom to it, as the wheel's, once a track's length is known.
@@ -6643,13 +6658,6 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
                 // The same bins can be another band: the grid and the
                 // readout follow the mapping.
                 m_fftSize = m_precomputedFftSize;
-                needInvalidateMapping = true;
-                m_freqGridDirty = true;
-                m_crosshairDirty = true;
-            }
-            if (m_precomputedSampleRateHz > 0
-                && m_sampleRateHz != m_precomputedSampleRateHz) {
-                m_sampleRateHz = m_precomputedSampleRateHz;
                 needInvalidateMapping = true;
                 m_freqGridDirty = true;
                 m_crosshairDirty = true;
@@ -7733,7 +7741,7 @@ void SpectrogramItem::geometryChange(const QRectF &newGeometry, const QRectF &ol
 
 double SpectrogramItem::pixelToFrequencyHz(int pixelY, int viewHeight) const {
     QMutexLocker lock(&m_stateMutex);
-    // Synchronize bins and sample rate from precomputed state (normally done in updatePaintNode).
+    // Synchronize bins and FFT size from precomputed state (normally done in updatePaintNode).
     auto *self = const_cast<SpectrogramItem *>(this);
     bool needInvalidateMapping = false;
     if (m_precomputedBinsPerColumn > 0 && m_binsPerColumn != m_precomputedBinsPerColumn) {
@@ -7744,11 +7752,6 @@ double SpectrogramItem::pixelToFrequencyHz(int pixelY, int viewHeight) const {
         self->m_fftSize = m_precomputedFftSize;
         self->m_freqGridDirty = true;
         self->m_crosshairDirty = true;
-        needInvalidateMapping = true;
-    }
-    if (m_precomputedSampleRateKnown
-        && m_sampleRateHz != m_precomputedSampleRateHz) {
-        self->m_sampleRateHz = m_precomputedSampleRateHz;
         needInvalidateMapping = true;
     }
     if (needInvalidateMapping) {

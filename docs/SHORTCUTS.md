@@ -81,7 +81,7 @@ the pointer. A band on the seek bar shows which part of the track you’re looki
 
 ### Explore a passage while the music plays
 
-Zoom into the waveform or use **Centered** mode in a spectral plot. Panning and autoscroll
+Use the waveform or **Centered** mode in a spectral plot. Panning and autoscroll
 work when the view shows only part of the track. The **Rolling** plot
 always follows playback.
 
@@ -106,7 +106,7 @@ and shows the history up to the playhead.
 
 ### What Reset Zoom shows
 
-The waveform fits the whole track. The spectral plots return to their usual time scale.
+All plots return to the same time scale. To see the entire waveform, scroll out.
 By default, short tracks stretch to fill the view. To change this, open
 **Settings › Configure Ferrous… › Visualization** and clear
 **Stretch tracks shorter than the view to fill it**.

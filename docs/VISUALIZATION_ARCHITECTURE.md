@@ -325,13 +325,15 @@ waveform so switching back is immediate. While covered, it ignores input
 and stays out of the accessibility tree. Switching to the waveform keeps
 the spectrogram visible until the waveform has a picture to show.
 
-Switching plots transfers the requested span in seconds, including the
-initial span of the spectral plot. The waveform divides the track duration
-by its zoom factor. The spectrogram uses the width and the sample spacing
-of its columns at the requested zoom,
-including while it waits for new columns. At either spectrogram zoom limit,
-the waveform keeps its own scale for the return trip. Reset Zoom restores
-the paired defaults. An explicit reset or a wheel zoom out to the whole
+All plots share a default time scale. The spectrogram’s width, sample
+rate and column spacing determine the span in seconds. The waveform
+divides the track duration by that span to get its default zoom factor,
+with a minimum of 1 for a track that fits. The controls show zoom
+relative to that default. Reset Zoom restores the shared scale.
+
+Switching plots transfers the requested span even while the spectrogram
+waits for new columns. At either spectrogram zoom limit, the waveform
+keeps its own scale for the return trip. Scrolling out to the whole
 waveform keeps that choice on a round trip during the same play.
 
 While the window is on screen, a hidden waveform can fetch detail at
