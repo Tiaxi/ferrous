@@ -110,6 +110,14 @@
   <!-- scripts/bump-version.sh adds the new version here; the newest entry must
        match the version in Cargo.toml. -->
   <releases>
+    <release version="0.6.1" date="2026-12-14">
+      <description>
+        <p>
+          All channels now keep the same zoom when you switch from Spectral
+          Pan or Spectral Phase back to the spectrogram.
+        </p>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-14">
       <description>
         <p>
