@@ -690,6 +690,7 @@ public:
         quint64 replacesToken = 0);
     static constexpr int PairRows = 361;
     static constexpr int PairBytes = PairRows * 6;
+    Q_INVOKABLE void joinChannelView(SpectrogramItem *first);
     void setSpectralPlot(quint32 tag, bool perChannel = false);
     Q_INVOKABLE QColor prismColor(double hz, double range) const;
     Q_INVOKABLE void clearPrecomputed();

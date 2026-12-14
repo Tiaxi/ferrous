@@ -50,6 +50,7 @@
 #include <cstdio>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <tuple>
 #include <utility>
 
@@ -5334,15 +5335,11 @@ void SpectrogramItem::applyPrecomputedChunk(const PrecomputedChunk &chunk) {
     // reset chunk lands. Treat only 0-based resets as real track changes;
     // otherwise a same-track seek at max zoom-out gets misclassified as a
     // fresh-track backend/hop desync and forces zoom back to 1.0.
-    // A switch from a pair back to individual channels keeps the first
-    // lane. Only that lane can infer a new track from its first token:
-    // a newly added lane can join the same track even at column zero.
     const bool isTrackChange = appliedReset
         && !resetContinuesIntoSuccessor
         && startIndex == 0
         && trackToken != 0
-        && trackToken != m_precomputedTrackToken
-        && (m_precomputedTrackToken != 0 || channelIndex == 0);
+        && (m_precomputedTrackToken == 0 || trackToken != m_precomputedTrackToken);
 
     if (trackToken != 0 && !(bufferReset && columns <= 0)) {
         m_precomputedTrackToken = trackToken;
@@ -5873,6 +5870,23 @@ void SpectrogramItem::discardSavedPlotsLocked() {
             spectrogramRasterPool().start([old = std::move(plot)]() {});
         }
     }
+}
+
+void SpectrogramItem::joinChannelView(SpectrogramItem *first) {
+    if (!first || first == this) return;
+    {
+        std::scoped_lock lock(m_stateMutex, first->m_stateMutex);
+        // The channel joins the same play, even if its first reset starts
+        // at column zero. Reject generations the first lane has left behind.
+        m_precomputedTrackToken = first->m_precomputedTrackToken;
+        m_precomputedCommittedGeneration = first->m_precomputedCommittedGeneration;
+        m_lastBackendZoom = first->m_lastBackendZoom;
+        // Let the zoom binding pick up a stretched default before the
+        // first columns arrive. There may be no further restart at that hop.
+        if (m_defaultZoomLevel == first->m_defaultZoomLevel) return;
+        m_defaultZoomLevel = first->m_defaultZoomLevel;
+    }
+    publishDefaultZoomChange();
 }
 
 void SpectrogramItem::setSpectralPlot(quint32 tag, bool perChannel) {
