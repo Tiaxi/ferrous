@@ -78,6 +78,8 @@ private slots:
     void followPlayheadBringsTheShownPlotBack();
     void seekBarMarksTheZoomedViewOfTheShownPlot();
     void plotSwitchKeepsThePassage();
+    void channelLanesKeepThePairZoom_data();
+    void channelLanesKeepThePairZoom();
     void spectralPairsFollowTheTrackLayout();
     void fTypesInTheLibraryAndFollowsThePlayheadElsewhere();
     void ctrlEnterQueuesInTheLibraryOverAStoredShortcut();
@@ -6472,6 +6474,93 @@ void TransportInputSmokeTest::spectralPairsFollowTheTrackLayout() {
     bridge->setProperty("currentTrackChannels", 2);
     QTRY_COMPARE(viewer->property("shownMode").toInt(), 1);
     QCOMPARE(bridge->property("spectrogramViewMode").toInt(), 1);
+}
+
+void TransportInputSmokeTest::channelLanesKeepThePairZoom_data() {
+    QTest::addColumn<int>("display");
+    QTest::addColumn<int>("start");
+    QTest::addColumn<bool>("stretch");
+    QTest::newRow("centered after seek") << 1 << 2048 << false;
+    QTest::newRow("centered from start") << 1 << 0 << false;
+    QTest::newRow("rolling after seek") << 0 << 2048 << false;
+    QTest::newRow("stretched default") << 1 << 0 << true;
+}
+
+void TransportInputSmokeTest::channelLanesKeepThePairZoom() {
+    QFETCH(int, display);
+    QFETCH(int, start);
+    QFETCH(bool, stretch);
+    LibraryTreeModel libraryModel;
+    QQmlApplicationEngine engine;
+    QQuickWindow *window = loadActiveMainWindow(engine, libraryModel);
+    QVERIFY(window);
+    auto *bridge = window->property("uiBridge").value<QObject *>();
+    auto *viewer = window->findChild<QObject *>(QStringLiteral("viewerController"));
+    auto *surface = window->findChild<QQuickItem *>(QStringLiteral("mainSpectrogramSurface"));
+    QVERIFY(bridge && viewer && surface);
+    setPlayingTrack(bridge);
+    bridge->setProperty("currentTrackChannels", 2);
+    bridge->setProperty("spectrogramViewMode", 1);
+    bridge->setProperty("spectrogramDisplayMode", display);
+    viewer->setProperty("visualizationMode", 3);
+    auto *first = qobject_cast<SpectrogramItem *>(surface->property("viewPlot").value<QObject *>());
+    QVERIFY(first && first->width() > 0);
+    QCOMPARE(surface->property("laneCount").toInt(), 1);
+
+    // The fallback bridge records the plot tag but does not route columns.
+    first->setSpectralPlot(bridge->property("spectralPlotTag").toUInt());
+    constexpr int bins = SpectrogramItem::PairBytes;
+    constexpr int fft = 2048;
+    const int frames = (stretch ? 5 : 180) * 48'000;
+    first->feedPrecomputedChunk(QByteArray(bins, 'x'), bins, 0, 1, 0, frames / 1024,
+        48'000, 1024, false, true, 1, true, 1, 0, fft, frames);
+    const double defaultZoom = first->defaultZoomLevel();
+    QCOMPARE(defaultZoom > 1.0, stretch);
+    const double zoom = stretch ? defaultZoom : 0.73;
+    if (!stretch) first->zoomRequested(zoom);
+    QVERIFY(sendPendingBackendZoom(*first));
+    const int hop = static_cast<int>(ferrous_ffi_spectrogram_column_hop(48'000, static_cast<float>(zoom)));
+    const int total = frames / hop;
+    first->feedPrecomputedChunk(QByteArray(bins, 'x'), bins, 0, 1, start, total,
+        48'000, hop, false, true, 1, true, 2, 0, fft, frames);
+    QCOMPARE(first->zoomLevel(), zoom);
+
+    viewer->setProperty("visualizationMode", 0);
+    first->setSpectralPlot(0, true);
+    QList<SpectrogramItem *> lanes;
+    collectQuickItems(surface, &lanes);
+    QCOMPARE(lanes.size(), 2);
+    QCOMPARE(lanes.first(), first);
+    // Both lanes have left the session from before the pair's zoom.
+    lanes.last()->feedPrecomputedChunk(QByteArray(8, 'x'), 4, 1, 1, 0, frames / 1024,
+        48'000, 1024, false, true, 1, true, 1, 0, fft, frames);
+    QVERIFY(!lanes.last()->precomputedReady());
+
+    // The worker sends a reset to both lanes, then the first stereo column.
+    const auto restart = [&](int column, quint64 token, quint64 generation) {
+        for (int i = 0; i < 2; ++i)
+            lanes[i]->feedPrecomputedChunk({}, 4, i, 0, column, total, 48'000, hop,
+                false, true, token, true, generation, 0, fft, frames);
+        for (int i = 0; i < 2; ++i)
+            lanes[i]->feedPrecomputedChunk(QByteArray(8, 'x'), 4, i, 1, column, total,
+                48'000, hop, false, false, token, false, generation, 0, fft, frames);
+    };
+    const auto checkScale = [&](double level, int expectedHop) {
+        for (auto *lane : std::as_const(lanes)) {
+            QCOMPARE(lane->zoomLevel(), level);
+            QMutexLocker lock(&lane->m_stateMutex);
+            QCOMPARE(lane->currentPixelsPerSecondLocked(), 48'000.0 / expectedHop);
+        }
+    };
+    restart(start, 1, 3);
+    checkScale(zoom, hop);
+
+    // A real track change still returns both lanes to their default,
+    // including after Stop and Clear has dropped both track tokens.
+    if (display == 0)
+        QVERIFY(QMetaObject::invokeMethod(surface, "clearPrecomputedForTrackChange"));
+    restart(0, 2, 4);
+    checkScale(defaultZoom, stretch ? hop : 1024);
 }
 
 void TransportInputSmokeTest::plotSwitchKeepsThePassage() {

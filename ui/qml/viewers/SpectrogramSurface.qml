@@ -606,6 +606,8 @@ Item {
                         }
                     }
                     Component.onCompleted: {
+                        if (index > 0 && root.viewPlot)
+                            spectrogramPaneItem.joinChannelView(root.viewPlot)
                         root.uiBridge.registerSpectrogramItem(spectrogramPaneItem, index)
                     }
                     Component.onDestruction: {

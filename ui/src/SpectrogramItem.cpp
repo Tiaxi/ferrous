@@ -50,6 +50,7 @@
 #include <cstdio>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <tuple>
 #include <utility>
 
@@ -92,6 +93,7 @@ constexpr double kMinFreqHz = 25.0;
 // The deepest zoom the wheel zooms to. The default zoom of a short track can
 // be deeper, up to MAX_ZOOM in src/analysis/column_hop.rs.
 constexpr double kMaxWheelZoom = 16.0;
+constexpr double kBackendMinZoom = 0.05;
 constexpr double kPositionJumpHoldThresholdSeconds = 0.75;
 
 // The column hop of a session of audio at sampleRate at zoom 1, which zoom
@@ -4070,15 +4072,14 @@ void SpectrogramItem::applyCanvasScaleLocked(double scale) {
     m_overlayDirty = true;
 }
 
-double SpectrogramItem::minimumZoomLevelLocked() const {
+std::optional<double> SpectrogramItem::minimumZoomLevelLocked() const {
     const int w = static_cast<int>(width());
     if (w <= 0) {
-        return 1.0;
+        return std::nullopt;
     }
     // The session's column estimate includes padding that goes away at
     // EOF and is rounded anew at each hop. Use the file's length instead,
     // with a whole sample hop large enough to fit it across the view.
-    constexpr double kBackendMinZoom = 0.05;
     if (const auto frames = trackFramesLocked(); frames > 0) {
         const double hop = std::ceil(static_cast<double>(frames) / w);
         return std::clamp(referenceHopLocked() / hop, kBackendMinZoom, 1.0);
@@ -4091,7 +4092,7 @@ double SpectrogramItem::minimumZoomLevelLocked() const {
             ? static_cast<qint64>(m_precomputedMaxColumnIndex) + 1
             : static_cast<qint64>(0));
     if (totalCols <= 0) {
-        return 1.0;
+        return std::nullopt;
     }
     // Normalize the session's columns to reference-hop columns.
     const qint64 referenceCols = m_precomputedHopSize > 0
@@ -4108,7 +4109,7 @@ double SpectrogramItem::minimumZoomLevelLocked() const {
 
 double SpectrogramItem::minimumZoomLevel() const {
     QMutexLocker lock(&m_stateMutex);
-    return minimumZoomLevelLocked();
+    return minimumZoomLevelLocked().value_or(1.0);
 }
 
 double SpectrogramItem::spanAtZoom(double zoom) const {
@@ -4303,7 +4304,10 @@ bool SpectrogramItem::zoomPreviewWantedLocked() const {
 
 void SpectrogramItem::setZoomLevel(double value) {
     QMutexLocker lock(&m_stateMutex);
-    const double minZoom = minimumZoomLevelLocked();
+    // A lane joining a zoomed-out plot receives the shared zoom before its
+    // first columns. Only a known track length can raise the backend floor.
+    // The wheel still stops at 1x until it knows how far out it can go.
+    const double minZoom = minimumZoomLevelLocked().value_or(kBackendMinZoom);
     value = std::clamp(value, minZoom, maximumZoomLevelLocked());
     if (std::abs(m_zoomLevel - value) < 0.0001) {
         return;
@@ -5866,6 +5870,23 @@ void SpectrogramItem::discardSavedPlotsLocked() {
             spectrogramRasterPool().start([old = std::move(plot)]() {});
         }
     }
+}
+
+void SpectrogramItem::joinChannelView(SpectrogramItem *first) {
+    if (!first || first == this) return;
+    {
+        std::scoped_lock lock(m_stateMutex, first->m_stateMutex);
+        // The channel joins the same play, even if its first reset starts
+        // at column zero. Reject generations the first lane has left behind.
+        m_precomputedTrackToken = first->m_precomputedTrackToken;
+        m_precomputedCommittedGeneration = first->m_precomputedCommittedGeneration;
+        m_lastBackendZoom = first->m_lastBackendZoom;
+        // Let the zoom binding pick up a stretched default before the
+        // first columns arrive. There may be no further restart at that hop.
+        if (m_defaultZoomLevel == first->m_defaultZoomLevel) return;
+        m_defaultZoomLevel = first->m_defaultZoomLevel;
+    }
+    publishDefaultZoomChange();
 }
 
 void SpectrogramItem::setSpectralPlot(quint32 tag, bool perChannel) {
@@ -8337,7 +8358,7 @@ void SpectrogramItem::wheelEvent(QWheelEvent *event) {
     constexpr double kZoomStepFactor = 1.25;
     SpectrogramViewFollow *follow = m_viewFollow.data();
     QMutexLocker lock(&m_stateMutex);
-    const double minZoom = minimumZoomLevelLocked();
+    const double minZoom = minimumZoomLevelLocked().value_or(1.0);
     const double maxZoom = maximumZoomLevelLocked();
     const double currentZoom = m_zoomLevel;
     // A changed estimate or a wider view can put the current zoom
