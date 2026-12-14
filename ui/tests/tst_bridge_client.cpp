@@ -12230,8 +12230,29 @@ void BridgeClientTest::channelLayoutFollowsMatchingMetadataAcrossTracks()
     QCOMPARE(client.currentTrackChannelLabels(), snapshot.metadata.channelLabels);
     QCOMPARE(client.currentTrackChannelLayoutText(), QStringLiteral("5.1"));
     QCOMPARE(client.currentTrackChannelLayoutIconKey(), QStringLiteral("5.1"));
+    QVERIFY(!client.moggLayoutAvailable());
+    snapshot.playback.currentPath = QStringLiteral("/fixture/stems.MOGG");
+    snapshot.playback.trackToken = 7;
+    snapshot.metadata.sourcePath = snapshot.playback.currentPath;
+    QVERIFY(client.processBinarySnapshot(snapshot));
+    QVERIFY(client.moggLayoutAvailable());
+    QVERIFY(client.currentTrackChannelLabels().isEmpty());
+    QCOMPARE(client.currentTrackChannelLayoutText(), QStringLiteral("6 ch"));
+    QVERIFY(client.currentTrackChannelLayoutIconKey().isEmpty());
+    QByteArray command;
+    client.m_sendCommandOverride = [&](const QByteArray &packet) { command = packet; return true; };
+    client.setAutomaticMoggLayout(true);
+    QCOMPARE(command, QByteArray::fromHex("650009000000070000000000000001"));
+    snapshot.metadata.present = false; // A layout edit sends playback alone.
+    snapshot.playback.automaticMoggLayout = true;
+    QVERIFY(client.processBinarySnapshot(snapshot));
+    QCOMPARE(client.currentTrackChannelLabels(), snapshot.metadata.channelLabels);
+    QCOMPARE(client.currentTrackChannelLayoutText(), QStringLiteral("5.1"));
+    snapshot.metadata.present = true;
+    snapshot.playback.automaticMoggLayout = false;
     snapshot.playback.currentPath = QStringLiteral("/fixture/next.wav");
     QVERIFY(client.processBinarySnapshot(snapshot)); // Stale metadata for prior track.
+    QVERIFY(!client.moggLayoutAvailable());
     QCOMPARE(client.currentTrackChannels(), 0);
     QVERIFY(client.currentTrackChannelLabels().isEmpty());
     QVERIFY(client.currentTrackChannelLayoutIconKey().isEmpty());
@@ -12837,6 +12858,13 @@ void BridgeClientTest::testPlaybackTrackTokenDecoding()
             QCOMPARE(mix.playback.channelLevels, (QList<int>{0, 12, 121}));
             QVERIFY(!decode(payload + QByteArray::fromHex("03000c"), &mix));
             QVERIFY(!decode(payload + QByteArray::fromHex("017a"), &mix));
+            QVERIFY(decode(payload + QByteArray::fromHex("0001"), &mix));
+            QVERIFY(mix.playback.automaticMoggLayout);
+            QVERIFY(mix.playback.channelLevels.isEmpty());
+            QVERIFY(decode(payload + QByteArray::fromHex("010c01"), &mix));
+            QCOMPARE(mix.playback.channelLevels, (QList<int>{12}));
+            QVERIFY(mix.playback.automaticMoggLayout);
+            QVERIFY(!decode(payload + QByteArray::fromHex("0002"), &mix));
         } else {
             QVERIFY(!decode(payload, &scrub));
         }

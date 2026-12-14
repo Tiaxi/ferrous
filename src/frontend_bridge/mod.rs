@@ -182,10 +182,20 @@ pub enum BridgePlaybackCommand {
     SetVolume(f32),
     SetRepeatMode(RepeatMode),
     SetShuffle(bool),
-    SelectAudioTrack { track_token: u64, number: u32 },
-    SetStopAfterCurrent { play_serial: u64, enabled: bool },
+    SelectAudioTrack {
+        track_token: u64,
+        number: u32,
+    },
+    SetStopAfterCurrent {
+        play_serial: u64,
+        enabled: bool,
+    },
     ToggleChannelMute(u8),
     ChannelLevels(crate::playback::ChannelLevelChange),
+    SetMoggMode {
+        track_token: u64,
+        mode: crate::playback::MoggChannelMode,
+    },
     SoloChannel(u8),
 }
 

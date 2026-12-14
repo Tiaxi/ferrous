@@ -764,6 +764,7 @@ impl GstPlaybackRuntime {
                 .or_else(|| self.gain_stage.output().applied.is_none().then_some(1.0)),
             mix: self.output_mix.load(),
             levels: Arc::clone(&self.snapshot.channel_levels),
+            layout: self.snapshot.mogg_layout(),
         }
     }
 
@@ -1327,6 +1328,7 @@ impl GstPlaybackRuntime {
         self.snapshot.current_bitrate_kbps = None;
         self.snapshot.track_token = 0;
         self.snapshot.channel_levels = Arc::default();
+        self.snapshot.mogg_mode = super::MoggChannelMode::default();
         self.snapshot.state = PlaybackState::Stopped;
         self.set_position_sample(Duration::ZERO, false);
         self.snapshot.duration = Duration::ZERO;
@@ -3331,9 +3333,15 @@ impl GstPlaybackRuntime {
                 track_token,
                 enabled,
             } => self.set_stop_after_current(track_token, enabled),
+            PlaybackCommand::SetMoggMode { track_token, mode } => {
+                if self.snapshot.set_mogg_mode(track_token, mode) {
+                    self.gain_stage.set_channel_settings(&self.snapshot);
+                    self.emit_snapshot();
+                }
+            }
             PlaybackCommand::ChannelLevels(edit) => {
                 if self.snapshot.adjust_levels(edit) {
-                    self.gain_stage.set_levels(&self.snapshot);
+                    self.gain_stage.set_channel_settings(&self.snapshot);
                     self.emit_snapshot();
                 }
             }
@@ -3459,6 +3467,9 @@ impl GstPlaybackRuntime {
                 } else if let Ok(missing) = gst_pbutils::MissingPluginMessage::parse(msg) {
                     self.note_missing_plugin(&missing);
                 }
+            }
+            gst::MessageView::Warning(warn) if vorbis_layout_warning(warn) => {
+                gst::debug!(gst::CAT_DEFAULT, "Vorbis layout: {:?}", warn.debug());
             }
             gst::MessageView::Warning(warn) => {
                 eprintln!(
@@ -3614,8 +3625,8 @@ impl GstPlaybackRuntime {
         let _ = self.set_pipeline_state(gst::State::Ready);
         // Also drops a successor staged while the old run was stopping.
         self.begin_pipeline_run(false);
-        self.set_run_uri(path, uri);
         self.snapshot.current = Some(path.to_path_buf());
+        self.set_run_uri(path, uri);
         self.snapshot.current_file = FileStamp::of(path);
         if was_playing {
             // The new run plays from the track's start.
@@ -3978,12 +3989,13 @@ fn stage_successor(
     if crate::video::is_video(&staged.path) {
         uri = super::video_source::uri(&uri, queue.feeding_audio_track());
     }
+    let mogg = crate::mogg::is_mogg(&staged.path);
     let stream = stream_durations
         .lock()
         .ok()
         .map(|mut durations| durations.hand_over(staged.path));
     // Before the successor's stream can reach the output.
-    gain_stage.hand_over(staged.pick, staged.repeats_current);
+    gain_stage.hand_over(staged.pick, staged.repeats_current, mogg);
     // Opens the file; see `OpenedFile`.
     hand_over(&uri);
     stream
@@ -5060,6 +5072,20 @@ fn build_output_sink() -> anyhow::Result<Output> {
         })
 }
 
+// Match the decoder and its diagnostic, never the translated, generic
+// "Could not decode stream" error shared with damaged recordings.
+fn vorbis_layout_warning(warn: &gst::message::Warning) -> bool {
+    warn.error().matches(gst::StreamError::Decode)
+        && warn
+            .src()
+            .and_then(|src| src.downcast_ref::<gst::Element>())
+            .and_then(gst::Element::factory)
+            .is_some_and(|factory| factory.name() == "vorbisdec")
+        && warn.debug().is_some_and(|detail| {
+            detail.lines().last() == Some("Using NONE channel layout for more than 8 channels")
+        })
+}
+
 fn build_raw_audio_caps() -> gst::Caps {
     gst::Caps::builder("audio/x-raw").build()
 }
@@ -5072,63 +5098,97 @@ fn build_capsfilter(caps: &gst::Caps) -> anyhow::Result<gst::Element> {
     Ok(capsfilter)
 }
 
-/// Follow the decoded format at the start of each stream, including gapless
-/// changes of channel layout with no change of sample rate.
-fn install_caps_change_probe(
-    element: &gst::Element,
+/// Select the mix on the streaming thread, after the gain stage has
+/// identified the new stream. A gapless change can keep identical caps,
+/// and a live layout edit need not send any new events at all.
+pub(super) fn install_output_layout(
+    pad: &gst::Pad,
     convert: &gst::Element,
     output: &gst::Element,
-    mix: &Arc<OutputMix>,
-    analysis_tx: Sender<AnalysisCommand>,
+    layout: impl Fn() -> Option<super::MoggChannelMode> + Send + Sync + 'static,
+    on_format: impl Fn(&gstreamer_audio::AudioInfo) + Send + Sync + 'static,
 ) {
-    let Some(sink) = element.static_pad("sink") else {
-        return;
-    };
-    let last_rate = AtomicU64::new(0);
-    let mix = Arc::clone(mix);
+    use super::MoggChannelMode;
     let output = output.downgrade();
     let convert = convert.downgrade();
-    sink.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_pad, info| {
-        if let Some(gst::PadProbeData::Event(ref event)) = info.data {
-            if let gst::EventView::Caps(caps_ev) = event.view() {
-                let caps = caps_ev.caps();
-                if cfg!(feature = "profiling-logs") {
-                    eprintln!("[ferrous] audio sink caps change: {caps}");
-                }
-                let Ok(audio) = gstreamer_audio::AudioInfo::from_caps(caps) else {
-                    return gst::PadProbeReturn::Ok;
-                };
-                mix.channels.store(audio.channels(), Ordering::Relaxed);
-                // A sound server can accept ten unpositioned channels
-                // without knowing where to play them. Request the mix
-                // here and restore normal negotiation for the next track.
-                let downmix = audio.channels() > 8 && audio.is_unpositioned();
-                if let (Some(output), Some(convert)) = (output.upgrade(), convert.upgrade()) {
-                    let caps = gst::Caps::builder("audio/x-raw")
-                        .field_if("channels", gst::IntRange::new(1i32, 2), downmix)
-                        .build();
-                    // Reordering a narrower unpositioned stream can silence
-                    // it even when its width does not change.
-                    convert.set_property_from_str(
-                        "input-channels-reorder-mode",
-                        if audio.channels() <= 8 && audio.is_unpositioned() {
-                            "none"
-                        } else {
-                            "unpositioned"
-                        },
-                    );
-                    if output.property::<gst::Caps>("caps") != caps {
-                        output.set_property("caps", caps);
+    let previous = parking_lot::Mutex::new((None, None::<gst::Caps>));
+    pad.add_probe(
+        gst::PadProbeType::EVENT_DOWNSTREAM
+            | gst::PadProbeType::BUFFER
+            | gst::PadProbeType::BUFFER_LIST,
+        move |pad, info| {
+            let mode = layout();
+            let mut last = previous.lock();
+            let mut input = match &info.data {
+                Some(gst::PadProbeData::Event(event)) => match event.view() {
+                    gst::EventView::Caps(caps) => {
+                        let caps = caps.caps().to_owned();
+                        last.1 = Some(caps.clone());
+                        caps
                     }
+                    _ => return gst::PadProbeReturn::Ok,
+                },
+                _ if last.0 == mode => return gst::PadProbeReturn::Ok,
+                _ => {
+                    let Some(caps) = last.1.clone() else {
+                        return gst::PadProbeReturn::Ok;
+                    };
+                    caps
                 }
-                let rate = audio.rate();
-                if last_rate.swap(u64::from(rate), Ordering::Relaxed) != u64::from(rate) {
-                    let _ = analysis_tx.send(AnalysisCommand::SetSampleRate(rate));
+            };
+            drop(last);
+            let Ok(audio) = gstreamer_audio::AudioInfo::from_caps(&input) else {
+                return gst::PadProbeReturn::Ok;
+            };
+            on_format(&audio);
+            let stems = audio.channels() > 2
+                && mode.is_some_and(|mode| {
+                    mode == MoggChannelMode::Independent || audio.is_unpositioned()
+                });
+            // A sound server can accept wide, unpositioned audio without
+            // knowing where to play it. Restore normal negotiation afterwards.
+            let downmix = stems || (audio.channels() > 8 && audio.is_unpositioned());
+            if let (Some(output), Some(convert)) = (output.upgrade(), convert.upgrade()) {
+                let caps = gst::Caps::builder("audio/x-raw")
+                    .field_if("channels", gst::IntRange::new(1i32, 2), downmix)
+                    .build();
+                // Reordering a narrower unpositioned stream can silence it
+                // when its width does not change.
+                convert.set_property_from_str(
+                    "input-channels-reorder-mode",
+                    if !downmix && audio.is_unpositioned() {
+                        "none"
+                    } else {
+                        "unpositioned"
+                    },
+                );
+                if output.property::<gst::Caps>("caps") != caps {
+                    output.set_property("caps", caps);
                 }
+                // A fixed stereo device keeps the same output caps in both
+                // modes. Change the converter's input mask so it rebuilds
+                // its matrix even then, without touching the source samples.
+                let remove_positions = stems && !audio.is_unpositioned();
+                if remove_positions {
+                    input.make_mut().set("channel-mask", gst::Bitmask(0));
+                }
+                if let Some(gst::PadProbeData::Event(event)) = &mut info.data {
+                    if remove_positions {
+                        *event = gst::event::Caps::new(&input);
+                    }
+                } else if !pad
+                    .peer()
+                    .is_some_and(|peer| peer.send_event(gst::event::Caps::new(&input)))
+                {
+                    // A flushing peer discards this buffer and its caps.
+                    // The new segment still needs the layout change.
+                    return gst::PadProbeReturn::Ok;
+                }
+                previous.lock().0 = mode;
             }
-        }
-        gst::PadProbeReturn::Ok
-    });
+            gst::PadProbeReturn::Ok
+        },
+    );
 }
 
 /// The bin that playbin plays to: it reports format changes to analysis,
@@ -5181,18 +5241,32 @@ fn build_audio_output_bin(
     bin.add_many(elements)
         .context("failed to add audio output elements")?;
     gst::Element::link_many(elements).context("failed to link audio output")?;
-    install_caps_change_probe(
-        &input_capsfilter,
-        &convert,
-        &output_capsfilter,
-        output_mix,
-        analysis_tx,
-    );
     let ingress = input_capsfilter
         .static_pad("sink")
         .context("missing ingress pad")?;
     // Apply the gain before the mutes so it cannot scale away their noise.
     gain_stage.install(&ingress);
+    let stage = Arc::clone(gain_stage);
+    let mix = Arc::clone(output_mix);
+    let last_rate = AtomicU64::new(0);
+    install_output_layout(
+        &input_capsfilter
+            .static_pad("src")
+            .context("missing converter input")?,
+        &convert,
+        &output_capsfilter,
+        move || stage.layout(),
+        move |audio| {
+            if cfg!(feature = "profiling-logs") {
+                eprintln!("[ferrous] audio sink caps change: {audio:?}");
+            }
+            mix.channels.store(audio.channels(), Ordering::Relaxed);
+            let rate = audio.rate();
+            if last_rate.swap(u64::from(rate), Ordering::Relaxed) != u64::from(rate) {
+                let _ = analysis_tx.send(AnalysisCommand::SetSampleRate(rate));
+            }
+        },
+    );
     install_channel_mute_probe(&input_capsfilter, output_mix);
     let ghost = gst::GhostPad::with_target(&ingress)?;
     ghost.set_active(true)?;
@@ -5757,6 +5831,51 @@ mod gst_integration_tests {
             }
         }
         Err(trace.report("timeout waiting for Playing state", ""))
+    }
+
+    #[test]
+    fn mogg_layout_change_during_a_flush_reaches_the_first_buffer_after_seek() {
+        use crate::playback::MoggChannelMode::{Automatic, Independent};
+        gst::init().unwrap();
+        let convert = gst::ElementFactory::make("audioconvert").build().unwrap();
+        let output = build_capsfilter(&build_raw_audio_caps()).unwrap();
+        let pad = gst::Pad::builder(gst::PadDirection::Src).build();
+        let peer = gst::Pad::builder_from_template(&convert.pad_template("sink").unwrap())
+            .chain_function(|_, _, _| Ok(gst::FlowSuccess::Ok))
+            .build();
+        pad.link(&peer).unwrap();
+        pad.set_active(true).unwrap();
+        peer.set_active(true).unwrap();
+        let mode = Arc::new(parking_lot::Mutex::new(Independent));
+        let current = mode.clone();
+        install_output_layout(
+            &pad,
+            &convert,
+            &output,
+            move || Some(*current.lock()),
+            |_| {},
+        );
+        let caps = gst::Caps::builder("audio/x-raw")
+            .field("format", "F32LE")
+            .field("layout", "interleaved")
+            .field("rate", 48_000i32)
+            .field("channels", 6i32)
+            .field("channel-mask", gst::Bitmask(0x3f))
+            .build();
+        let segment = gst::event::Segment::new(&gst::FormattedSegment::<gst::ClockTime>::new());
+        assert!(pad.push_event(gst::event::StreamStart::new("stems")));
+        assert!(pad.push_event(gst::event::Caps::new(&caps)));
+        assert!(pad.push_event(segment.clone()));
+        assert_ne!(peer.current_caps(), Some(caps.clone()));
+
+        // The downstream pad starts flushing while a buffer is in flight.
+        assert!(peer.send_event(gst::event::FlushStart::new()));
+        *mode.lock() = Automatic;
+        assert_eq!(pad.push(gst::Buffer::new()), Err(gst::FlowError::Flushing));
+        assert!(peer.send_event(gst::event::FlushStop::new(true)));
+        assert!(peer.send_event(segment));
+        pad.push(gst::Buffer::new()).unwrap();
+        assert_eq!(peer.current_caps(), Some(caps));
     }
 
     #[test]
@@ -8971,7 +9090,13 @@ mod engine_tests {
     /// Capture the actual stereo mix. An unconstrained fakesink would
     /// accept the native layout and never exercise the downmix.
     fn mogg_stereo(path: &Path, mix: ChannelMix, channels: usize) -> [Vec<f32>; 2] {
-        mogg_at_levels(path, mix, channels, &[])
+        mogg_at_levels(
+            path,
+            mix,
+            channels,
+            &[],
+            crate::playback::MoggChannelMode::Independent,
+        )
     }
 
     fn mogg_at_levels(
@@ -8979,6 +9104,7 @@ mod engine_tests {
         mix: ChannelMix,
         channels: usize,
         levels: &[u8],
+        mogg_mode: crate::playback::MoggChannelMode,
     ) -> [Vec<f32>; 2] {
         gst::init().unwrap();
         let playbin = gst::ElementFactory::make("playbin3").build().unwrap();
@@ -9000,6 +9126,8 @@ mod engine_tests {
         stage.start_run(
             TrackPick::Other,
             &PlaybackSnapshot {
+                current: Some(path.to_owned()),
+                mogg_mode,
                 channel_levels: levels.into(),
                 ..PlaybackSnapshot::default()
             },
@@ -9051,7 +9179,13 @@ mod engine_tests {
             let original = mogg_stereo(&path, ChannelMix::default(), channels);
             let mut levels = vec![0; channels];
             levels[channels - 1] = 12;
-            let adjusted = mogg_at_levels(&path, ChannelMix::default(), channels, &levels);
+            let adjusted = mogg_at_levels(
+                &path,
+                ChannelMix::default(),
+                channels,
+                &levels,
+                crate::playback::MoggChannelMode::Independent,
+            );
             for (before, after) in original.iter().zip(&adjusted) {
                 for (i, &hz) in MOGG_HZ[..channels].iter().enumerate() {
                     let expected = if i == channels - 1 {
@@ -9127,72 +9261,152 @@ mod engine_tests {
     #[test]
     fn mogg_stereo_mix_and_solos_keep_source_channel_identity() {
         use crate::audio_fixtures::{MOGG, MOGG_HZ};
+        use crate::playback::MoggChannelMode::{Automatic, Independent};
         use crate::raw_audio::tone_share;
         let fixtures = Fixtures::new("mogg-stereo");
         for (channels, bytes) in MOGG {
             let path = fixtures.dir.join(format!("{channels}.mogg"));
             std::fs::write(&path, bytes).unwrap();
-            let stereo = mogg_stereo(&path, ChannelMix::default(), channels);
-            for (index, &hz) in MOGG_HZ[..channels].iter().enumerate() {
-                let shares = stereo
-                    .each_ref()
-                    .map(|side| tone_share(&side[4800..9600], 48000, hz));
-                if channels == 10 {
-                    assert!(
-                        shares.iter().all(|s| (0.08..0.12).contains(s)),
-                        "{hz}: {shares:?}"
-                    );
-                } else {
-                    assert!(shares.iter().any(|s| *s > 0.02), "{hz}: {shares:?}");
-                }
-                let solo = ChannelMix {
-                    soloed: 1 << index,
-                    muted: 0,
-                };
-                let isolated = mogg_stereo(&path, solo, channels);
-                assert!(
-                    isolated
-                        .iter()
-                        .any(|side| tone_share(&side[4800..9600], 48000, hz) > 0.95),
-                    "solo {index} of {channels}"
-                );
-            }
-            let muted = mogg_stereo(
+            let source = crate::analysis::decode_waveform_window_cancellable(
                 &path,
-                ChannelMix {
+                0,
+                0.0,
+                0.25,
+                12_000,
+                &|| false,
+            )
+            .unwrap();
+            for mode in [Independent, Automatic] {
+                let capture = |mix| mogg_at_levels(&path, mix, channels, &[], mode);
+                let stereo = capture(ChannelMix::default());
+                let equal = mode == Independent || channels > 8;
+                if equal {
+                    // Compare with the decoded mean. Lossy encoding can
+                    // change the amplitude of individual tones.
+                    for side in &stereo {
+                        for (i, &sample) in side.iter().enumerate().take(9600).skip(4800) {
+                            assert!(
+                                (sample - source.downmix_extrema[2 * i]).abs() < 0.0001,
+                                "{channels} {mode:?} frame {i}: {sample} vs {}",
+                                source.downmix_extrema[2 * i]
+                            );
+                        }
+                    }
+                } else {
+                    let ogg = path.with_extension("ogg");
+                    std::fs::write(&ogg, bytes).unwrap();
+                    assert_eq!(stereo, mogg_stereo(&ogg, ChannelMix::default(), channels));
+                    assert!(tone_share(&stereo[1][4800..9600], 48000, MOGG_HZ[0]) < 0.001);
+                }
+                for (index, &hz) in MOGG_HZ[..channels].iter().enumerate() {
+                    let isolated = capture(ChannelMix {
+                        soloed: 1 << index,
+                        muted: 0,
+                    });
+                    let heard = |side: &Vec<f32>| tone_share(&side[4800..9600], 48000, hz) > 0.95;
+                    assert!(isolated.iter().any(heard), "solo {index} of {channels}");
+                    if equal {
+                        assert_eq!(isolated[0], isolated[1]);
+                    }
+                }
+                let muted = capture(ChannelMix {
                     muted: 1 << (channels - 1),
                     soloed: 0,
-                },
-                channels,
-            );
-            for side in muted {
-                assert!(tone_share(&side[4800..9600], 48000, MOGG_HZ[channels - 1]) < 0.001);
+                });
+                for side in muted {
+                    assert!(tone_share(&side[4800..9600], 48000, MOGG_HZ[channels - 1]) < 0.001);
+                }
             }
         }
     }
 
     #[test]
-    fn mogg_seek_and_gapless_handover_restore_positioned_surround() {
+    fn mogg_layout_follows_live_edits_seeks_repeats_and_gapless_changes() {
+        use crate::playback::MoggChannelMode::{Automatic, Independent};
         let fixtures = Fixtures::new("mogg-handover");
-        let [eight, ten] = crate::audio_fixtures::MOGG.map(|(channels, bytes)| {
+        let [_, eight, ten] = crate::audio_fixtures::MOGG.map(|(channels, bytes)| {
             let path = fixtures.dir.join(format!("{channels}.mogg"));
             std::fs::write(&path, bytes).unwrap();
             path
         });
         let mut engine = Engine::start();
         let audio = record_first_channel(&engine.playbin);
-        engine.send(PlaybackCommand::LoadQueue(vec![ten, eight.clone()]));
+        let width = |n| audio.lock().unwrap().format == Some((n, 48_000));
+        engine.send(PlaybackCommand::LoadQueue(vec![
+            ten,
+            eight.clone(),
+            eight.clone(),
+        ]));
         engine.send(PlaybackCommand::Play);
-        engine.wait_until("a stereo mix of the ten channels", |_| {
-            audio.lock().unwrap().format == Some((2, 48_000))
-        });
+        engine.wait_until("a stereo mix of the ten channels", |_| width(2));
         engine.send(PlaybackCommand::Seek(millis(600)));
         assert_change(&engine.wait_for_changes(2), &eight, 1, Expect::Gapless);
         assert_eq!(engine.seeked.len(), 1);
-        engine.wait_until("all eight positioned channels", |_| {
-            audio.lock().unwrap().format == Some((8, 48_000))
+        engine.wait_until("independent eight channels", |e| {
+            e.snapshot.current_queue_index == Some(1) && width(2)
+        });
+        let token = engine.snapshot.track_token;
+        engine.send(PlaybackCommand::SetRepeatMode(RepeatMode::One));
+        let auto = PlaybackCommand::SetMoggMode {
+            track_token: token,
+            mode: Automatic,
+        };
+        engine.send(auto.clone());
+        engine.wait_until("live switch to 7.1", |e| {
+            e.snapshot.mogg_mode == Automatic && width(8)
+        });
+        engine.send(PlaybackCommand::Seek(millis(600)));
+        assert_change(&engine.wait_for_changes(3), &eight, 1, Expect::Gapless);
+        engine.wait_until("7.1 on repeat", |e| {
+            e.snapshot.track_token != token && e.snapshot.mogg_mode == Automatic && width(8)
+        });
+        engine.send(PlaybackCommand::SetRepeatMode(RepeatMode::Off));
+        assert_change(&engine.wait_for_changes(4), &eight, 2, Expect::Gapless);
+        engine.send(auto);
+        engine.wait_until("new row with identical caps defaults to stems", |e| {
+            e.snapshot.current_queue_index == Some(2)
+                && e.snapshot.mogg_mode == Independent
+                && width(2)
         });
         assert!(engine.errors.is_empty(), "{:?}", engine.errors);
+    }
+
+    #[test]
+    fn mogg_layout_warning_is_specific_and_bad_streams_still_fail() {
+        gst::init().unwrap();
+        let vorbis = gst::ElementFactory::make("vorbisdec").build().unwrap();
+        let other = gst::ElementFactory::make("identity").build().unwrap();
+        let detail = "Using NONE channel layout for more than 8 channels";
+        for (src, debug, expected) in [
+            (&vorbis, detail, true),
+            (&other, detail, false),
+            (&vorbis, "invalid header", false),
+        ] {
+            let message = gst::message::Warning::builder(gst::StreamError::Decode, "decode")
+                .src(src)
+                .debug(debug)
+                .build();
+            let gst::MessageView::Warning(warning) = message.view() else {
+                unreachable!()
+            };
+            assert_eq!(vorbis_layout_warning(warning), expected);
+        }
+        let fixtures = Fixtures::new("damaged-mogg");
+        let path = fixtures.dir.join("damaged.mogg");
+        // Invalid Vorbis block sizes, with a valid Ogg checksum so the
+        // decoder sees the damage rather than losing the page in demux.
+        let mut bytes = crate::audio_fixtures::MOGG[2].1.to_vec();
+        bytes[56] = 0xff;
+        bytes[22..26].fill(0);
+        let crc = crate::vorbis_comment_scan::fixtures::ogg_crc(&bytes[..58]);
+        bytes[22..26].copy_from_slice(&crc.to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        let mut engine = Engine::start();
+        engine.send(PlaybackCommand::LoadQueue(vec![path.clone()]));
+        engine.send(PlaybackCommand::Play);
+        let error = engine.wait_for_errors(1);
+        assert_eq!(error.path.as_ref(), Some(&path));
+        assert!(!error.detail.is_empty());
     }
 
     #[test]

@@ -280,6 +280,7 @@ qt_add_qml_module(ferrous_ui_qml
         qml/components/ActionShortcuts.qml
         qml/components/AlbumArtTile.qml
         qml/components/AudioTrackItems.qml
+        qml/components/MoggLayoutItems.qml
         qml/components/AppMenu.qml
         qml/components/AppMenuBarItem.qml
         qml/components/AppMenuItem.qml

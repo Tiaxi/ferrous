@@ -220,6 +220,12 @@ fn handle_playback_bridge_command(
                     });
             }
         }
+        BridgePlaybackCommand::SetMoggMode { track_token, mode } => {
+            context.playback.command(PlaybackCommand::SetMoggMode {
+                track_token: *track_token,
+                mode: *mode,
+            });
+        }
         BridgePlaybackCommand::ChannelLevels(edit) => {
             context
                 .playback

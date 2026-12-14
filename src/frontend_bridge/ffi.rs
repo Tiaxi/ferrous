@@ -2373,6 +2373,19 @@ fn parse_playback_command(
             }
             BridgeCommand::Playback(BridgePlaybackCommand::SetVolume(parse_f32(value)?))
         }
+        101 => {
+            use crate::playback::MoggChannelMode;
+            let track_token = reader.read_u64()?;
+            if track_token == 0 {
+                return Err("missing MOGG track token".into());
+            }
+            let mode = match reader.read_u8()? {
+                0 => MoggChannelMode::Independent,
+                1 => MoggChannelMode::Automatic,
+                _ => return Err("invalid MOGG channel mode".into()),
+            };
+            BridgeCommand::Playback(BridgePlaybackCommand::SetMoggMode { track_token, mode })
+        }
         99 | 100 => BridgeCommand::Playback(parse_channel_level(cmd_id, reader)?),
         96..=98 => {
             use crate::playback::ScrubCommand;
@@ -3409,7 +3422,8 @@ fn encode_playback_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
     push_replay_gain_report(&mut out, snapshot.playback.replay_gain.as_ref());
     push_u8(&mut out, u8::from(snapshot.playback.stop_after_current));
     let levels = &snapshot.playback.channel_levels;
-    let include_scrub = snapshot.playback.scrub_id != 0 || !levels.is_empty();
+    let automatic = snapshot.playback.mogg_mode == crate::playback::MoggChannelMode::Automatic;
+    let include_scrub = snapshot.playback.scrub_id != 0 || !levels.is_empty() || automatic;
     if snapshot.playback.audio_track != 0 || include_scrub {
         push_u32(&mut out, snapshot.playback.audio_track);
     }
@@ -3417,12 +3431,15 @@ fn encode_playback_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
         push_u64(&mut out, snapshot.playback.scrub_id);
         push_f64(&mut out, snapshot.playback.scrub_rate);
     }
-    if !levels.is_empty() {
+    if !levels.is_empty() || automatic {
         push_u8(
             &mut out,
             u8::try_from(levels.len()).expect("at most 64 channel levels"),
         );
         out.extend_from_slice(levels);
+    }
+    if automatic {
+        push_u8(&mut out, 1);
     }
     out
 }
@@ -4460,6 +4477,7 @@ mod tests {
                 muted_channels_mask: 0,
                 soloed_channels_mask: 0,
                 channel_levels: Arc::default(),
+                mogg_mode: crate::playback::MoggChannelMode::default(),
                 track_token: 7,
                 seek_serial: 3,
                 seek_landed_serial: 2,
@@ -10155,6 +10173,7 @@ mod tests {
 
     struct DecodedSnapshotForTest {
         channel_levels: Vec<u8>,
+        automatic_mogg: bool,
         playback_muted_channels_mask: u64,
         playback_soloed_channels_mask: u64,
         playback_track_token: u64,
@@ -10173,6 +10192,7 @@ mod tests {
     fn decode_binary_snapshot_for_test(data: &[u8]) -> DecodedSnapshotForTest {
         let mut result = DecodedSnapshotForTest {
             channel_levels: Vec::new(),
+            automatic_mogg: false,
             playback_muted_channels_mask: 0,
             playback_soloed_channels_mask: 0,
             playback_track_token: 0,
@@ -10250,6 +10270,10 @@ mod tests {
                 result.channel_levels = s[p..p + count].to_vec();
                 p += count;
             }
+            if p < section_len {
+                result.automatic_mogg = s[p] == 1;
+                p += 1;
+            }
             assert_eq!(p, section_len);
             offset += section_len;
         }
@@ -10281,6 +10305,26 @@ mod tests {
             result.settings_channel_buttons_visibility = s[p];
         }
         result
+    }
+
+    #[test]
+    fn mogg_mode_is_scoped_to_a_track_and_independent_of_levels() {
+        for (token, mode, valid) in [(0_u64, 0, false), (7, 0, true), (7, 1, true), (7, 2, false)] {
+            let mut payload = token.to_le_bytes().to_vec();
+            payload.push(mode);
+            assert_eq!(
+                parse_binary_command(&encode_command(101, &payload)).is_ok(),
+                valid
+            );
+        }
+        let mut snapshot = sample_snapshot();
+        snapshot.playback.mogg_mode = crate::playback::MoggChannelMode::Automatic;
+        for levels in [vec![], vec![0, 12]] {
+            snapshot.playback.channel_levels = levels.clone().into();
+            let decoded = decode_binary_snapshot_for_test(&encode_binary_snapshot(&snapshot, None));
+            assert!(decoded.automatic_mogg);
+            assert_eq!(decoded.channel_levels, levels);
+        }
     }
 
     #[test]

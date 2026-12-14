@@ -2118,14 +2118,25 @@ QString BridgeClient::currentTrackFormatLabel() const {
 }
 
 QString BridgeClient::currentTrackChannelLayoutText() const {
-    return channelLayoutText(m_currentTrackChannels, m_currentTrackChannelLabels);
+    return channelLayoutText(m_currentTrackChannels, currentTrackChannelLabels());
 }
 
 QString BridgeClient::currentTrackChannelLayoutIconKey() const {
-    return channelLayoutIconKey(m_currentTrackChannels, m_currentTrackChannelLabels);
+    return channelLayoutIconKey(m_currentTrackChannels, currentTrackChannelLabels());
+}
+
+bool BridgeClient::moggLayoutAvailable() const {
+    return m_currentTrackChannels > 2 && m_currentTrackPath.endsWith(QLatin1StringView(".mogg"), Qt::CaseInsensitive);
+}
+
+void BridgeClient::setAutomaticMoggLayout(bool automatic) {
+    if (m_currentTrackToken && moggLayoutAvailable() && automatic != m_automaticMoggLayout)
+        sendBinaryCommand(BinaryBridgeCodec::encodeMoggMode(m_currentTrackToken, automatic));
 }
 
 QStringList BridgeClient::currentTrackChannelLabels() const {
+    // Keep the decoded positions for switching back without another probe.
+    if (moggLayoutAvailable() && !m_automaticMoggLayout) return {};
     return m_currentTrackChannelLabels;
 }
 
@@ -7190,6 +7201,11 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
     }
     if (m_currentTrackChannels != nextTrackChannels) {
         m_currentTrackChannels = nextTrackChannels;
+        changed = true;
+        trackMetadataSignalChanged = true;
+    }
+    if (snapshot.playback.present && m_automaticMoggLayout != snapshot.playback.automaticMoggLayout) {
+        m_automaticMoggLayout = snapshot.playback.automaticMoggLayout;
         changed = true;
         trackMetadataSignalChanged = true;
     }

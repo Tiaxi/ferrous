@@ -30,7 +30,7 @@ use gstreamer::prelude::*;
 use gstreamer_audio as gst_audio;
 
 use super::replay_gain::{gain_for, AppliedGain, GainTags, ReplayGainSettings, TrackPick};
-use super::{channel_mix::LevelRamp, PlaybackSnapshot};
+use super::{channel_mix::LevelRamp, MoggChannelMode, PlaybackSnapshot};
 
 /// What the stage applies, for the engine to report.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,7 +53,8 @@ struct StageState {
     pick: TrackPick,
     /// How the tracks the pipeline was given and whose streams have not
     /// reached the stage came to play, in the order they play.
-    pending_picks: VecDeque<(TrackPick, bool)>,
+    pending_picks: VecDeque<(TrackPick, bool, bool)>,
+    layout: Option<MoggChannelMode>,
     // The output may be ahead of the engine by one or more gapless starts.
     // Count the same plays as advance_track_token, anchored at each new run.
     output_token: u64,
@@ -86,6 +87,7 @@ impl GainStage {
                 tags: GainTags::default(),
                 pick: TrackPick::default(),
                 pending_picks: VecDeque::new(),
+                layout: None,
                 output_token: 0,
                 first_pass: 0,
                 levels: Arc::default(),
@@ -113,7 +115,8 @@ impl GainStage {
     pub(super) fn start_run(&self, pick: TrackPick, snapshot: &PlaybackSnapshot) {
         if let Ok(mut state) = self.state.lock() {
             state.pending_picks.clear();
-            state.pending_picks.push_back((pick, true));
+            state.layout = snapshot.mogg_layout();
+            state.pending_picks.push_back((pick, true, false));
             state.output_token = snapshot.track_token;
             state.first_pass = snapshot.track_token;
             state.levels = Arc::clone(&snapshot.channel_levels);
@@ -124,15 +127,20 @@ impl GainStage {
     /// The pipeline is given a successor that came to play by `pick`, after
     /// the tracks it was given before. Call it before the pipeline can
     /// start the successor's stream.
-    pub(super) fn hand_over(&self, pick: TrackPick, repeats_current: bool) {
+    pub(super) fn hand_over(&self, pick: TrackPick, repeats_current: bool, mogg: bool) {
         if let Ok(mut state) = self.state.lock() {
-            state.pending_picks.push_back((pick, repeats_current));
+            state.pending_picks.push_back((pick, repeats_current, mogg));
         }
     }
 
-    pub(super) fn set_levels(&self, snapshot: &PlaybackSnapshot) {
+    pub(super) fn layout(&self) -> Option<MoggChannelMode> {
+        self.state.lock().ok()?.layout
+    }
+
+    pub(super) fn set_channel_settings(&self, snapshot: &PlaybackSnapshot) {
         if let Ok(mut state) = self.state.lock() {
             if (state.first_pass..=state.output_token).contains(&snapshot.track_token) {
+                state.layout = snapshot.mogg_layout();
                 state.levels = Arc::clone(&snapshot.channel_levels);
             }
         }
@@ -171,12 +179,13 @@ impl GainStage {
             // run can give its first stream the group of the previous run's.
             let new_run = std::mem::take(&mut state.run_starting);
             if new_run || group.is_none() || group != state.output.group {
-                if let Some((pick, repeats_current)) = state.pending_picks.pop_front() {
+                if let Some((pick, repeats_current, mogg)) = state.pending_picks.pop_front() {
                     if !new_run {
                         state.output_token += 1;
                     }
                     if !repeats_current {
                         state.first_pass = state.output_token;
+                        state.layout = mogg.then_some(MoggChannelMode::Independent);
                         state.levels = Arc::default();
                     }
                     state.pick = pick;
@@ -434,7 +443,7 @@ mod tests {
 
         // The successor's pick changes nothing while the stream plays, nor
         // when a seek or a chained stream of the file starts it again.
-        stage.hand_over(TrackPick::Shuffle, false);
+        stage.hand_over(TrackPick::Shuffle, false, false);
         stage.tags_arrived(album_and_track_tags());
         assert_eq!(chosen(&stage), Some(GainChoice::Album));
         start_stream(&stage, first);
@@ -446,7 +455,7 @@ mod tests {
         assert_eq!(stage.output().applied.unwrap().source, GainSource::Track);
 
         // Repeat-One hands the same pick over for each pass.
-        stage.hand_over(TrackPick::Shuffle, false);
+        stage.hand_over(TrackPick::Shuffle, false, false);
         start_stream(&stage, gst::GroupId::next());
         assert_eq!(chosen(&stage), Some(GainChoice::Track));
         // A stream that the engine handed nothing over for keeps the pick.
@@ -460,8 +469,8 @@ mod tests {
         // A short track hands over its successors before its own stream
         // reaches the stage.
         stage.start_run(TrackPick::Shuffle, &PlaybackSnapshot::default());
-        stage.hand_over(TrackPick::Other, false);
-        stage.hand_over(TrackPick::Shuffle, false);
+        stage.hand_over(TrackPick::Other, false, false);
+        stage.hand_over(TrackPick::Shuffle, false, false);
         let mut choices = Vec::new();
         for _ in 0..3 {
             start_stream(&stage, gst::GroupId::next());
@@ -485,8 +494,8 @@ mod tests {
         // A shuffle pick is handed over, and its stream may even start at
         // the output, before a change drops it and the engine restarts the
         // current track.
-        stage.hand_over(TrackPick::Shuffle, false);
-        stage.hand_over(TrackPick::Shuffle, false);
+        stage.hand_over(TrackPick::Shuffle, false, false);
+        stage.hand_over(TrackPick::Shuffle, false, false);
         start_stream(&stage, gst::GroupId::next());
         assert_eq!(chosen(&stage), Some(GainChoice::Track));
         stage.start_run(TrackPick::Other, &PlaybackSnapshot::default());
@@ -513,7 +522,7 @@ mod tests {
         start_stream(&stage, group);
         assert_eq!(chosen(&stage), Some(GainChoice::Track));
         // Within the run, the group again is the same stream.
-        stage.hand_over(TrackPick::Other, false);
+        stage.hand_over(TrackPick::Other, false, false);
         start_stream(&stage, group);
         assert_eq!(chosen(&stage), Some(GainChoice::Track));
     }

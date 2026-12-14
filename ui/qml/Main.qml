@@ -294,6 +294,9 @@ ApplicationWindow {
         property string currentTrackChannelLayoutIconKey: ""
         property int currentTrackChannels: 0
         property var currentTrackChannelLabels: []
+        property bool moggLayoutAvailable: false
+        property bool automaticMoggLayout: false
+        function setAutomaticMoggLayout(automatic) {}
         property int currentTrackSampleRateHz: 0
         property int currentTrackBitDepth: 0
         property int currentTrackCurrentBitrateKbps: 0
@@ -1770,6 +1773,10 @@ ApplicationWindow {
         Components.AppMenu {
             id: playbackMenu
             objectName: "playbackMenu"
+            readonly property Components.MoggLayoutItems moggLayouts: Components.MoggLayoutItems {
+                uiBridge: root.uiBridge
+                targetMenu: playbackMenu
+            }
             readonly property Components.AudioTrackItems soundtracks: Components.AudioTrackItems {
                 uiBridge: root.uiBridge
                 targetMenu: playbackMenu

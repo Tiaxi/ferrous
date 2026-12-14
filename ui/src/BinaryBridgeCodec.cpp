@@ -249,16 +249,18 @@ bool decodePlaybackSection(const QByteArray &payload, DecodedPlayback *out) {
     out->channelLevels.clear();
     if (!reader.atEnd()) {
         quint8 count = 0;
-        if (!reader.readU8(&count) || !count || count > 64) return false;
+        if (!reader.readU8(&count) || (!count && reader.atEnd()) || count > 64) return false;
         for (int i = 0; i < count; ++i) {
             quint8 level = 0;
             if (!reader.readU8(&level) || level > ChannelSilence) return false;
             out->channelLevels.append(level);
         }
     }
-    if (!reader.atEnd()) {
+    quint8 automatic = 0;
+    if (!reader.atEnd() && (!reader.readU8(&automatic) || automatic != 1 || !reader.atEnd())) {
         return false;
     }
+    out->automaticMoggLayout = automatic != 0;
     out->stopAfterCurrent = stopAfterCurrent != 0;
     out->replayGainSource = static_cast<int>(replayGainSource);
     out->replayGainDb = replayGainDb;
@@ -1027,6 +1029,13 @@ QByteArray encodeCommandU32(quint16 cmdId, quint32 value) {
     payload.reserve(4);
     appendLe<quint32>(payload, value);
     return finalizeCommand(cmdId, payload);
+}
+
+QByteArray encodeMoggMode(quint64 token, bool automatic) {
+    QByteArray payload;
+    appendLe<quint64>(payload, token);
+    appendLe<quint8>(payload, automatic ? 1 : 0);
+    return finalizeCommand(CmdSetMoggMode, payload);
 }
 
 QByteArray encodeChannelLevel(quint64 token, quint8 channel, quint8 level) {

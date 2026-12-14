@@ -260,6 +260,13 @@ impl MockPlaybackRuntime {
         self.snapshot.current_queue_index = self.queue.current_index();
     }
 
+    fn play_queue(&mut self, paths: Vec<PathBuf>) {
+        if !paths.is_empty() {
+            self.load_queue(paths, 0);
+            self.snapshot.state = PlaybackState::Playing;
+        }
+    }
+
     fn handle_command(&mut self, cmd: PlaybackCommand) {
         if cmd.edits_queue() {
             self.snapshot.queue_commands += 1;
@@ -270,12 +277,7 @@ impl MockPlaybackRuntime {
         match cmd {
             PlaybackCommand::LoadQueue(paths) => self.load_queue(paths, 0),
             PlaybackCommand::LoadQueueAt { paths, current } => self.load_queue(paths, current),
-            PlaybackCommand::PlayQueue(paths) => {
-                if !paths.is_empty() {
-                    self.load_queue(paths, 0);
-                    self.snapshot.state = PlaybackState::Playing;
-                }
-            }
+            PlaybackCommand::PlayQueue(paths) => self.play_queue(paths),
             PlaybackCommand::AddToQueue(paths) => self.add_to_queue(paths, false),
             PlaybackCommand::AddToQueuePlayNext(paths) => self.add_to_queue(paths, true),
             PlaybackCommand::RemapPaths(renames) => self.remap_paths(&renames),
@@ -355,6 +357,9 @@ impl MockPlaybackRuntime {
                 track_token,
                 enabled,
             } => self.set_stop_after_current(track_token, enabled),
+            PlaybackCommand::SetMoggMode { track_token, mode } => {
+                self.snapshot.set_mogg_mode(track_token, mode);
+            }
             PlaybackCommand::ChannelLevels(edit) => {
                 self.snapshot.adjust_levels(edit);
             }
@@ -510,6 +515,7 @@ impl MockPlaybackRuntime {
         self.snapshot.duration = Duration::ZERO;
         self.snapshot.track_token = 0;
         self.snapshot.channel_levels = Arc::default();
+        self.snapshot.mogg_mode = super::MoggChannelMode::default();
     }
     /// Like the `GStreamer` backend; see [`PlaybackCommand::Cue`].
     fn cue(&mut self, position: Duration, expected: FileStamp) {

@@ -164,7 +164,7 @@ ToolBar {
     readonly property var tracks: root.uiBridge.audioTracks || []
     readonly property var soundtrack: root.uiBridge.audioTrack > 0
         ? root.tracks[root.uiBridge.audioTrack - 1] : root.tracks.find(track => track.preferred)
-    readonly property bool canSelectTrack: root.tracks.length > 1
+    readonly property bool canSelectTrack: root.tracks.length > 1 || !!root.uiBridge.moggLayoutAvailable
     readonly property string trackLabel: !root.soundtrack ? root.channelText
         : [FormatUtils.audioTrackName(root.soundtrack), root.channelText].filter(Boolean).join(FormatUtils.fieldSeparator)
     readonly property string formatLabel: (root.uiBridge.currentTrackFormatLabel || "").trim()
@@ -685,7 +685,8 @@ ToolBar {
                 readonly property string toolTipText: [
                     formatGroup.shownCount < root.trackFormatParts.length || root.soundtrack
                         ? root.trackFormatParts.join(FormatUtils.fieldSeparator) : "",
-                    root.canSelectTrack ? I18n.i18nc("@info:tooltip", "Right-click to select an audio track.") : "",
+                    root.uiBridge.moggLayoutAvailable ? I18n.i18nc("@info:tooltip", "Right-click to choose the MOGG channel layout.")
+                        : root.canSelectTrack ? I18n.i18nc("@info:tooltip", "Right-click to select an audio track.") : "",
                     root.replayGainToolTipText
                 ].filter(line => line.length > 0).join("\n")
                 readonly property bool focusRevealsMore: formatGroup.toolTipText.length > 0
@@ -713,6 +714,10 @@ ToolBar {
                 Components.AppMenu {
                     id: trackMenu
                     objectName: "statusAudioTrackMenu"
+                    readonly property Components.MoggLayoutItems moggLayouts: Components.MoggLayoutItems {
+                        uiBridge: root.uiBridge
+                        targetMenu: trackMenu
+                    }
                     readonly property Components.AudioTrackItems choices: Components.AudioTrackItems {
                         uiBridge: root.uiBridge
                         targetMenu: trackMenu

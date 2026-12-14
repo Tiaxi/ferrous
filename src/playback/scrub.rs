@@ -25,6 +25,7 @@ pub(super) struct Controls {
     pub gain: Option<f64>,
     pub mix: ChannelMix,
     pub levels: Arc<[u8]>,
+    pub layout: Option<super::MoggChannelMode>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -170,7 +171,11 @@ struct Stream {
     failed: Receiver<String>,
 }
 
-fn open_output(source: &Source, pcm: &Samples) -> anyhow::Result<Stream> {
+fn open_output(
+    source: &Source,
+    pcm: &Samples,
+    controls: &Arc<Mutex<Controls>>,
+) -> anyhow::Result<Stream> {
     let (demand, needed) = bounded(1);
     let channels = u32::try_from(pcm.channels)?;
     let caps = gst::Caps::builder("audio/x-raw")
@@ -180,7 +185,7 @@ fn open_output(source: &Source, pcm: &Samples) -> anyhow::Result<Stream> {
         .field("channels", i32::try_from(channels)?)
         .field_if(
             "channel-mask",
-            gst::Bitmask::new(if pcm.mask == 0 {
+            gst::Bitmask::new(if pcm.mask == 0 && !crate::mogg::is_mogg(&source.path) {
                 gstreamer_audio::AudioChannelPosition::fallback_mask(channels)
             } else {
                 pcm.mask
@@ -200,6 +205,21 @@ fn open_output(source: &Source, pcm: &Samples) -> anyhow::Result<Stream> {
         )
         .build();
     let convert = gst::ElementFactory::make("audioconvert").build()?;
+    let filter = gst::ElementFactory::make("capsfilter").build()?;
+    if crate::mogg::is_mogg(&source.path) {
+        convert.set_property_from_str("input-channels-reorder", "mono");
+        convert.set_property_from_str("input-channels-reorder-mode", "unpositioned");
+        let controls = Arc::clone(controls);
+        super::backend::install_output_layout(
+            &input
+                .static_pad("src")
+                .context("missing scrub source pad")?,
+            &convert,
+            &filter,
+            move || controls.lock().layout,
+            |_| {},
+        );
+    }
     let resample = gst::ElementFactory::make("audioresample").build()?;
     let sink = gst::ElementFactory::make(&source.sink)
         .name("scrub-output")
@@ -219,6 +239,7 @@ fn open_output(source: &Source, pcm: &Samples) -> anyhow::Result<Stream> {
         input.upcast_ref::<gst::Element>(),
         &convert,
         &resample,
+        &filter,
         &sink,
     ];
     pipeline.add_many(elements)?;
@@ -262,7 +283,7 @@ fn push_block(
 
 fn run(
     source: &Source,
-    controls: &Mutex<Controls>,
+    controls: &Arc<Mutex<Controls>>,
     progress: &Mutex<Progress>,
     notify: &Sender<()>,
     stop: &Receiver<()>,
@@ -287,7 +308,7 @@ fn run(
         input,
         needed,
         failed,
-    } = open_output(source, &pcm)?;
+    } = open_output(source, &pcm, controls)?;
     let pipeline = &output.0;
     let mut pending: VecDeque<(gst::ClockTime, Progress)> = VecDeque::new();
     let mut written = 0_u64;
@@ -368,7 +389,15 @@ mod tests {
         let mut pcm = Samples::open(&path, 0, Duration::ZERO).unwrap();
         pcm.prepare(12000.0, 240, &|| false).unwrap();
         std::fs::remove_file(path).unwrap();
-        let stream = open_output(&source, &pcm).unwrap();
+        let mut settings = Controls {
+            rate: -0.5,
+            volume: 0.5,
+            gain: None,
+            mix: ChannelMix::default(),
+            levels: Arc::default(),
+            layout: None,
+        };
+        let stream = open_output(&source, &pcm, &Arc::new(Mutex::new(settings.clone()))).unwrap();
         let sink = stream
             .output
             .0
@@ -376,13 +405,6 @@ mod tests {
             .unwrap()
             .downcast::<app::AppSink>()
             .unwrap();
-        let mut settings = Controls {
-            rate: -0.5,
-            volume: 0.5,
-            gain: None,
-            mix: ChannelMix::default(),
-            levels: Arc::default(),
-        };
         settings.mix.toggle_mute(1);
         let mut head = Head {
             levels: crate::playback::channel_mix::LevelRamp::default(),
@@ -413,6 +435,70 @@ mod tests {
             let right = f32::from_le_bytes(frame[4..].try_into().unwrap());
             assert!((left * 32768.0 - (12000.0 - 0.5 * f32::from(i)) * 0.25).abs() < 0.001);
             assert!(right.abs() < f32::EPSILON);
+        }
+    }
+
+    #[test]
+    fn mogg_scrub_switches_layout_on_a_stereo_device_without_new_input_caps() {
+        use super::super::MoggChannelMode::{Automatic, Independent};
+        gst::init().unwrap();
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/analysis/fixtures/channels-6.mogg");
+        let pcm = Samples::open(&path, 0, Duration::ZERO).unwrap();
+        let source = Source {
+            path,
+            audio_track: 0,
+            stamp: None,
+            duration: Duration::ZERO,
+            sink: "appsink".into(),
+            device: None,
+        };
+        let settings = Arc::new(Mutex::new(Controls {
+            rate: 1.0,
+            volume: 1.0,
+            gain: Some(1.0),
+            mix: ChannelMix::default(),
+            levels: Arc::default(),
+            layout: Some(Independent),
+        }));
+        let stream = open_output(&source, &pcm, &settings).unwrap();
+        let sink = stream
+            .output
+            .0
+            .by_name("scrub-output")
+            .unwrap()
+            .downcast::<app::AppSink>()
+            .unwrap();
+        sink.set_caps(Some(
+            &gst::Caps::builder("audio/x-raw")
+                .field("channels", 2i32)
+                .field("format", "F32LE")
+                .build(),
+        ));
+        let block = [0.6f32, 0., 0., 0., 0., 0.].repeat(240);
+        for (i, mode) in (0..).zip([Independent, Automatic, Independent]) {
+            settings.lock().layout = Some(mode);
+            push_block(
+                &stream.input,
+                &block,
+                gst::ClockTime::from_mseconds(i * 5),
+                gst::ClockTime::from_mseconds((i + 1) * 5),
+            )
+            .unwrap();
+            let sample = sink
+                .try_pull_sample(gst::ClockTime::from_seconds(2))
+                .unwrap();
+            let map = sample.buffer().unwrap().map_readable().unwrap();
+            let left = f32::from_le_bytes(map[..4].try_into().unwrap());
+            let right = f32::from_le_bytes(map[4..8].try_into().unwrap());
+            if mode == Independent {
+                assert!(
+                    (left - 0.1).abs() < 0.0001 && (left - right).abs() < 0.0001,
+                    "{left}, {right}"
+                );
+            } else {
+                assert!(left > 0.1 && right.abs() < 0.0001, "{left}, {right}");
+            }
         }
     }
 
@@ -451,6 +537,7 @@ mod tests {
                 gain: Some(1.0),
                 mix: ChannelMix::default(),
                 levels: Arc::default(),
+                layout: None,
             };
             let mut head = Head {
                 levels: crate::playback::channel_mix::LevelRamp::default(),
@@ -487,6 +574,7 @@ mod tests {
         pcm.prepare(16384.0, 2048, &|| false).unwrap();
         std::fs::remove_file(path).unwrap();
         let mut settings = Controls {
+            layout: None,
             rate: 0.2,
             volume: 1.0,
             gain: Some(1.0),

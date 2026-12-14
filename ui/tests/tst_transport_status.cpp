@@ -149,6 +149,9 @@ ApplicationWindow {
         property bool stopAfterCurrent: false
         property string currentTrackFormatLabel: "FLAC"
         property string currentTrackChannelLayoutText: "Stereo"
+        property bool moggLayoutAvailable: false
+        property bool automaticMoggLayout: false
+        function setAutomaticMoggLayout(automatic) { automaticMoggLayout = automatic }
         property var audioTracks: []
         property int audioTrack: 0
         function selectAudioTrack(number) { audioTrack = number }
@@ -560,7 +563,7 @@ private slots:
     void statusBarPlaybackStateKeepsItsRoom_data();
     void statusBarPlaybackStateKeepsItsRoom();
     void statusBarShowsRepeatAndShuffleInWords();
-    void statusBarSelectsVideoAudio();
+    void statusBarSelectsVideoAudioAndMoggLayout();
     void statusBarFormatShowsWhatFitsWhole();
     void statusBarShowsTheReplayGainAfterTheFormatAndInItsTooltip();
     void statusBarFormatGivesItsReplayGainToTheKeyboard();
@@ -3387,7 +3390,7 @@ void TransportStatusTest::statusBarFormatIsATabStopOnlyWhereFocusShowsMore() {
 // allows (at 1000 px it showed "FLAC" alone, with most of the bar empty).
 // With the room, all of it; with less, it drops parts from the end, each
 // only once it no longer fits, and never cuts one.
-void TransportStatusTest::statusBarSelectsVideoAudio() {
+void TransportStatusTest::statusBarSelectsVideoAudioAndMoggLayout() {
     Harness harness;
     QVERIFY2(harness.load(), qPrintable(harness.error));
     auto *format = harness.item(QStringLiteral("statusBarFormat"));
@@ -3418,6 +3421,18 @@ void TransportStatusTest::statusBarSelectsVideoAudio() {
     QVERIFY(harness.bridge->setProperty("audioTracks", QVariantList{}));
     QTRY_VERIFY(!menu->property("visible").toBool());
     QVERIFY(!format->property("text").toString().contains(QStringLiteral("English")));
+
+    QVERIFY(harness.bridge->setProperty("moggLayoutAvailable", true));
+    QTRY_COMPARE(menu->property("count").toInt(), 3);
+    QTest::mouseClick(harness.window, Qt::RightButton, Qt::NoModifier, sceneCentre(format));
+    QTRY_VERIFY(menu->property("visible").toBool());
+    QVERIFY(evaluateOn(format, QStringLiteral("trackMenu.itemAt(1).checked")).toBool());
+    evaluateOn(format, QStringLiteral("trackMenu.itemAt(2).triggered()"));
+    QTRY_VERIFY(harness.bridge->property("automaticMoggLayout").toBool());
+    QVERIFY(evaluateOn(format, QStringLiteral("trackMenu.itemAt(2).checked")).toBool());
+    QVERIFY(harness.bridge->setProperty("moggLayoutAvailable", false));
+    QTRY_COMPARE(menu->property("count").toInt(), 0);
+    QTRY_VERIFY(!menu->property("visible").toBool());
 }
 
 void TransportStatusTest::statusBarFormatShowsWhatFitsWhole() {
