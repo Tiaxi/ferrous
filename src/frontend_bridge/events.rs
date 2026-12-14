@@ -178,6 +178,8 @@ pub(super) fn playback_snapshot_urgency(
         || previous.stop_after_current != next.stop_after_current
         || previous.muted_channels_mask != next.muted_channels_mask
         || previous.soloed_channels_mask != next.soloed_channels_mask
+        || previous.stereo_mix != next.stereo_mix
+        || previous.channel_pans != next.channel_pans
         || previous.channel_levels != next.channel_levels
         || previous.mogg_mode != next.mogg_mode
         || previous.duration != next.duration
@@ -1737,14 +1739,21 @@ mod tests {
 
     #[test]
     fn channel_controls_reach_the_ui_while_paused() {
+        use crate::playback::StereoMix;
         let paused = PlaybackSnapshot {
             state: PlaybackState::Paused,
             ..PlaybackSnapshot::default()
         };
-        for (muted_channels_mask, soloed_channels_mask, levels) in
-            [(1, 0, vec![]), (0, 2, vec![]), (0, 0, vec![12])]
-        {
+        for (muted_channels_mask, soloed_channels_mask, levels, pans, stereo_mix) in [
+            (1, 0, vec![], vec![], StereoMix::None),
+            (0, 2, vec![], vec![], StereoMix::None),
+            (0, 0, vec![12], vec![], StereoMix::None),
+            (0, 0, vec![], vec![-50], StereoMix::None),
+            (0, 0, vec![], vec![], StereoMix::Unpositioned(10)),
+        ] {
             let changed = PlaybackSnapshot {
+                channel_pans: pans.into(),
+                stereo_mix,
                 channel_levels: levels.into(),
                 muted_channels_mask,
                 soloed_channels_mask,

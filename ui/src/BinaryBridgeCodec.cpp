@@ -257,10 +257,26 @@ bool decodePlaybackSection(const QByteArray &payload, DecodedPlayback *out) {
         }
     }
     quint8 automatic = 0;
-    if (!reader.atEnd() && (!reader.readU8(&automatic) || automatic != 1 || !reader.atEnd())) {
-        return false;
-    }
+    if (!reader.atEnd() && (!reader.readU8(&automatic) || automatic > 1
+                            || (!automatic && reader.atEnd()))) return false;
     out->automaticMoggLayout = automatic != 0;
+    out->channelPans.clear();
+    out->panChannels = 0;
+    if (!reader.atEnd()) {
+        quint8 channels = 0;
+        quint8 count = 0;
+        if (!reader.readU8(&channels) || channels > 64 || (channels && channels < 3)
+            || !reader.readU8(&count) || count > 64 || (!channels && !count)) return false;
+        out->panChannels = channels;
+        for (int i = 0; i < count; ++i) {
+            quint8 byte = 0;
+            if (!reader.readU8(&byte)) return false;
+            const auto pan = static_cast<qint8>(byte);
+            if (pan < -100 || pan > 100) return false;
+            out->channelPans.append(pan);
+        }
+        if (!reader.atEnd()) return false;
+    }
     out->stopAfterCurrent = stopAfterCurrent != 0;
     out->replayGainSource = static_cast<int>(replayGainSource);
     out->replayGainDb = replayGainDb;
@@ -1036,6 +1052,14 @@ QByteArray encodeMoggMode(quint64 token, bool automatic) {
     appendLe<quint64>(payload, token);
     appendLe<quint8>(payload, automatic ? 1 : 0);
     return finalizeCommand(CmdSetMoggMode, payload);
+}
+
+QByteArray encodeChannelPan(quint64 token, quint8 channel, qint8 pan) {
+    QByteArray payload;
+    appendLe<quint64>(payload, token);
+    appendLe<quint8>(payload, channel);
+    appendLe<quint8>(payload, static_cast<quint8>(pan));
+    return finalizeCommand(CmdSetChannelPan, payload);
 }
 
 QByteArray encodeChannelLevel(quint64 token, quint8 channel, quint8 level) {

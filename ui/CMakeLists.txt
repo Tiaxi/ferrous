@@ -311,7 +311,7 @@ qt_add_qml_module(ferrous_ui_qml
         qml/components/PlainInlineMessage.qml
         qml/components/PlainToolTip.qml
         qml/components/PlayNextMark.qml
-        qml/components/ChannelLevel.qml
+        qml/components/ChannelSlider.qml
         qml/components/ChannelMixerButtons.qml
         qml/components/PlotLaneHead.qml
         qml/components/PlotModeSwitch.qml

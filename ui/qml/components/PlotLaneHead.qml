@@ -61,6 +61,9 @@ Item {
     property bool levelPinned: false
     property bool mixerActive: false
     property int attenuation: 0
+    property bool panAvailable: false
+    property int panValue: 0
+    signal changePan(int value)
     property string levelSource: ""
     property bool menuOpen: false
     property real levelRoom: 0
@@ -69,10 +72,15 @@ Item {
     signal dismissLevel()
     signal changeLevel(int attenuation)
     signal openLevelMenu(Item anchor, point position)
-    readonly property bool levelFits: level.width >= level.minimumWidth
-    readonly property bool mixerLevelFits: root.levelRoom - root.baseWidth - root.platePadding >= level.minimumWidth
+    readonly property real sliderMinimum: level.minimumWidth
+        + (panAvailable ? pan.minimumWidth + platePadding : 0)
+    readonly property real sliderRoom: levelRoom - collapsedWidth - platePadding
+    readonly property real extraSliderWidth: Math.max(0, Math.min(uiPalette.scaledSize(48),
+        (sliderRoom - sliderMinimum) / 2))
+    readonly property bool levelFits: sliderRoom >= sliderMinimum
+    readonly property bool mixerLevelFits: levelRoom - baseWidth - platePadding >= sliderMinimum
     readonly property bool sliderShown: levelAvailable && levelExpanded && levelFits
-    readonly property bool holdsPreview: root.plateHovered || root.menuOpen || level.adjusting
+    readonly property bool holdsPreview: root.plateHovered || root.menuOpen || level.adjusting || pan.adjusting
     property bool muted: false
     property bool soloed: false
     // Never (0), on the pointer or keyboard focus (1), or always (2), as
@@ -107,7 +115,7 @@ Item {
     // The pane, which the buttons' tooltips keep inside.
     property Item toolTipBounds: null
     readonly property bool focusInside: muteButton.activeFocus || soloButton.activeFocus
-        || volumeButton.activeFocus || level.focusInside
+        || volumeButton.activeFocus || level.focusInside || pan.focusInside
     // Where the pointer is over the plot, in the head's parent's
     // coordinates, while `pointerKnown`: the label takes no hover of its
     // own, which would take it from the plot under it and its crosshair.
@@ -223,6 +231,7 @@ Item {
         + (root.levelAvailable && !root.mixerActive ? root.buttonSize + root.platePadding : 0)
     readonly property real plateWidth: root.collapsedWidth
         + (root.sliderShown ? level.width + root.platePadding : 0)
+        + (root.sliderShown && root.panAvailable ? pan.width + root.platePadding : 0)
     // The sizes from the font and the pane alone, at once, rather than as
     // the plate's row is laid out, for the plot's overlays to keep clear.
     implicitWidth: buttons.visible ? root.plateWidth : root.cellWidth
@@ -446,8 +455,12 @@ Item {
             icon.source: Qt.resolvedUrl("../assets/volume.svg")
             icon.width: Math.min(root.uiPalette.toolIconSize, root.buttonSize - 4)
             icon.height: Math.min(root.uiPalette.toolIconSize, root.buttonSize - 4)
-            text: I18n.i18nc("@action:button %1 is a channel", "Volume of %1", root.channelName)
-            toolTipText: root.levelPinned
+            text: root.panAvailable
+                ? I18n.i18nc("@action:button %1 is a channel", "Volume and Pan of %1", root.channelName)
+                : I18n.i18nc("@action:button %1 is a channel", "Volume of %1", root.channelName)
+            toolTipText: root.panAvailable
+                ? I18n.i18nc("@info:tooltip channel volume and stereo pan", "%1 (%2, %3)", text, level.levelText, pan.levelText)
+                : root.levelPinned
                 ? I18n.i18nc("@info:tooltip", "Close the volume slider")
                 : root.sliderShown ? I18n.i18nc("@info:tooltip", "Click to keep the volume slider open")
                 : I18n.i18nc("@info:tooltip channel volume", "%1 (%2)", text, level.levelText)
@@ -483,21 +496,21 @@ Item {
             }
         }
 
-        Components.ChannelLevel {
+        Components.ChannelSlider {
             id: level
             visible: root.sliderShown
             opacity: visible ? 1 : 0
             Behavior on opacity {
                 NumberAnimation { duration: Kirigami.Units.veryShortDuration }
             }
-            width: Math.max(0, Math.min(root.uiPalette.scaledSize(180),
-                root.levelRoom - root.collapsedWidth - root.platePadding))
+            width: root.panAvailable ? minimumWidth + root.extraSliderWidth
+                : Math.max(0, Math.min(root.uiPalette.scaledSize(180), root.sliderRoom))
             height: root.buttonSize
             plotColors: root.plotColors
             uiPalette: root.uiPalette
             channelName: root.channelName
             pointSize: root.glyphPointSize
-            attenuation: root.attenuation
+            setting: root.attenuation
             levelSource: root.levelSource
             onAdjusted: attenuation => root.changeLevel(attenuation)
             onDismissed: {
@@ -509,6 +522,27 @@ Item {
                 anchors.fill: parent
                 acceptedButtons: Qt.RightButton
                 onClicked: mouse => root.openLevelMenu(level, Qt.point(mouse.x, mouse.y))
+            }
+        }
+
+        Components.ChannelSlider {
+            id: pan
+            panning: true
+            visible: root.panAvailable && root.sliderShown
+            width: minimumWidth + root.extraSliderWidth
+            height: root.buttonSize
+            plotColors: root.plotColors
+            uiPalette: root.uiPalette
+            channelName: root.channelName
+            pointSize: root.glyphPointSize
+            setting: root.panValue
+            levelSource: root.levelSource
+            onAdjusted: value => root.changePan(value)
+            onDismissed: level.dismissed()
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                onClicked: mouse => root.openLevelMenu(pan, Qt.point(mouse.x, mouse.y))
             }
         }
     }

@@ -226,6 +226,11 @@ fn handle_playback_bridge_command(
                 mode: *mode,
             });
         }
+        BridgePlaybackCommand::ChannelPans(edit) => {
+            context
+                .playback
+                .command(PlaybackCommand::ChannelPans(*edit));
+        }
         BridgePlaybackCommand::ChannelLevels(edit) => {
             context
                 .playback

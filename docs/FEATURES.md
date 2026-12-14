@@ -171,7 +171,7 @@ Under **Settings › Configure Ferrous… › Visualization**, choose how to see
 | --- | --- |
 | **Rolling** | Shows the sound up to the playhead as the track plays |
 | **Centered** | Shows the passage around the playhead and lets you explore ahead |
-| **Downmix** or **Per channel** | Combine the channels in one view or give each its own lane with mute, solo and volume controls |
+| **Downmix** or **Per channel** | Combine the channels in one view or give each its own lane with mute, solo, volume and, where available, pan controls |
 | **Axis labels and time scale** | Show the time scale and the frequency, pan or phase axis for the current spectral plot |
 | **Frequency legend in Pan and Phase** | Show the color key in the lower left, independently of the axes |
 | **Crosshair on hover** | Read the time and level under the pointer, plus frequency in the spectral plots |
@@ -183,14 +183,21 @@ lane. Move away to hide the slider, or click the speaker to keep it open.
 Click again or press **Escape** to close it. Choose **Channel Mixer** beside
 the plot controls to show all levels.
 If the pane is too small, the mixer opens in the visualization viewer.
-Use the arrow keys to adjust a focused slider in 0.5 dB steps. **Home** silences
+Use the arrow keys to adjust a focused volume slider in 0.5 dB steps. **Home** silences
 the channel. **End** or a double-click restores the original level (0 dB).
 Right-click a speaker or slider to reset one channel or all channels.
 
-Levels affect playback, including scrubbing. The plots and meters still show
-the source signals. Mute and Solo keep your levels, as do seeking and Repeat-One.
-A new track starts at 0 dB on every channel. In Preferences, **Channel controls**
-sets when the buttons appear.
+When independent channels are mixed to stereo, a pan slider appears beside
+each volume slider. **C** means center. Use the arrow keys to move left or
+right, or **Home** and **End** to go all the way. Double-click or press **0**
+to center one channel. Right-click a slider and choose **Center All Channels**
+to restore the stereo mix without changing levels. Panning reduces the
+channel in the opposite speaker and leaves the other channels alone.
+
+Levels and pan affect playback, including scrubbing. The plots and meters
+still show the source signals. Mute, Solo, seeking and Repeat-One keep your
+mix. A new track starts with every channel centered at 0 dB. In Preferences,
+**Channel controls** sets when the buttons appear.
 
 You can also change the FFT window, dynamic range and frequency scale. **Limit to
 22.05 or 24 kHz** hides higher frequencies in high-resolution recordings.
@@ -352,17 +359,19 @@ add individual videos and playlists that name them.
 
 For MOGG recordings with more than two channels, Ferrous defaults to
 **Independent Channels**. It numbers the lanes in decoded order and mixes
-each channel equally into both stereo speakers. Choose **Per channel** to
-inspect, mute, solo or adjust the level of each stem. For recordings with
-three to eight channels, the Vorbis decoder can reorder channels for
+each channel equally into both stereo speakers until you pan it. Choose
+**Per channel** to inspect, mute, solo, adjust or pan each stem. For recordings
+with three to eight channels, the Vorbis decoder can reorder channels for
 speaker playback. If you have a stem list in file order, use **Solo** to
 check which instrument each lane contains.
 
 For a surround recording, choose **Automatic** under **MOGG Channel Layout**
 in the **Playback** menu or right-click the format in the status bar.
-Ferrous uses the decoder’s speaker positions when available. Without positions,
-the lanes stay numbered and the mix stays equal. The choice lasts through
-seeks and Repeat-One. A different recording starts with independent channels.
+Ferrous uses the decoder’s speaker positions when available. This hides
+and bypasses pan until you return to **Independent Channels**. Without
+positions, the lanes stay numbered and you can still pan them in stereo.
+The choice lasts through seeks and Repeat-One. A different recording starts
+with independent channels.
 
 The [Flatpak](INSTALL.md#flatpak) includes its own codecs. The Fedora RPM
 recommends `gstreamer1-plugin-libav` for Monkey’s Audio, WMA, AC-3 and DTS.

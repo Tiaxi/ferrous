@@ -85,15 +85,15 @@ impl ChannelMix {
 /// Per-channel linear ramps. A new source starts at its chosen levels;
 /// live edits ease from the last rendered sample, even across buffers.
 #[cfg(feature = "gst")]
-pub(super) struct LevelRamp {
-    levels: Option<std::sync::Arc<[u8]>>,
+pub(super) struct ChannelRamp<T> {
+    levels: Option<std::sync::Arc<[T]>>,
     gains: [f64; 64],
     targets: [f64; 64],
     remaining: [u32; 64],
 }
 
 #[cfg(feature = "gst")]
-impl Default for LevelRamp {
+impl<T> Default for ChannelRamp<T> {
     fn default() -> Self {
         Self {
             levels: None,
@@ -105,18 +105,32 @@ impl Default for LevelRamp {
 }
 
 #[cfg(feature = "gst")]
+pub(super) type LevelRamp = ChannelRamp<u8>;
+
+#[cfg(feature = "gst")]
 impl LevelRamp {
     pub fn prepare(&mut self, levels: &std::sync::Arc<[u8]>, rate: u32) {
+        self.prepare_with(levels, rate, |steps| match steps {
+            0 => 1.0,
+            super::CHANNEL_SILENCE => 0.0,
+            _ => super::replay_gain::db_to_linear(-0.5 * f64::from(steps)),
+        });
+    }
+}
+
+#[cfg(feature = "gst")]
+impl<T: PartialEq + Copy + Default> ChannelRamp<T> {
+    pub fn prepare_with(
+        &mut self,
+        levels: &std::sync::Arc<[T]>,
+        rate: u32,
+        value: impl Fn(T) -> f64,
+    ) {
         if self.levels.as_ref() == Some(levels) {
             return;
         }
         for (i, target) in self.targets.iter_mut().enumerate() {
-            let steps = levels.get(i).copied().unwrap_or(0);
-            let gain = match steps {
-                0 => 1.0,
-                super::CHANNEL_SILENCE => 0.0,
-                _ => super::replay_gain::db_to_linear(-0.5 * f64::from(steps)),
-            };
+            let gain = value(levels.get(i).copied().unwrap_or_default());
             if self.levels.is_none() {
                 self.gains[i] = gain;
             } else if (*target - gain).abs() > f64::EPSILON {

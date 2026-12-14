@@ -339,8 +339,9 @@ impl MockPlaybackRuntime {
             PlaybackCommand::SetVolume(vol) => {
                 self.snapshot.volume = vol.clamp(0.0, 1.0);
             }
-            // The mock plays no audio, so it applies and reports no gain.
+            // The mock has no negotiated stereo output or ReplayGain stage.
             PlaybackCommand::SelectAudioTrack { .. }
+            | PlaybackCommand::ChannelPans(_)
             | PlaybackCommand::SetReplayGain(_)
             | PlaybackCommand::SetAudioOutput(_) => {}
             PlaybackCommand::SetRepeatMode(mode) => {

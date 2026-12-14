@@ -62,6 +62,8 @@ struct StageState {
     // last edit just as the output starts the next pass.
     first_pass: u64,
     levels: Arc<[u8]>,
+    pans: Arc<[i8]>,
+    stereo: Option<bool>,
     /// The next stream is the first of a new run.
     run_starting: bool,
     output: StageOutput,
@@ -91,6 +93,8 @@ impl GainStage {
                 output_token: 0,
                 first_pass: 0,
                 levels: Arc::default(),
+                pans: Arc::default(),
+                stereo: None,
                 run_starting: false,
                 output: StageOutput {
                     group: None,
@@ -120,6 +124,8 @@ impl GainStage {
             state.output_token = snapshot.track_token;
             state.first_pass = snapshot.track_token;
             state.levels = Arc::clone(&snapshot.channel_levels);
+            state.pans = Arc::clone(&snapshot.channel_pans);
+            state.stereo = None;
             state.run_starting = true;
         }
     }
@@ -137,11 +143,53 @@ impl GainStage {
         self.state.lock().ok()?.layout
     }
 
+    pub(super) fn pans(&self) -> Arc<[i8]> {
+        self.state
+            .lock()
+            .map(|state| Arc::clone(&state.pans))
+            .unwrap_or_default()
+    }
+
+    pub(super) fn set_stereo(&self, stereo: bool) {
+        if let Ok(mut state) = self.state.lock() {
+            state.stereo = Some(stereo);
+        }
+    }
+
+    /// A pending negotiation or a successor already at the output says
+    /// nothing about this play. Keep its last confirmed route until then.
+    pub(super) fn stereo_mix(&self, snapshot: &PlaybackSnapshot) -> super::StereoMix {
+        use super::StereoMix;
+        let Ok(state) = self.state.lock() else {
+            return StereoMix::None;
+        };
+        if state.stereo.is_none() || snapshot.track_token < state.first_pass {
+            return snapshot.stereo_mix;
+        }
+        let Some(format) = &state.format else {
+            return StereoMix::None;
+        };
+        if snapshot.track_token == 0
+            || snapshot.track_token > state.output_token
+            || state.stereo != Some(true)
+            || !(3..=64).contains(&format.channels())
+        {
+            return StereoMix::None;
+        }
+        let count = u8::try_from(format.channels()).expect("at most 64 channels");
+        if format.is_unpositioned() {
+            StereoMix::Unpositioned(count)
+        } else {
+            StereoMix::Positioned(count)
+        }
+    }
+
     pub(super) fn set_channel_settings(&self, snapshot: &PlaybackSnapshot) {
         if let Ok(mut state) = self.state.lock() {
             if (state.first_pass..=state.output_token).contains(&snapshot.track_token) {
                 state.layout = snapshot.mogg_layout();
                 state.levels = Arc::clone(&snapshot.channel_levels);
+                state.pans = Arc::clone(&snapshot.channel_pans);
             }
         }
     }
@@ -187,6 +235,7 @@ impl GainStage {
                         state.first_pass = state.output_token;
                         state.layout = mogg.then_some(MoggChannelMode::Independent);
                         state.levels = Arc::default();
+                        state.pans = Arc::default();
                     }
                     state.pick = pick;
                 }

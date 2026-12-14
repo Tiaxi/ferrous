@@ -512,6 +512,14 @@ Window {
         property int channelButtonsVisibility: 1
         property var soloedChannels: []
         property int muteCalls: 0
+        property int panChannels: 0
+        property var channelPans: []
+        function setChannelPan(index, pan) {
+            const pans = channelPans.slice()
+            pans[index] = pan
+            channelPans = pans
+        }
+        function resetChannelPans() { channelPans = [] }
         property var channelLevels: []
         property double currentPlaySerial: 1
         property int viewerRequests: 0
@@ -739,6 +747,26 @@ Window {
             if (other != control) QVERIFY(!bounds.intersects(other->mapRectToScene(other->boundingRect())));
         }
     }
+    auto *pan = item("channelPanSlider");
+    QVERIFY(pan && !pan->isVisible());
+    bridge->setProperty("panChannels", 8);
+    QTRY_VERIFY(pan->isVisible() && !layoutPending(pan));
+    const auto panBounds = pan->mapRectToScene(pan->boundingRect());
+    QVERIFY(window->contentItem()->boundingRect().contains(panBounds));
+    QVERIFY(!panBounds.intersects(slider->mapRectToScene(slider->boundingRect())));
+    pan->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(window, Qt::Key_Home);
+    QTRY_COMPARE(bridge->property("channelPans").toList(), QVariantList{-100});
+    QTest::keyClick(window, Qt::Key_Right);
+    QTRY_COMPARE(bridge->property("channelPans").toList(), QVariantList{-99});
+    QTest::keyClick(window, Qt::Key_0);
+    QTRY_COMPARE(bridge->property("channelPans").toList(), QVariantList{0});
+    QTest::keyClick(window, Qt::Key_End);
+    QTRY_COMPARE(bridge->property("channelPans").toList(), QVariantList{100});
+    QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, panBounds.center().toPoint());
+    QTRY_COMPARE(bridge->property("channelPans").toList(), QVariantList{0});
+    QCOMPARE(bridge->property("channelLevels").toList(), QVariantList{1});
+
     QObject *menu = layer->findChild<QObject *>(QStringLiteral("channelLevelMenu"));
     QVERIFY(menu);
     QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier,
@@ -746,7 +774,11 @@ Window {
     QTRY_VERIFY(menu->property("visible").toBool());
     QVERIFY(QMetaObject::invokeMethod(menu, "close"));
     QTRY_VERIFY(!menu->property("visible").toBool());
+    bridge->setProperty("channelPans", QVariantList{-100, 100});
     click(item("resetAllChannelLevels"));
+    QCOMPARE(bridge->property("channelPans").toList(), (QVariantList{-100, 100}));
+    bridge->setProperty("panChannels", 0);
+    QTRY_VERIFY(!pan->isVisible() && !pan->hasActiveFocus());
     QTRY_VERIFY(bridge->property("channelLevels").toList().isEmpty());
 
     // A height change cannot stack sliders on adjacent lanes. Asking for
@@ -791,7 +823,9 @@ Window {
     QTRY_VERIFY(!slider->isVisible());
     QVERIFY(!volume->property("checked").toBool());
     QCOMPARE(layer->property("expandedChannel").toInt(), -1);
+    bridge->setProperty("panChannels", 8);
     bridge->setProperty("channelButtonsVisibility", 0);
+    QTRY_VERIFY(!pan->isVisible());
     QTRY_VERIFY(!mixer->isVisible() && !slider->isVisible() && !volume->isVisible());
 }
 
