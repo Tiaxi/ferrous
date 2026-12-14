@@ -1647,8 +1647,10 @@ impl GstPlaybackRuntime {
         }
         self.buffering_active = false;
         if self.restarting() {
-            // The restarted run would play from its start; it plays once
-            // its seek has landed.
+            // Play waits for the seek to land. A scrub can park on a
+            // paused run that still needs to preroll before taking it.
+            self.playing_state_requested_at
+                .get_or_insert_with(Instant::now);
             self.snapshot.state = PlaybackState::Playing;
             self.emit_snapshot();
             return;
@@ -8233,6 +8235,34 @@ mod engine_tests {
             assert_eq!(engine.runtime.snapshot.seek_landed_serial, 0);
             assert!(engine.runtime.snapshot.position.abs_diff(millis(1500)) < millis(50));
         }
+    }
+
+    #[test]
+    fn play_after_a_scrub_reports_a_track_that_never_prerolls() {
+        let fixtures = Fixtures::new("scrub-stalled");
+        let a = fixtures.wav("a.wav", 4000);
+        let b = fixtures.wav("b.wav", 4000);
+        let mut engine = DirectEngine::start();
+        engine.play_until_opened(vec![a, b.clone()], RepeatMode::Off);
+        engine.runtime.pause();
+        let hold = hold_reads(&b);
+        engine.runtime.apply_command(PlaybackCommand::PlayAt(1));
+        engine.wait_until("read of the paused track", |_| hold.holds_a_read());
+        let r = &mut engine.runtime;
+        r.scrub_command(ScrubCommand::Begin {
+            id: 1,
+            track_token: r.snapshot.track_token,
+            origin: millis(1500),
+            rate: 0.0,
+        });
+        r.scrub_command(ScrubCommand::End { id: 1 });
+        r.play();
+        // The cue cannot be issued until this run prerolls.
+        r.playing_state_timeout = Duration::ZERO;
+        let reported = r.check_stuck_state_change();
+        hold.release();
+        assert!(reported);
+        assert_eq!(r.snapshot.state, PlaybackState::Stopped);
     }
 
     #[test]
