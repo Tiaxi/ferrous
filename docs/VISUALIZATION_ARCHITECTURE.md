@@ -490,12 +490,20 @@ layout the status bar keeps the channel count and unidentified surround
 lanes use numbers. Late labels update the lanes, meter tooltips and
 accessible names without clearing the plot.
 
-The [channel mixer](../ui/qml/components/ChannelLevel.qml) follows the decoded
+The [channel mixer](../ui/qml/components/ChannelSlider.qml) follows the decoded
 order in both plots. The [playback gain stage](../src/playback/gain_stage.rs)
 applies each level before speaker conversion, together with ReplayGain to
 avoid rounding twice. A new source starts at unity. A Repeat-One replay keeps
 the levels from the previous pass. The output makes that choice when the
 stream starts, before the engine receives the track change.
+
+[Channel pan](../src/playback/channel_pan.rs) follows the same source
+lifetime. Playback reports the lane count for pan only when the effective
+input is unpositioned and the converter produces stereo. Centered playback
+uses the converter’s usual output. When panning, the mixer reads its input
+after gain, mute and solo and writes the stereo mix in the negotiated format
+before resampling. Playback and scrubbing use the same per-sample ramps.
+Positioned routing bypasses the stored pan values.
 
 ### Level meter
 

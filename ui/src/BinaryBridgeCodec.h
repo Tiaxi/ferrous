@@ -274,6 +274,8 @@ enum CommandId : quint16 {
     CmdSetChannelLevel = 99, // u64 track token, u8 channel, u8 attenuation in half-dB steps
     CmdResetChannelLevels = 100, // u64 track token
     CmdSetMoggMode = 101, // u64 track token, u8 automatic
+    CmdSetChannelPan = 102, // u64 track token, u8 channel, i8 pan
+    CmdResetChannelPans = 103, // u64 track token
 };
 
 enum PlaylistSaveResult : quint8 {
@@ -417,6 +419,8 @@ struct DecodedPlayback {
     quint64 mutedChannelsMask{0};
     quint64 soloedChannelsMask{0};
     QList<int> channelLevels;
+    int panChannels{0};
+    QList<int> channelPans;
     bool automaticMoggLayout{false};
     // Changes on every track change, also when the same file plays again.
     quint64 trackToken{0};
@@ -978,6 +982,7 @@ QByteArray encodeCommandU32(quint16 cmdId, quint32 value);
 QByteArray encodeCommandU64(quint16 cmdId, quint64 value);
 inline constexpr int ChannelSilence = 121; // below -60 dB
 QByteArray encodeMoggMode(quint64 token, bool automatic);
+QByteArray encodeChannelPan(quint64 token, quint8 channel, qint8 pan);
 QByteArray encodeChannelLevel(quint64 token, quint8 channel, quint8 level);
 QByteArray encodeCommandSelectAudioTrack(quint64 token, quint32 number);
 QByteArray encodeCommandStopAfterCurrent(quint64 playSerial, bool enabled);

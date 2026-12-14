@@ -305,6 +305,10 @@ ApplicationWindow {
         property bool waveformComplete: false
         property bool waveformEndsEarly: false
         property var mutedChannels: []
+        property int panChannels: 0
+        property var channelPans: []
+        function setChannelPan(channel, pan) {}
+        function resetChannelPans() {}
         property var channelLevels: []
         function setChannelLevel(channel, attenuation) {}
         function resetChannelLevels() {}

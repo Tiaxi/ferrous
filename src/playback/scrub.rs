@@ -25,6 +25,7 @@ pub(super) struct Controls {
     pub gain: Option<f64>,
     pub mix: ChannelMix,
     pub levels: Arc<[u8]>,
+    pub pans: Arc<[i8]>,
     pub layout: Option<super::MoggChannelMode>,
 }
 
@@ -206,7 +207,7 @@ fn open_output(
         .build();
     let convert = gst::ElementFactory::make("audioconvert").build()?;
     let filter = gst::ElementFactory::make("capsfilter").build()?;
-    if crate::mogg::is_mogg(&source.path) {
+    if controls.lock().layout.is_some() || (pcm.mask == 0 && channels > 8) {
         convert.set_property_from_str("input-channels-reorder", "mono");
         convert.set_property_from_str("input-channels-reorder-mode", "unpositioned");
         let controls = Arc::clone(controls);
@@ -220,6 +221,12 @@ fn open_output(
             |_| {},
         );
     }
+    let pan_controls = Arc::clone(controls);
+    super::channel_pan::install(
+        &convert,
+        move || Arc::clone(&pan_controls.lock().pans),
+        |_| {},
+    )?;
     let resample = gst::ElementFactory::make("audioresample").build()?;
     let sink = gst::ElementFactory::make(&source.sink)
         .name("scrub-output")
@@ -395,6 +402,7 @@ mod tests {
             gain: None,
             mix: ChannelMix::default(),
             levels: Arc::default(),
+            pans: Arc::default(),
             layout: None,
         };
         let stream = open_output(&source, &pcm, &Arc::new(Mutex::new(settings.clone()))).unwrap();
@@ -459,6 +467,7 @@ mod tests {
             gain: Some(1.0),
             mix: ChannelMix::default(),
             levels: Arc::default(),
+            pans: Arc::default(),
             layout: Some(Independent),
         }));
         let stream = open_output(&source, &pcm, &settings).unwrap();
@@ -476,7 +485,10 @@ mod tests {
                 .build(),
         ));
         let block = [0.6f32, 0., 0., 0., 0., 0.].repeat(240);
-        for (i, mode) in (0..).zip([Independent, Automatic, Independent]) {
+        for (i, mode) in (0..).zip([Independent, Independent, Automatic, Independent]) {
+            if i == 1 {
+                settings.lock().pans = Arc::from([100]);
+            }
             settings.lock().layout = Some(mode);
             push_block(
                 &stream.input,
@@ -491,7 +503,18 @@ mod tests {
             let map = sample.buffer().unwrap().map_readable().unwrap();
             let left = f32::from_le_bytes(map[..4].try_into().unwrap());
             let right = f32::from_le_bytes(map[4..8].try_into().unwrap());
-            if mode == Independent {
+            if mode == Independent && i > 0 {
+                let frames: Vec<_> = map
+                    .chunks_exact(8)
+                    .map(|frame| f32::from_le_bytes(frame[..4].try_into().unwrap()))
+                    .collect();
+                assert!(frames.last().unwrap().abs() < 0.0001 && (right - 0.1).abs() < 0.0001);
+                if i == 1 {
+                    assert!(left > 0.09 && frames.windows(2).all(|pair| pair[0] > pair[1]));
+                } else {
+                    assert!(left.abs() < 0.0001);
+                }
+            } else if mode == Independent {
                 assert!(
                     (left - 0.1).abs() < 0.0001 && (left - right).abs() < 0.0001,
                     "{left}, {right}"
@@ -537,6 +560,7 @@ mod tests {
                 gain: Some(1.0),
                 mix: ChannelMix::default(),
                 levels: Arc::default(),
+                pans: Arc::default(),
                 layout: None,
             };
             let mut head = Head {
@@ -580,6 +604,7 @@ mod tests {
             gain: Some(1.0),
             mix: ChannelMix::default(),
             levels: Arc::from([0, 40]),
+            pans: Arc::default(),
         };
         let mut head = Head {
             levels: crate::playback::channel_mix::LevelRamp::default(),

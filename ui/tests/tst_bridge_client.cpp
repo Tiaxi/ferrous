@@ -12651,6 +12651,24 @@ void BridgeClientTest::channelLevelCommandsCarryTheSourceToken()
     client.processBinarySnapshot(snapshot);
     QVERIFY(client.channelLevels().isEmpty());
     QCOMPARE(changed.count(), 2);
+
+    commands.clear();
+    client.setChannelPan(0, -100);
+    QVERIFY(commands.isEmpty());
+    QSignalSpy pans(&client, &BridgeClient::channelPansChanged);
+    snapshot.playback.panChannels = 10;
+    client.processBinarySnapshot(snapshot);
+    client.setChannelPan(10, -100);
+    client.setChannelPan(0, 101);
+    client.setChannelPan(9, -100);
+    client.resetChannelPans();
+    QCOMPARE(commands, (QList<QByteArray>{
+        QByteArray::fromHex("66000a0000000700000000000000099c"),
+        QByteArray::fromHex("6700080000000700000000000000")}));
+    snapshot.playback.channelPans = {-100, 100};
+    client.processBinarySnapshot(snapshot);
+    QCOMPARE(client.channelPans(), (QList<int>{-100, 100}));
+    QCOMPARE(pans.count(), 2);
 }
 
 void BridgeClientTest::testSoloChannelCommandEncoding()
@@ -12865,6 +12883,15 @@ void BridgeClientTest::testPlaybackTrackTokenDecoding()
             QCOMPARE(mix.playback.channelLevels, (QList<int>{12}));
             QVERIFY(mix.playback.automaticMoggLayout);
             QVERIFY(!decode(payload + QByteArray::fromHex("0002"), &mix));
+            QVERIFY(decode(payload + QByteArray::fromHex("00000a029c64"), &mix));
+            QCOMPARE(mix.playback.panChannels, 10);
+            QCOMPARE(mix.playback.channelPans, (QList<int>{-100, 100}));
+            QVERIFY(decode(payload + QByteArray::fromHex("0001000164"), &mix));
+            QVERIFY(mix.playback.automaticMoggLayout);
+            QCOMPARE(mix.playback.panChannels, 0);
+            QVERIFY(!decode(payload + QByteArray::fromHex("00000a0264"), &mix));
+            QVERIFY(!decode(payload + QByteArray::fromHex("00000a0165"), &mix));
+            QVERIFY(!decode(payload + QByteArray::fromHex("00004100"), &mix));
         } else {
             QVERIFY(!decode(payload, &scrub));
         }

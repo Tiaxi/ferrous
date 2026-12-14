@@ -98,6 +98,13 @@ pub struct ChannelLevelChange {
     pub adjustment: Option<(u8, u8)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChannelPanChange {
+    pub track_token: u64,
+    /// Channel and pan (-100 left to 100 right), or None to center all.
+    pub adjustment: Option<(u8, i8)>,
+}
+
 /// One step below -60 dB is silence.
 pub const CHANNEL_SILENCE: u8 = 121;
 
@@ -108,8 +115,29 @@ pub enum MoggChannelMode {
     Automatic,
 }
 
+/// Multichannel input the converter last mixed to stereo for this play.
+/// Keep the decoder's layout so a stopped layout edit takes effect too.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StereoMix {
+    #[default]
+    None,
+    Unpositioned(u8),
+    Positioned(u8),
+}
+
 impl PlaybackSnapshot {
-    #[cfg(feature = "gst")]
+    pub(crate) fn pan_channels(&self) -> u8 {
+        match self.stereo_mix {
+            StereoMix::Unpositioned(count) => count,
+            StereoMix::Positioned(n)
+                if self.mogg_layout() == Some(MoggChannelMode::Independent) =>
+            {
+                n
+            }
+            _ => 0,
+        }
+    }
+
     fn mogg_layout(&self) -> Option<MoggChannelMode> {
         self.current
             .as_deref()
@@ -151,10 +179,36 @@ impl PlaybackSnapshot {
         true
     }
 
+    #[cfg(feature = "gst")]
+    fn adjust_pan(&mut self, edit: ChannelPanChange) -> bool {
+        let channels = self.pan_channels();
+        if edit.track_token == 0 || edit.track_token != self.track_token || channels == 0 {
+            return false;
+        }
+        let Some((channel, pan)) = edit.adjustment else {
+            self.channel_pans = Arc::default();
+            return true;
+        };
+        if channel >= channels || !(-100..=100).contains(&pan) {
+            return false;
+        }
+        let mut pans = self.channel_pans.to_vec();
+        let index = usize::from(channel);
+        pans.resize(pans.len().max(index + 1), 0);
+        pans[index] = pan;
+        while pans.last() == Some(&0) {
+            pans.pop();
+        }
+        self.channel_pans = pans.into();
+        true
+    }
+
     fn enter_source(&mut self, index: usize, kind: &TrackChangeKind) {
         if matches!(kind, TrackChangeKind::Manual | TrackChangeKind::AudioTrack)
             || self.current_queue_index != Some(index)
         {
+            self.stereo_mix = StereoMix::None;
+            self.channel_pans = Arc::default();
             self.mogg_mode = MoggChannelMode::default();
             self.channel_levels = Arc::default();
         }
@@ -201,6 +255,9 @@ pub struct PlaybackSnapshot {
     pub soloed_channels_mask: u64,
     /// Per-source attenuation in half-dB steps. Missing entries are unity.
     pub channel_levels: Arc<[u8]>,
+    pub stereo_mix: StereoMix,
+    /// Retained while the same recording is routed as surround.
+    pub channel_pans: Arc<[i8]>,
     pub mogg_mode: MoggChannelMode,
     /// `track_token` of the `TrackChanged` event that made `current`
     /// current, or 0 before any. It changes on every track change, also
@@ -383,6 +440,7 @@ pub enum PlaybackCommand {
     /// Mute or unmute a channel.
     ToggleChannelMute(u8),
     ChannelLevels(ChannelLevelChange),
+    ChannelPans(ChannelPanChange),
     SetMoggMode {
         track_token: u64,
         mode: MoggChannelMode,
@@ -2234,6 +2292,8 @@ mod tests {
 }
 
 mod channel_mix;
+#[cfg(feature = "gst")]
+mod channel_pan;
 #[cfg(feature = "gst")]
 mod collection_order;
 #[cfg(feature = "gst")]

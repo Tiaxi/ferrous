@@ -2330,30 +2330,50 @@ pub(super) fn parse_binary_command(payload: &[u8]) -> Result<Option<BridgeComman
     Ok(Some(command))
 }
 
-fn parse_channel_level(
+fn parse_channel_command(
     cmd_id: u16,
     reader: &mut BinaryReader<'_>,
 ) -> Result<BridgePlaybackCommand, String> {
+    use crate::playback::{ChannelLevelChange, ChannelPanChange, MoggChannelMode};
     let track_token = reader.read_u64()?;
     if track_token == 0 {
-        return Err("missing channel level track token".into());
+        return Err("missing channel control track token".into());
     }
-    let adjustment = if cmd_id == 99 {
+    if cmd_id == 101 {
+        let mode = match reader.read_u8()? {
+            0 => MoggChannelMode::Independent,
+            1 => MoggChannelMode::Automatic,
+            _ => return Err("invalid MOGG channel mode".into()),
+        };
+        return Ok(BridgePlaybackCommand::SetMoggMode { track_token, mode });
+    }
+    let adjustment = if matches!(cmd_id, 99 | 102) {
         let channel = reader.read_u8()?;
-        let level = reader.read_u8()?;
-        if channel >= 64 || level > crate::playback::CHANNEL_SILENCE {
-            return Err("invalid channel level".into());
+        if channel >= 64 {
+            return Err("invalid channel index".into());
         }
-        Some((channel, level))
+        Some((channel, reader.read_u8()?))
     } else {
         None
     };
-    Ok(BridgePlaybackCommand::ChannelLevels(
-        crate::playback::ChannelLevelChange {
+    if matches!(cmd_id, 102 | 103) {
+        let adjustment = adjustment.map(|(channel, pan)| (channel, pan.cast_signed()));
+        if adjustment.is_some_and(|(_, pan)| !(-100..=100).contains(&pan)) {
+            return Err("invalid channel pan".into());
+        }
+        Ok(BridgePlaybackCommand::ChannelPans(ChannelPanChange {
             track_token,
             adjustment,
-        },
-    ))
+        }))
+    } else {
+        if adjustment.is_some_and(|(_, level)| level > crate::playback::CHANNEL_SILENCE) {
+            return Err("invalid channel level".into());
+        }
+        Ok(BridgePlaybackCommand::ChannelLevels(ChannelLevelChange {
+            track_token,
+            adjustment,
+        }))
+    }
 }
 
 fn parse_playback_command(
@@ -2373,20 +2393,7 @@ fn parse_playback_command(
             }
             BridgeCommand::Playback(BridgePlaybackCommand::SetVolume(parse_f32(value)?))
         }
-        101 => {
-            use crate::playback::MoggChannelMode;
-            let track_token = reader.read_u64()?;
-            if track_token == 0 {
-                return Err("missing MOGG track token".into());
-            }
-            let mode = match reader.read_u8()? {
-                0 => MoggChannelMode::Independent,
-                1 => MoggChannelMode::Automatic,
-                _ => return Err("invalid MOGG channel mode".into()),
-            };
-            BridgeCommand::Playback(BridgePlaybackCommand::SetMoggMode { track_token, mode })
-        }
-        99 | 100 => BridgeCommand::Playback(parse_channel_level(cmd_id, reader)?),
+        99..=103 => BridgeCommand::Playback(parse_channel_command(cmd_id, reader)?),
         96..=98 => {
             use crate::playback::ScrubCommand;
             let id = reader.read_u64()?;
@@ -3423,7 +3430,11 @@ fn encode_playback_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
     push_u8(&mut out, u8::from(snapshot.playback.stop_after_current));
     let levels = &snapshot.playback.channel_levels;
     let automatic = snapshot.playback.mogg_mode == crate::playback::MoggChannelMode::Automatic;
-    let include_scrub = snapshot.playback.scrub_id != 0 || !levels.is_empty() || automatic;
+    let pans = &snapshot.playback.channel_pans;
+    let pan_channels = snapshot.playback.pan_channels();
+    let include_pan = pan_channels != 0 || !pans.is_empty();
+    let include_levels = !levels.is_empty() || automatic || include_pan;
+    let include_scrub = snapshot.playback.scrub_id != 0 || include_levels;
     if snapshot.playback.audio_track != 0 || include_scrub {
         push_u32(&mut out, snapshot.playback.audio_track);
     }
@@ -3431,15 +3442,23 @@ fn encode_playback_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
         push_u64(&mut out, snapshot.playback.scrub_id);
         push_f64(&mut out, snapshot.playback.scrub_rate);
     }
-    if !levels.is_empty() || automatic {
+    if include_levels {
         push_u8(
             &mut out,
             u8::try_from(levels.len()).expect("at most 64 channel levels"),
         );
         out.extend_from_slice(levels);
     }
-    if automatic {
-        push_u8(&mut out, 1);
+    if automatic || include_pan {
+        push_u8(&mut out, u8::from(automatic));
+    }
+    if include_pan {
+        push_u8(&mut out, pan_channels);
+        push_u8(
+            &mut out,
+            u8::try_from(pans.len()).expect("at most 64 pan values"),
+        );
+        out.extend(pans.iter().map(|pan| pan.cast_unsigned()));
     }
     out
 }
@@ -4477,6 +4496,8 @@ mod tests {
                 muted_channels_mask: 0,
                 soloed_channels_mask: 0,
                 channel_levels: Arc::default(),
+                channel_pans: Arc::default(),
+                stereo_mix: crate::playback::StereoMix::None,
                 mogg_mode: crate::playback::MoggChannelMode::default(),
                 track_token: 7,
                 seek_serial: 3,
@@ -10173,6 +10194,8 @@ mod tests {
 
     struct DecodedSnapshotForTest {
         channel_levels: Vec<u8>,
+        channel_pans: Vec<i8>,
+        pan_channels: u8,
         automatic_mogg: bool,
         playback_muted_channels_mask: u64,
         playback_soloed_channels_mask: u64,
@@ -10192,6 +10215,8 @@ mod tests {
     fn decode_binary_snapshot_for_test(data: &[u8]) -> DecodedSnapshotForTest {
         let mut result = DecodedSnapshotForTest {
             channel_levels: Vec::new(),
+            channel_pans: Vec::new(),
+            pan_channels: 0,
             automatic_mogg: false,
             playback_muted_channels_mask: 0,
             playback_soloed_channels_mask: 0,
@@ -10274,6 +10299,16 @@ mod tests {
                 result.automatic_mogg = s[p] == 1;
                 p += 1;
             }
+            if p < section_len {
+                result.pan_channels = s[p];
+                let count = usize::from(s[p + 1]);
+                p += 2;
+                result.channel_pans = s[p..p + count]
+                    .iter()
+                    .map(|pan| pan.cast_signed())
+                    .collect();
+                p += count;
+            }
             assert_eq!(p, section_len);
             offset += section_len;
         }
@@ -10324,6 +10359,38 @@ mod tests {
             let decoded = decode_binary_snapshot_for_test(&encode_binary_snapshot(&snapshot, None));
             assert!(decoded.automatic_mogg);
             assert_eq!(decoded.channel_levels, levels);
+        }
+    }
+
+    #[test]
+    fn pan_protocol_validates_edits_and_carries_bypassed_pans() {
+        let mut payload = 7_u64.to_le_bytes().to_vec();
+        assert!(parse_binary_command(&encode_command(103, &payload)).is_ok());
+        assert!(parse_binary_command(&encode_command(103, &[0; 8])).is_err());
+        for (index, pan, valid) in [
+            (63, -100_i8, true),
+            (64, 0, false),
+            (0, 101, false),
+            (1, -101, false),
+        ] {
+            payload.truncate(8);
+            payload.extend([index, pan.cast_unsigned()]);
+            assert_eq!(
+                parse_binary_command(&encode_command(102, &payload)).is_ok(),
+                valid
+            );
+        }
+        let mut snapshot = sample_snapshot();
+        for (available, pans) in [(10, vec![]), (10, vec![-100, 100]), (0, vec![50])] {
+            snapshot.playback.channel_pans = pans.clone().into();
+            snapshot.playback.stereo_mix = if available == 0 {
+                crate::playback::StereoMix::None
+            } else {
+                crate::playback::StereoMix::Unpositioned(available)
+            };
+            let decoded = decode_binary_snapshot_for_test(&encode_binary_snapshot(&snapshot, None));
+            assert_eq!(decoded.pan_channels, available);
+            assert_eq!(decoded.channel_pans, pans);
         }
     }
 

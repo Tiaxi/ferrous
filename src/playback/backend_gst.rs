@@ -764,7 +764,12 @@ impl GstPlaybackRuntime {
                 .or_else(|| self.gain_stage.output().applied.is_none().then_some(1.0)),
             mix: self.output_mix.load(),
             levels: Arc::clone(&self.snapshot.channel_levels),
-            layout: self.snapshot.mogg_layout(),
+            pans: Arc::clone(&self.snapshot.channel_pans),
+            // The scrub decoder may supply a fallback mask. A confirmed
+            // independent stereo mix must keep the playback routing.
+            layout: self.snapshot.mogg_layout().or_else(|| {
+                (self.snapshot.pan_channels() > 0).then_some(super::MoggChannelMode::Independent)
+            }),
         }
     }
 
@@ -1198,7 +1203,9 @@ impl GstPlaybackRuntime {
         kind: TrackChangeKind,
         track_token: u64,
     ) {
-        // The previous track's gain is not the new one's.
+        // Publish the new routing with the track, even when a gapless
+        // successor needs no new caps event.
+        self.snapshot.stereo_mix = self.gain_stage.stereo_mix(&self.snapshot);
         self.follow_replay_gain();
         let _ = self.event_tx.send(PlaybackEvent::TrackChanged {
             path,
@@ -1243,8 +1250,11 @@ impl GstPlaybackRuntime {
         }
         self.mix_channels = channels;
         let (muted, soloed) = (mix.muted_in(channels), mix.soloed_in(channels));
-        let changed = self.snapshot.muted_channels_mask != muted
+        let stereo_mix = self.gain_stage.stereo_mix(&self.snapshot);
+        let changed = self.snapshot.stereo_mix != stereo_mix
+            || self.snapshot.muted_channels_mask != muted
             || self.snapshot.soloed_channels_mask != soloed;
+        self.snapshot.stereo_mix = stereo_mix;
         self.snapshot.muted_channels_mask = muted;
         self.snapshot.soloed_channels_mask = soloed;
         changed
@@ -1301,10 +1311,10 @@ impl GstPlaybackRuntime {
             return;
         };
         let track_token = self.advance_track_token();
-        self.snapshot.enter_source(queue_index, &kind);
         if matches!(kind, TrackChangeKind::Manual) {
             self.reset_channel_mute_state();
         }
+        self.snapshot.enter_source(queue_index, &kind);
         self.snapshot.audio_track = self.queue_state.lock().map_or(0, |q| q.audio_track());
         self.snapshot.current_queue_index = Some(queue_index);
         self.snapshot.track_token = track_token;
@@ -1328,6 +1338,8 @@ impl GstPlaybackRuntime {
         self.snapshot.current_bitrate_kbps = None;
         self.snapshot.track_token = 0;
         self.snapshot.channel_levels = Arc::default();
+        self.snapshot.channel_pans = Arc::default();
+        self.snapshot.stereo_mix = super::StereoMix::None;
         self.snapshot.mogg_mode = super::MoggChannelMode::default();
         self.snapshot.state = PlaybackState::Stopped;
         self.set_position_sample(Duration::ZERO, false);
@@ -2724,9 +2736,9 @@ impl GstPlaybackRuntime {
         self.finish_scrub();
         self.reset_failures();
         self.snapshot.audio_track = number;
+        self.reset_channel_mute_state();
         self.snapshot
             .enter_source(index, &TrackChangeKind::AudioTrack);
-        self.reset_channel_mute_state();
         self.snapshot.current_bitrate_kbps = None;
         self.snapshot.duration = Duration::ZERO;
         let token = self.advance_track_token();
@@ -3335,6 +3347,12 @@ impl GstPlaybackRuntime {
             } => self.set_stop_after_current(track_token, enabled),
             PlaybackCommand::SetMoggMode { track_token, mode } => {
                 if self.snapshot.set_mogg_mode(track_token, mode) {
+                    self.gain_stage.set_channel_settings(&self.snapshot);
+                    self.emit_snapshot();
+                }
+            }
+            PlaybackCommand::ChannelPans(edit) => {
+                if self.snapshot.adjust_pan(edit) {
                     self.gain_stage.set_channel_settings(&self.snapshot);
                     self.emit_snapshot();
                 }
@@ -5268,6 +5286,13 @@ fn build_audio_output_bin(
         },
     );
     install_channel_mute_probe(&input_capsfilter, output_mix);
+    let pans = Arc::clone(gain_stage);
+    let route = Arc::clone(gain_stage);
+    super::channel_pan::install(
+        &convert,
+        move || pans.pans(),
+        move |stereo| route.set_stereo(stereo),
+    )?;
     let ghost = gst::GhostPad::with_target(&ingress)?;
     ghost.set_active(true)?;
     bin.add_pad(&ghost)?;
@@ -5879,33 +5904,50 @@ mod gst_integration_tests {
     }
 
     #[test]
-    fn a_narrower_unpositioned_stream_keeps_its_channels() {
+    fn unpositioned_pan_requires_stereo_output() {
+        for (channels, out) in [(4, 4), (10, 1), (10, 2)] {
+            unpositioned_output(channels, out);
+        }
+    }
+
+    fn unpositioned_output(channels: i32, out: i32) {
         gst::init().unwrap();
         let caps = gst::Caps::builder("audio/x-raw")
             .field("format", "S16LE")
             .field("layout", "interleaved")
             .field("rate", 48_000i32)
-            .field("channels", 4i32)
+            .field("channels", channels)
             .field("channel-mask", gst::Bitmask(0))
             .build();
         let source = gstreamer_app::AppSrc::builder()
             .caps(&caps)
             .format(gst::Format::Time)
             .build();
+        let sink_caps = gst::Caps::builder("audio/x-raw")
+            .field("channels", out)
+            .field("format", "S16LE")
+            .build();
         let sink = gstreamer_app::AppSink::builder()
-            .caps(&caps)
+            .caps(&sink_caps)
             .sync(false)
             .build();
         let (tx, _rx) = unbounded();
+        let stage = GainStage::new();
+        let snapshot = PlaybackSnapshot {
+            track_token: 7,
+            channel_pans: Arc::from([-100, 100]),
+            ..PlaybackSnapshot::default()
+        };
+        stage.start_run(TrackPick::Other, &snapshot);
         let output =
-            build_audio_output_bin(tx, &Arc::default(), &GainStage::new(), sink.upcast_ref())
-                .unwrap();
+            build_audio_output_bin(tx, &Arc::default(), &stage, sink.upcast_ref()).unwrap();
         let pipeline = gst::Pipeline::new();
         pipeline
             .add_many([source.upcast_ref::<gst::Element>(), output.upcast_ref()])
             .unwrap();
         source.link(&output).unwrap();
-        let samples = [1000i16, -2000, 3000, -4000].map(i16::to_le_bytes).concat();
+        let mut samples = [1000i16, -2000, 3000, -4000].map(i16::to_le_bytes).concat();
+        samples.resize(usize::try_from(channels).unwrap() * 2, 0);
         source
             .push_buffer(gst::Buffer::from_mut_slice(samples.clone()))
             .unwrap();
@@ -5913,9 +5955,30 @@ mod gst_integration_tests {
         pipeline.set_state(gst::State::Playing).unwrap();
         let sample = sink.try_pull_sample(gst::ClockTime::from_seconds(2));
         pipeline.set_state(gst::State::Null).unwrap();
-        let sample = sample.expect("four-channel output");
+        let sample = sample.expect("negotiated output");
         let data = sample.buffer().unwrap().map_readable().unwrap();
-        assert_eq!(data.as_slice(), samples);
+        if out == 4 {
+            assert_eq!(data.as_slice(), samples);
+        } else {
+            let pcm: Vec<_> = data
+                .chunks_exact(2)
+                .map(|pair| i16::from_le_bytes(pair.try_into().unwrap()))
+                .collect();
+            let expected = if out == 1 {
+                &[-200][..]
+            } else {
+                &[0, -300][..]
+            };
+            assert_eq!(pcm.len(), expected.len());
+            for (actual, expected) in pcm.iter().zip(expected) {
+                assert!(actual.abs_diff(*expected) <= 1, "{pcm:?}");
+            }
+        }
+        let observed = PlaybackSnapshot {
+            stereo_mix: stage.stereo_mix(&snapshot),
+            ..snapshot
+        };
+        assert_eq!(observed.pan_channels(), if out == 2 { 10 } else { 0 });
     }
 
     #[test]
@@ -9095,6 +9158,7 @@ mod engine_tests {
             mix,
             channels,
             &[],
+            &[],
             crate::playback::MoggChannelMode::Independent,
         )
     }
@@ -9104,6 +9168,7 @@ mod engine_tests {
         mix: ChannelMix,
         channels: usize,
         levels: &[u8],
+        pans: &[i8],
         mogg_mode: crate::playback::MoggChannelMode,
     ) -> [Vec<f32>; 2] {
         gst::init().unwrap();
@@ -9129,6 +9194,7 @@ mod engine_tests {
                 current: Some(path.to_owned()),
                 mogg_mode,
                 channel_levels: levels.into(),
+                channel_pans: pans.into(),
                 ..PlaybackSnapshot::default()
             },
         );
@@ -9165,6 +9231,58 @@ mod engine_tests {
     }
 
     #[test]
+    fn pan_places_independent_stems_without_moving_other_tones() {
+        use crate::audio_fixtures::MOGG;
+        use crate::playback::MoggChannelMode::{Automatic, Independent};
+        let fixtures = Fixtures::new("channel-pan");
+        for (channels, bytes) in MOGG {
+            let path = fixtures.dir.join(format!("{channels}.mogg"));
+            std::fs::write(&path, bytes).unwrap();
+            let capture =
+                |mode, mix, pans: &[i8]| mogg_at_levels(&path, mix, channels, &[0, 12], pans, mode);
+            for mode in [Independent, Automatic] {
+                let center = capture(mode, ChannelMix::default(), &[]);
+                let pans = [-100, 100, -50];
+                let pair = capture(mode, ChannelMix::default(), &pans);
+                if mode == Automatic && channels <= 8 {
+                    assert_eq!(pair, center);
+                    continue;
+                }
+                // Compare the actual decoded samples. Vorbis can put a little
+                // of a fixture tone into the other channels.
+                let solo = |soloed| ChannelMix { soloed, muted: 0 };
+                let [a, b, c] = [1, 2, 4].map(|mask| capture(mode, solo(mask), &[]));
+                let isolated = capture(mode, solo(3), &pans);
+                let muted = capture(
+                    mode,
+                    ChannelMix {
+                        soloed: 0,
+                        muted: 2,
+                    },
+                    &pans,
+                );
+                for frame in 4800..9600 {
+                    let close = |x: f32, y: f32| {
+                        assert!(
+                            (x - y).abs() < 0.00001,
+                            "{channels} {mode:?} frame {frame}: {x} vs {y}"
+                        )
+                    };
+                    close(pair[0][frame], center[0][frame] - b[0][frame]);
+                    close(
+                        pair[1][frame],
+                        center[1][frame] - a[1][frame] - 0.5 * c[1][frame],
+                    );
+                    close(isolated[0][frame], a[0][frame]);
+                    close(isolated[1][frame], b[1][frame]);
+                    close(muted[0][frame], pair[0][frame]);
+                    close(muted[1][frame], pair[1][frame] - b[1][frame]);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn channel_levels_scale_only_the_selected_tone_before_stereo_conversion() {
         use crate::audio_fixtures::{MOGG, MOGG_HZ};
         let fixtures = Fixtures::new("channel-levels");
@@ -9184,6 +9302,7 @@ mod engine_tests {
                 ChannelMix::default(),
                 channels,
                 &levels,
+                &[],
                 crate::playback::MoggChannelMode::Independent,
             );
             for (before, after) in original.iter().zip(&adjusted) {
@@ -9277,7 +9396,7 @@ mod engine_tests {
             )
             .unwrap();
             for mode in [Independent, Automatic] {
-                let capture = |mix| mogg_at_levels(&path, mix, channels, &[], mode);
+                let capture = |mix| mogg_at_levels(&path, mix, channels, &[], &[], mode);
                 let stereo = capture(ChannelMix::default());
                 let equal = mode == Independent || channels > 8;
                 if equal {
@@ -9338,14 +9457,39 @@ mod engine_tests {
             eight.clone(),
         ]));
         engine.send(PlaybackCommand::Play);
-        engine.wait_until("a stereo mix of the ten channels", |_| width(2));
+        let pan = |track_token, adjustment| {
+            PlaybackCommand::ChannelPans(crate::playback::ChannelPanChange {
+                track_token,
+                adjustment,
+            })
+        };
+        engine.wait_until("a stereo mix of the ten channels", |e| {
+            width(2) && e.snapshot.pan_channels() == 10
+        });
+        let first = engine.snapshot.track_token;
+        engine.send(pan(first, Some((9, -100))));
+        engine.wait_until("last stem left", |e| {
+            e.snapshot.channel_pans.last() == Some(&-100)
+        });
+        engine.wait_for_window(&eight);
+        let before_seek = engine.snapshots.len();
         engine.send(PlaybackCommand::Seek(millis(600)));
         assert_change(&engine.wait_for_changes(2), &eight, 1, Expect::Gapless);
         assert_eq!(engine.seeked.len(), 1);
+        assert!(engine.snapshots[before_seek..]
+            .iter()
+            .filter(|s| s.track_token == first)
+            .all(|s| s.pan_channels() == 10 && s.channel_pans.last() == Some(&-100)));
         engine.wait_until("independent eight channels", |e| {
-            e.snapshot.current_queue_index == Some(1) && width(2)
+            e.snapshot.current_queue_index == Some(1) && width(2) && e.snapshot.pan_channels() == 8
         });
+        assert!(engine.snapshot.channel_pans.is_empty());
         let token = engine.snapshot.track_token;
+        engine.send(pan(first, Some((2, 50))));
+        engine.send(pan(token, Some((0, 100))));
+        engine.wait_until("only the current edit", |e| {
+            *e.snapshot.channel_pans == [100]
+        });
         engine.send(PlaybackCommand::SetRepeatMode(RepeatMode::One));
         let auto = PlaybackCommand::SetMoggMode {
             track_token: token,
@@ -9353,21 +9497,50 @@ mod engine_tests {
         };
         engine.send(auto.clone());
         engine.wait_until("live switch to 7.1", |e| {
-            e.snapshot.mogg_mode == Automatic && width(8)
+            e.snapshot.mogg_mode == Automatic && width(8) && e.snapshot.pan_channels() == 0
         });
         engine.send(PlaybackCommand::Seek(millis(600)));
         assert_change(&engine.wait_for_changes(3), &eight, 1, Expect::Gapless);
         engine.wait_until("7.1 on repeat", |e| {
             e.snapshot.track_token != token && e.snapshot.mogg_mode == Automatic && width(8)
         });
+        assert_eq!(&*engine.snapshot.channel_pans, &[100]);
+        let repeat = engine.snapshot.track_token;
+        engine.send(PlaybackCommand::SetMoggMode {
+            track_token: repeat,
+            mode: Independent,
+        });
+        engine.wait_until("pan restored after bypass", |e| {
+            e.snapshot.pan_channels() == 8 && width(2)
+        });
+        assert_eq!(&*engine.snapshot.channel_pans, &[100]);
+        engine.send(pan(repeat, None));
+        engine.wait_until("centered", |e| e.snapshot.channel_pans.is_empty());
+        engine.send(pan(repeat, Some((2, 50))));
         engine.send(PlaybackCommand::SetRepeatMode(RepeatMode::Off));
-        assert_change(&engine.wait_for_changes(4), &eight, 2, Expect::Gapless);
+        let next = engine.wait_for_changes(4);
+        assert_change(&next, &eight, 2, Expect::Gapless);
+        // Keep the mixer and keyboard focus in place on the very first snapshot.
+        let initial = engine
+            .snapshots
+            .iter()
+            .find(|s| s.track_token == next.token)
+            .unwrap();
+        assert_eq!(initial.pan_channels(), 8);
+        assert!(initial.channel_pans.is_empty());
         engine.send(auto);
         engine.wait_until("new row with identical caps defaults to stems", |e| {
             e.snapshot.current_queue_index == Some(2)
                 && e.snapshot.mogg_mode == Independent
                 && width(2)
         });
+        engine.send(PlaybackCommand::Stop);
+        engine.send(PlaybackCommand::SetMoggMode {
+            track_token: next.token,
+            mode: Automatic,
+        });
+        engine.wait_until("stopped layout edit", |e| e.snapshot.mogg_mode == Automatic);
+        assert_eq!(engine.snapshot.pan_channels(), 0);
         assert!(engine.errors.is_empty(), "{:?}", engine.errors);
     }
 

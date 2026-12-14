@@ -192,6 +192,7 @@ pub enum BridgePlaybackCommand {
     },
     ToggleChannelMute(u8),
     ChannelLevels(crate::playback::ChannelLevelChange),
+    ChannelPans(crate::playback::ChannelPanChange),
     SetMoggMode {
         track_token: u64,
         mode: crate::playback::MoggChannelMode,

@@ -27,6 +27,8 @@ Item {
     readonly property bool levelsAvailable: !root.beforeAudio && root.visualizationMode < 2
         && root.laneCount > 1 && root.uiBridge.channelButtonsVisibility > 0
         && root.uiBridge.channelLevels !== undefined
+    readonly property bool panAvailable: root.levelsAvailable && root.uiBridge.panChannels === root.laneCount
+    readonly property var pans: root.uiBridge.channelPans || []
     readonly property var levels: root.uiBridge.channelLevels || []
     // A video can switch audio streams without starting another play.
     readonly property string levelSource: (root.uiBridge.currentPlaySerial || 0)
@@ -529,6 +531,18 @@ Item {
             enabled: levelMenu.current && root.levels.length > 0
             onTriggered: root.uiBridge.resetChannelLevels()
         }
+        Components.AppMenuItem {
+            text: I18n.i18nc("@action:inmenu center the stereo pan", "Center Channel")
+            visible: root.panAvailable
+            enabled: visible && levelMenu.current && !!root.pans[levelMenu.channel]
+            onTriggered: root.uiBridge.setChannelPan(levelMenu.channel, 0)
+        }
+        Components.AppMenuItem {
+            text: I18n.i18nc("@action:inmenu center the stereo pan", "Center All Channels")
+            visible: root.panAvailable
+            enabled: visible && levelMenu.current && root.pans.length > 0
+            onTriggered: root.uiBridge.resetChannelPans()
+        }
     }
 
     // The lane controls are the plot's first Tab stops.
@@ -570,6 +584,9 @@ Item {
             levelPinned: root.pinnedChannel === index && levelFits
             levelExpanded: root.mixerActive || root.expandedChannel === index
             attenuation: root.levels[index] || 0
+            panAvailable: root.panAvailable
+            panValue: root.pans[index] || 0
+            onChangePan: value => root.uiBridge.setChannelPan(index, value)
             levelSource: root.levelSource
             menuOpen: levelMenu.visible && levelMenu.channel === index
             onToggleLevel: root.toggleLevel(index)

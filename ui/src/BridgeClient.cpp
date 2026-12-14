@@ -2947,6 +2947,20 @@ void BridgeClient::setShuffleEnabled(bool value) {
         static_cast<quint8>(value ? 1 : 0)));
 }
 
+void BridgeClient::setChannelPan(int channelIndex, int pan) {
+    if (!m_currentTrackToken || channelIndex < 0 || channelIndex >= m_panChannels
+        || pan < -100 || pan > 100) return;
+    sendBinaryCommand(BinaryBridgeCodec::encodeChannelPan(
+        m_currentTrackToken, static_cast<quint8>(channelIndex), static_cast<qint8>(pan)));
+}
+
+void BridgeClient::resetChannelPans() {
+    if (m_currentTrackToken && m_panChannels) {
+        sendBinaryCommand(BinaryBridgeCodec::encodeCommandU64(
+            BinaryBridgeCodec::CmdResetChannelPans, m_currentTrackToken));
+    }
+}
+
 void BridgeClient::setChannelLevel(int channelIndex, int attenuation) {
     if (!m_currentTrackToken || channelIndex < 0 || channelIndex >= 64
         || attenuation < 0 || attenuation > BinaryBridgeCodec::ChannelSilence) return;
@@ -6786,6 +6800,14 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         m_mutedChannelsMask = mutedMask;
         changed = true;
         playbackSignalChanged = true;
+    }
+
+    if (snapshot.playback.present && (m_channelPans != snapshot.playback.channelPans
+                                      || m_panChannels != snapshot.playback.panChannels)) {
+        m_panChannels = snapshot.playback.panChannels;
+        m_channelPans = snapshot.playback.channelPans;
+        changed = true;
+        Q_EMIT channelPansChanged();
     }
 
     if (snapshot.playback.present && m_channelLevels != snapshot.playback.channelLevels) {
