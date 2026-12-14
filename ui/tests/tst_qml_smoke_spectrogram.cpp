@@ -171,6 +171,82 @@ bool settlesTo(SteppedAnimationDriver &animations, Done done) {
     }, 5000);
 }
 
+void checkChannelLevelHover(QQuickWindow *window, QQuickItem *layer, SteppedAnimationDriver &animations) {
+    const auto speakers = itemsNamed(layer, QStringLiteral("plotLaneVolumeButton"));
+    const auto sliders = itemsNamed(layer, QStringLiteral("channelLevelSlider"));
+    const auto readouts = itemsNamed(layer, QStringLiteral("channelLevelReadout"));
+    QVERIFY(speakers.size() >= 2 && speakers.size() == sliders.size() && sliders.size() == readouts.size());
+    auto *speaker = speakers.first();
+    auto *slider = sliders.first();
+    const auto center = [](QQuickItem *item) {
+        return item->mapToScene(item->boundingRect().center()).toPoint();
+    };
+    const auto hover = [&](QQuickItem *item) {
+        QTRY_VERIFY(!layoutPending(item));
+        QTest::mouseMove(window, center(item));
+        QTRY_VERIFY(item->property("hovered").toBool());
+    };
+    const QPoint away(window->width() / 2, window->height() / 2);
+
+    // Passing the button is not a request. A deliberate hover reveals
+    // without pinning, and a short excursion can end on the readout.
+    hover(speaker);
+    (void)animations.step(50);
+    QVERIFY(!slider->isVisible());
+    QTest::mouseMove(window, away);
+    (void)animations.step(600);
+    QVERIFY(!slider->isVisible());
+    hover(speaker);
+    QVERIFY(settlesTo(animations, [&]() { return slider->isVisible(); }));
+    QVERIFY(!speaker->property("checked").toBool());
+    QTRY_VERIFY(!layoutPending(slider));
+    QTest::mouseMove(window, away);
+    (void)animations.step(100);
+    QTest::mouseMove(window, center(readouts.first()));
+    (void)animations.step(600);
+    QVERIFY(slider->isVisible());
+
+    // A held drag owns the slider outside its lane. Mouse focus alone
+    // must not keep the preview open after release.
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, center(slider));
+    QTRY_VERIFY(slider->property("pressed").toBool());
+    QTest::mouseMove(window, away);
+    (void)animations.step(600);
+    QVERIFY(slider->isVisible());
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, away);
+    QVERIFY(settlesTo(animations, [&]() { return !slider->isVisible(); }));
+    QVERIFY(!slider->hasActiveFocus());
+    const auto plates = itemsNamed(layer, QStringLiteral("plotLaneButtons"));
+    QVERIFY(!plates.isEmpty());
+    QVERIFY(settlesTo(animations, [&]() { return plates.first()->opacity() == 0.0; }));
+
+    // Letting go of the first preview and settling on a second speaker
+    // transfers the preview. Neither pinning nor keyboard focus is needed.
+    hover(speaker);
+    QVERIFY(settlesTo(animations, [&]() { return slider->isVisible(); }));
+    hover(speakers.at(1));
+    QVERIFY(settlesTo(animations, [&]() { return sliders.at(1)->isVisible(); }));
+    QVERIFY(!slider->isVisible());
+
+    // Clicking an already revealed slider's speaker pins it. Another
+    // lane cannot steal it. Clicking again dismisses until a fresh entry.
+    hover(speaker);
+    QVERIFY(settlesTo(animations, [&]() { return slider->isVisible(); }));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(speaker));
+    QVERIFY(speaker->property("checked").toBool());
+    hover(speakers.at(1));
+    (void)animations.step(600);
+    QVERIFY(slider->isVisible() && !sliders.at(1)->isVisible());
+    hover(speaker);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(speaker));
+    (void)animations.step(600);
+    QVERIFY(!slider->isVisible());
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(speaker));
+    QTest::mouseMove(window, away);
+    QTest::keyClick(window, Qt::Key_Escape);
+    QVERIFY(!slider->isVisible());
+}
+
 } // namespace
 
 void SpectrogramSmokeTest::spectrogramWholeScreenControlsIgnoreDuplicateHoverPoints() {
@@ -586,6 +662,9 @@ Window {
     bridge->setProperty("playbackState", QStringLiteral("Paused"));
     bridge->setProperty("currentTrackChannels", 8);
     QTRY_COMPARE(layer->property("laneCount").toInt(), 8);
+    checkChannelLevelHover(window, layer, animations);
+    QVERIFY(!QTest::currentTestFailed());
+    bridge->setProperty("channelLevels", QVariantList{});
     auto click = [&](QQuickItem *control) {
         QVERIFY(control && control->isVisible());
         QTRY_VERIFY(!layoutPending(control));

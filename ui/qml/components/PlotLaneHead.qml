@@ -58,17 +58,21 @@ Item {
     required property int channelIndex
     property bool levelAvailable: false
     property bool levelExpanded: false
+    property bool levelPinned: false
     property bool mixerActive: false
     property int attenuation: 0
     property string levelSource: ""
     property bool menuOpen: false
     property real levelRoom: 0
     signal toggleLevel()
+    signal previewLevel()
+    signal dismissLevel()
     signal changeLevel(int attenuation)
     signal openLevelMenu(Item anchor, point position)
     readonly property bool levelFits: level.width >= level.minimumWidth
     readonly property bool mixerLevelFits: root.levelRoom - root.baseWidth - root.platePadding >= level.minimumWidth
     readonly property bool sliderShown: levelAvailable && levelExpanded && levelFits
+    readonly property bool holdsPreview: root.plateHovered || root.menuOpen || level.adjusting
     property bool muted: false
     property bool soloed: false
     // Never (0), on the pointer or keyboard focus (1), or always (2), as
@@ -443,12 +447,35 @@ Item {
             icon.width: Math.min(root.uiPalette.toolIconSize, root.buttonSize - 4)
             icon.height: Math.min(root.uiPalette.toolIconSize, root.buttonSize - 4)
             text: I18n.i18nc("@action:button %1 is a channel", "Volume of %1", root.channelName)
-            toolTipText: I18n.i18nc("@info:tooltip channel volume", "%1 (%2)", text, level.levelText)
+            toolTipText: root.levelPinned
+                ? I18n.i18nc("@info:tooltip", "Close the volume slider")
+                : root.sliderShown ? I18n.i18nc("@info:tooltip", "Click to keep the volume slider open")
+                : I18n.i18nc("@info:tooltip channel volume", "%1 (%2)", text, level.levelText)
             toolTipBounds: root.toolTipBounds
             checkable: true
-            checked: root.sliderShown
-            onToggled: checked = Qt.binding(() => root.sliderShown)
-            onClicked: root.toggleLevel()
+            checked: root.levelPinned
+            onToggled: checked = Qt.binding(() => root.levelPinned)
+            onClicked: {
+                reveal.stop()
+                root.toggleLevel()
+            }
+            // Only a new entry arms the preview. Unpinning or dismissing it
+            // with the pointer still on the speaker must leave it closed.
+            onHoveredChanged: {
+                if (hovered && !root.levelExpanded && root.levelFits)
+                    reveal.restart()
+                else
+                    reveal.stop()
+            }
+            Timer {
+                id: reveal
+                interval: 200
+                onTriggered: {
+                    if (volumeButton.hovered && !volumeButton.down && volumeButton.visible
+                            && root.controlsShown && root.levelFits && !root.levelExpanded)
+                        root.previewLevel()
+                }
+            }
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.RightButton
@@ -459,6 +486,10 @@ Item {
         Components.ChannelLevel {
             id: level
             visible: root.sliderShown
+            opacity: visible ? 1 : 0
+            Behavior on opacity {
+                NumberAnimation { duration: Kirigami.Units.veryShortDuration }
+            }
             width: Math.max(0, Math.min(root.uiPalette.scaledSize(180),
                 root.levelRoom - root.collapsedWidth - root.platePadding))
             height: root.buttonSize
@@ -470,8 +501,9 @@ Item {
             levelSource: root.levelSource
             onAdjusted: attenuation => root.changeLevel(attenuation)
             onDismissed: {
-                soloButton.forceActiveFocus(Qt.TabFocusReason)
-                root.toggleLevel()
+                const button = root.mixerActive ? soloButton : volumeButton
+                button.forceActiveFocus(Qt.TabFocusReason)
+                root.dismissLevel()
             }
             MouseArea {
                 anchors.fill: parent

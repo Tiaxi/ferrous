@@ -31,8 +31,27 @@ Item {
     // A video can switch audio streams without starting another play.
     readonly property string levelSource: (root.uiBridge.currentPlaySerial || 0)
         + "/" + (root.uiBridge.audioTrack || 0)
-    property int expandedChannel: -1
+    property int pinnedChannel: -1
+    property Item previewHead: null
+    readonly property int expandedChannel: root.previewHead ? root.previewHead.channelIndex : root.pinnedChannel
     property bool mixerRequested: false
+    // The entire plate, including the space between controls, is a single
+    // target. Give the pointer time to come back after a small excursion.
+    Timer {
+        interval: 350
+        running: !!root.previewHead && !root.previewHead.holdsPreview
+        onTriggered: root.previewHead = null
+    }
+    Shortcut {
+        sequences: [StandardKey.Cancel]
+        enabled: root.visible && root.expandedChannel >= 0 && !levelMenu.visible
+        onActivated: root.dismissLevel()
+    }
+    function dismissLevel() {
+        root.previewHead = null
+        root.pinnedChannel = -1
+        root.mixerRequested = false
+    }
     // Allow room for the reset action even before the mixer opens. A short
     // first lane can also lose part of its height to a viewer title strip.
     readonly property real levelRoom: root.plotWidth - root.laneHeadInset - 8
@@ -46,7 +65,8 @@ Item {
     }
     readonly property bool mixerActive: root.levelsAvailable && root.mixerRequested && root.mixerFits
     function toggleMixer() {
-        root.expandedChannel = -1
+        root.previewHead = null
+        root.pinnedChannel = -1
         if (!root.mixerFits && !root.controlsInViewer && root.openMixerViewer) {
             root.mixerRequested = true
             root.openMixerViewer()
@@ -55,21 +75,21 @@ Item {
         }
     }
     function toggleLevel(index) {
-        const close = root.mixerActive || root.expandedChannel === index
         root.mixerRequested = false
-        root.expandedChannel = close ? -1 : index
+        // Pin before releasing the preview so the slider stays in place.
+        root.pinnedChannel = root.pinnedChannel === index ? -1 : index
+        root.previewHead = null
+        if (root.pinnedChannel < 0) return
         const head = laneHeads.itemAt(index)
-        if (!close && head && !head.levelFits && !root.controlsInViewer && root.openMixerViewer)
+        if (head && !head.levelFits && !root.controlsInViewer && root.openMixerViewer)
             root.openMixerViewer()
     }
     onLevelsAvailableChanged: {
-        if (!root.levelsAvailable) {
-            root.expandedChannel = -1
-            root.mixerRequested = false
-        }
+        if (!root.levelsAvailable) root.dismissLevel()
     }
     onLaneCountChanged: {
-        if (root.expandedChannel >= root.laneCount) root.expandedChannel = -1
+        if (root.pinnedChannel >= root.laneCount) root.pinnedChannel = -1
+        root.previewHead = null
     }
     property QtObject spectrum: null
     property size pairCorner: Qt.size(0, 0)
@@ -536,11 +556,19 @@ Item {
             levelAvailable: root.levelsAvailable && index < 64
             levelRoom: root.levelRoom
             mixerActive: root.mixerActive
+            levelPinned: root.pinnedChannel === index
             levelExpanded: root.mixerActive || root.expandedChannel === index
             attenuation: root.levels[index] || 0
             levelSource: root.levelSource
             menuOpen: levelMenu.visible && levelMenu.channel === index
             onToggleLevel: root.toggleLevel(index)
+            onDismissLevel: root.dismissLevel()
+            onPreviewLevel: {
+                if (root.pinnedChannel < 0 && !root.mixerRequested && !levelMenu.visible
+                        && !root.viewAutoscrolling && !root._handHolds
+                        && (!root.previewHead || !root.previewHead.holdsPreview))
+                    root.previewHead = laneHead
+            }
             onChangeLevel: attenuation => root.uiBridge.setChannelLevel(index, attenuation)
             onOpenLevelMenu: function(anchor, position) {
                 levelMenu.source = root.levelSource

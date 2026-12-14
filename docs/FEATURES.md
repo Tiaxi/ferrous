@@ -178,8 +178,10 @@ Under **Settings › Configure Ferrous… › Visualization**, choose how to see
 
 Both the axes and the frequency legend can also be toggled from **View**.
 
-In **Per channel**, use the speaker button beside **M** and **S** to adjust one
-lane, or choose **Channel Mixer** beside the plot controls to show all levels.
+In **Per channel**, hover over the speaker beside **M** and **S** to adjust one
+lane. Move away to hide the slider, or click the speaker to keep it open.
+Click again or press **Escape** to close it. Choose **Channel Mixer** beside
+the plot controls to show all levels.
 If the pane is too small, the mixer opens in the visualization viewer.
 Use the arrow keys to adjust a focused slider in 0.5 dB steps. **Home** silences
 the channel. **End** or a double-click restores the original level (0 dB).

@@ -18,6 +18,8 @@ Item {
     signal adjusted(int attenuation)
     signal dismissed()
     readonly property bool focusInside: slider.activeFocus
+    // A mouse click can leave focus here long after the pointer has left.
+    readonly property bool adjusting: slider.pressed || slider.visualFocus
     readonly property int minimumWidth: readout.width + uiPalette.scaledSize(64)
     // The bridge uses half-dB attenuation steps, with 121 for silence.
     // Expose the dB values themselves to assistive technology.
@@ -38,6 +40,8 @@ Item {
         stepSize: 0.5
         snapMode: T.Slider.SnapAlways
         focusPolicy: Qt.StrongFocus
+        // A hidden slider can still own the window's focus and take keys.
+        onVisibleChanged: if (!visible) focus = false
         hoverEnabled: true
         padding: 3
         Accessible.name: I18n.i18nc("@label:slider %1 is a channel", "Volume of %1", root.channelName)
