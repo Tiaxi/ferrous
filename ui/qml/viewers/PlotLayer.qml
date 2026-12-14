@@ -34,7 +34,9 @@ Item {
     property int pinnedChannel: -1
     property Item previewHead: null
     readonly property int expandedChannel: {
-        const head = root.previewHead || (root.pinnedChannel >= 0 ? laneHeads.itemAt(root.pinnedChannel) : null)
+        // A lane count change replaces even the heads whose indices survive.
+        const head = root.previewHead || (root.pinnedChannel >= 0 && root.pinnedChannel < laneHeads.count
+            ? laneHeads.itemAt(root.pinnedChannel) : null)
         return head && head.levelFits ? head.channelIndex : -1
     }
     property bool mixerRequested: false

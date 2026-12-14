@@ -677,8 +677,24 @@ Window {
     volume->forceActiveFocus(Qt::TabFocusReason);
     QVERIFY(settlesTo(animations, [&]() { return item("plotLaneButtons")->opacity() == 1.0; }));
     click(volume);
+
+    // The pinned channel survives a layout change, but its lane head is
+    // replaced. Its new slider must still follow the space in the pane.
+    QTest::mouseMove(window, QPoint(450, 90));
+    for (int channels : {2, 8}) {
+        bridge->setProperty("currentTrackChannels", channels);
+        QTRY_COMPARE(layer->property("laneCount").toInt(), channels);
+        QTRY_VERIFY(!layoutPending(item("plotLaneVolumeButton")));
+    }
+    volume = item("plotLaneVolumeButton");
     auto *slider = item("channelLevelSlider");
     QTRY_VERIFY(slider && slider->isVisible());
+    window->resize(330, 320);
+    QTRY_VERIFY(!slider->isVisible());
+    QCOMPARE(layer->property("expandedChannel").toInt(), -1);
+    window->resize(640, 320);
+    QTRY_VERIFY(slider->isVisible());
+    QCOMPARE(layer->property("expandedChannel").toInt(), 0);
     slider->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(window, Qt::Key_Left);
     QTRY_COMPARE(bridge->property("channelLevels").toList(), QVariantList{1});
