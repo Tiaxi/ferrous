@@ -490,6 +490,7 @@ private slots:
     void analysisFrameOfAWholeEmptyOverviewDropsThePeaksBefore();
     void spectrogramOverlaySettingsDecodeFromBinaryPayload();
     void testSoloChannelCommandEncoding();
+    void channelLevelCommandsCarryTheSourceToken();
     void testSoloedChannelsDecoding_data();
     void testSoloedChannelsDecoding();
     void testPlaybackTrackTokenDecoding();
@@ -12600,6 +12601,37 @@ void BridgeClientTest::soloedChannelsKeepEveryBitOfTheMask()
     QVERIFY(!client.property("soloedChannels").value<QList<bool>>().contains(true));
 }
 
+void BridgeClientTest::channelLevelCommandsCarryTheSourceToken()
+{
+    BridgeClient client;
+    isolateBridgeClient(client);
+    QList<QByteArray> commands;
+    client.m_sendCommandOverride = [&](const QByteArray &packet) {
+        commands.append(packet);
+        return true;
+    };
+    client.setChannelLevel(0, 5);
+    QVERIFY(commands.isEmpty());
+    auto snapshot = playbackSnapshot(QStringLiteral("/fixtures/levels.wav"), 0.0, 7);
+    client.processBinarySnapshot(snapshot);
+    commands.clear();
+    client.setChannelLevel(64, 1);
+    client.setChannelLevel(0, 122);
+    client.setChannelLevel(63, 121);
+    client.resetChannelLevels();
+    QCOMPARE(commands, (QList<QByteArray>{
+        QByteArray::fromHex("63000a00000007000000000000003f79"),
+        QByteArray::fromHex("6400080000000700000000000000")}));
+    QSignalSpy changed(&client, &BridgeClient::channelLevelsChanged);
+    snapshot.playback.channelLevels = {0, 12};
+    client.processBinarySnapshot(snapshot);
+    QCOMPARE(client.channelLevels(), (QList<int>{0, 12}));
+    snapshot.playback.channelLevels.clear();
+    client.processBinarySnapshot(snapshot);
+    QVERIFY(client.channelLevels().isEmpty());
+    QCOMPARE(changed.count(), 2);
+}
+
 void BridgeClientTest::testSoloChannelCommandEncoding()
 {
     // Verify that CmdSoloChannel encodes as command ID 54 + 1-byte channel index,
@@ -12800,6 +12832,11 @@ void BridgeClientTest::testPlaybackTrackTokenDecoding()
             QCOMPARE(scrub.playback.audioTrack, quint32(2));
             QCOMPARE(scrub.playback.scrubId, quint64(9));
             QCOMPARE(scrub.playback.scrubRate, rate);
+            BinaryBridgeCodec::DecodedSnapshot mix;
+            QVERIFY(decode(payload + QByteArray::fromHex("03000c79"), &mix));
+            QCOMPARE(mix.playback.channelLevels, (QList<int>{0, 12, 121}));
+            QVERIFY(!decode(payload + QByteArray::fromHex("03000c"), &mix));
+            QVERIFY(!decode(payload + QByteArray::fromHex("017a"), &mix));
         } else {
             QVERIFY(!decode(payload, &scrub));
         }

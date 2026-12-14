@@ -2936,6 +2936,20 @@ void BridgeClient::setShuffleEnabled(bool value) {
         static_cast<quint8>(value ? 1 : 0)));
 }
 
+void BridgeClient::setChannelLevel(int channelIndex, int attenuation) {
+    if (!m_currentTrackToken || channelIndex < 0 || channelIndex >= 64
+        || attenuation < 0 || attenuation > BinaryBridgeCodec::ChannelSilence) return;
+    sendBinaryCommand(BinaryBridgeCodec::encodeChannelLevel(
+        m_currentTrackToken, static_cast<quint8>(channelIndex), static_cast<quint8>(attenuation)));
+}
+
+void BridgeClient::resetChannelLevels() {
+    if (m_currentTrackToken) {
+        sendBinaryCommand(BinaryBridgeCodec::encodeCommandU64(
+            BinaryBridgeCodec::CmdResetChannelLevels, m_currentTrackToken));
+    }
+}
+
 void BridgeClient::toggleChannelMute(int channelIndex) {
     if (channelIndex < 0 || channelIndex > 63) {
         return;
@@ -6761,6 +6775,12 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         m_mutedChannelsMask = mutedMask;
         changed = true;
         playbackSignalChanged = true;
+    }
+
+    if (snapshot.playback.present && m_channelLevels != snapshot.playback.channelLevels) {
+        m_channelLevels = snapshot.playback.channelLevels;
+        changed = true;
+        Q_EMIT channelLevelsChanged();
     }
 
     const quint64 soloedMask = snapshot.playback.present

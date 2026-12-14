@@ -763,6 +763,7 @@ impl GstPlaybackRuntime {
                 .map(|report| report.applied.linear)
                 .or_else(|| self.gain_stage.output().applied.is_none().then_some(1.0)),
             mix: self.output_mix.load(),
+            levels: Arc::clone(&self.snapshot.channel_levels),
         }
     }
 
@@ -1299,6 +1300,7 @@ impl GstPlaybackRuntime {
             return;
         };
         let track_token = self.advance_track_token();
+        self.snapshot.enter_source(queue_index, &kind);
         if matches!(kind, TrackChangeKind::Manual) {
             self.reset_channel_mute_state();
         }
@@ -1324,6 +1326,7 @@ impl GstPlaybackRuntime {
         self.snapshot.current_queue_index = None;
         self.snapshot.current_bitrate_kbps = None;
         self.snapshot.track_token = 0;
+        self.snapshot.channel_levels = Arc::default();
         self.snapshot.state = PlaybackState::Stopped;
         self.set_position_sample(Duration::ZERO, false);
         self.snapshot.duration = Duration::ZERO;
@@ -2397,7 +2400,7 @@ impl GstPlaybackRuntime {
             .queue_state
             .lock()
             .map_or(TrackPick::default(), |queue| queue.current_pick());
-        self.gain_stage.start_run(pick);
+        self.gain_stage.start_run(pick, &self.snapshot);
         if crate::video::is_video(path) {
             self.playbin.set_property(
                 "uri",
@@ -2509,6 +2512,8 @@ impl GstPlaybackRuntime {
         // A seek for the previous track no longer applies.
         self.abandon_seeks();
         self.clear_recent_seek_trace();
+        self.snapshot
+            .enter_source(committed.index, &TrackChangeKind::Gapless);
         self.snapshot.current = Some(committed.path.clone());
         self.snapshot.current_file = FileStamp::of(&committed.path);
         self.snapshot.audio_track = self.queue_state.lock().map_or(0, |q| q.audio_track());
@@ -2717,6 +2722,7 @@ impl GstPlaybackRuntime {
         self.finish_scrub();
         self.reset_failures();
         self.snapshot.audio_track = number;
+        self.snapshot.channel_levels = Arc::default();
         self.reset_channel_mute_state();
         self.snapshot.current_bitrate_kbps = None;
         self.snapshot.duration = Duration::ZERO;
@@ -3324,6 +3330,12 @@ impl GstPlaybackRuntime {
                 track_token,
                 enabled,
             } => self.set_stop_after_current(track_token, enabled),
+            PlaybackCommand::ChannelLevels(edit) => {
+                if self.snapshot.adjust_levels(edit) {
+                    self.gain_stage.set_levels(&self.snapshot);
+                    self.emit_snapshot();
+                }
+            }
             PlaybackCommand::ToggleChannelMute(ch) => {
                 let mut mix = self.output_mix.load();
                 mix.toggle_mute(ch);
@@ -3970,7 +3982,7 @@ fn stage_successor(
         .ok()
         .map(|mut durations| durations.hand_over(staged.path));
     // Before the successor's stream can reach the output.
-    gain_stage.hand_over(staged.pick);
+    gain_stage.hand_over(staged.pick, staged.repeats_current);
     // Opens the file; see `OpenedFile`.
     hand_over(&uri);
     stream
@@ -8950,6 +8962,15 @@ mod engine_tests {
     /// Capture the actual stereo mix. An unconstrained fakesink would
     /// accept the native layout and never exercise the downmix.
     fn mogg_stereo(path: &Path, mix: ChannelMix, channels: usize) -> [Vec<f32>; 2] {
+        mogg_at_levels(path, mix, channels, &[])
+    }
+
+    fn mogg_at_levels(
+        path: &Path,
+        mix: ChannelMix,
+        channels: usize,
+        levels: &[u8],
+    ) -> [Vec<f32>; 2] {
         gst::init().unwrap();
         let playbin = gst::ElementFactory::make("playbin3").build().unwrap();
         configure_playbin_flags(&playbin);
@@ -8966,8 +8987,15 @@ mod engine_tests {
         let (tx, _rx) = unbounded();
         let output_mix = Arc::new(OutputMix::default());
         output_mix.store(mix);
-        let output =
-            build_audio_output_bin(tx, &output_mix, &GainStage::new(), sink.upcast_ref()).unwrap();
+        let stage = GainStage::new();
+        stage.start_run(
+            TrackPick::Other,
+            &PlaybackSnapshot {
+                channel_levels: levels.into(),
+                ..PlaybackSnapshot::default()
+            },
+        );
+        let output = build_audio_output_bin(tx, &output_mix, &stage, sink.upcast_ref()).unwrap();
         playbin.set_property("audio-sink", &output);
         playbin.set_property("uri", file_uri(path).unwrap());
         playbin.set_state(gst::State::Playing).unwrap();
@@ -8997,6 +9025,94 @@ mod engine_tests {
             channels
         );
         stereo
+    }
+
+    #[test]
+    fn channel_levels_scale_only_the_selected_tone_before_stereo_conversion() {
+        use crate::audio_fixtures::{MOGG, MOGG_HZ};
+        let fixtures = Fixtures::new("channel-levels");
+        let amplitude = |side: &[f32], hz: f64| {
+            let samples = &side[4800..9600];
+            let power = samples.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>();
+            (power * crate::raw_audio::tone_share(samples, 48000, hz)).sqrt()
+        };
+        for (channels, bytes) in MOGG {
+            let path = fixtures.dir.join(format!("{channels}.mogg"));
+            std::fs::write(&path, bytes).unwrap();
+            let original = mogg_stereo(&path, ChannelMix::default(), channels);
+            let mut levels = vec![0; channels];
+            levels[channels - 1] = 12;
+            let adjusted = mogg_at_levels(&path, ChannelMix::default(), channels, &levels);
+            for (before, after) in original.iter().zip(&adjusted) {
+                for (i, &hz) in MOGG_HZ[..channels].iter().enumerate() {
+                    let expected = if i == channels - 1 {
+                        10_f64.powf(-0.3)
+                    } else {
+                        1.0
+                    };
+                    let prior = amplitude(before, hz);
+                    let actual = amplitude(after, hz);
+                    assert!(
+                        (actual - expected * prior).abs() < 0.002 + 0.01 * prior,
+                        "{channels} channel {i} tone {hz} Hz: {prior} -> {actual}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn channel_levels_follow_the_source_through_seeks_solos_and_gapless_replays() {
+        use crate::playback::ChannelLevelChange;
+        let fixtures = Fixtures::new("levels-gapless");
+        let a = fixtures.wav_of("four.wav", 4000, WAV_RATE, 4);
+        let mut engine = Engine::start();
+        let peaks = record_channel_peaks(&engine.playbin);
+        engine.send(PlaybackCommand::LoadQueue(vec![a.clone(), a.clone()]));
+        engine.send(PlaybackCommand::SetRepeatMode(RepeatMode::One));
+        engine.send(PlaybackCommand::Play);
+        let token = engine.wait_for_changes(1).token;
+        let level = |track_token, adjustment| {
+            PlaybackCommand::ChannelLevels(ChannelLevelChange {
+                track_token,
+                adjustment,
+            })
+        };
+        let heard = |engine: &mut Engine, expected: &[i32]| {
+            peaks.lock().unwrap().clear();
+            engine.wait_until(&format!("levels {expected:?}"), |_| {
+                let samples = peaks.lock().unwrap();
+                samples.len() >= 3
+                    && samples.iter().rev().take(3).all(|p| {
+                        p.len() == expected.len()
+                            && p.iter().zip(expected).all(|(a, b)| (a - b).abs() <= 1)
+                    })
+            });
+        };
+        engine.send(level(token, Some((1, 40))));
+        heard(&mut engine, &[8000, 800, 8000, 8000]);
+        engine.send(PlaybackCommand::ToggleChannelMute(1));
+        heard(&mut engine, &[8000, 0, 8000, 8000]);
+        engine.send(PlaybackCommand::ToggleChannelMute(1));
+        engine.send(PlaybackCommand::SoloChannel(1));
+        heard(&mut engine, &[0, 800, 0, 0]);
+        engine.send(PlaybackCommand::SoloChannel(1));
+        engine.send(PlaybackCommand::Seek(millis(1500)));
+        engine.wait_until("seek", |e| !e.seeked.is_empty());
+        heard(&mut engine, &[8000, 800, 8000, 8000]);
+        assert_change(&engine.wait_for_changes(2), &a, 0, Expect::Gapless);
+        heard(&mut engine, &[8000, 800, 8000, 8000]);
+        assert_eq!(&*engine.snapshot.channel_levels, &[0, 40]);
+        engine.send(PlaybackCommand::SetRepeatMode(RepeatMode::Off));
+        assert_change(&engine.wait_for_changes(3), &a, 1, Expect::Gapless);
+        engine.send(level(token, Some((1, 121))));
+        heard(&mut engine, &[8000; 4]);
+        assert!(engine.snapshot.channel_levels.is_empty());
+        let next = engine.snapshot.track_token;
+        engine.send(level(next, Some((2, 121))));
+        heard(&mut engine, &[8000, 8000, 0, 8000]);
+        engine.send(level(next, None));
+        heard(&mut engine, &[8000; 4]);
     }
 
     #[test]

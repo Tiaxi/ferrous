@@ -24,6 +24,7 @@ Components.PlotPlate {
     padding: 4
     contentSpacing: 4
 
+    property Item mixer: null
     property bool pairAvailable: false
     required property int selectedMode
     required property var setMode
@@ -33,6 +34,7 @@ Components.PlotPlate {
     readonly property bool pointerHovered: switchHover.hovered
     // Whether keyboard focus is on either button.
     readonly property bool focusInside: {
+        if (mixerButtons.focusInside) return true
         for (let i = 0; i < buttons.count; ++i) {
             const button = buttons.itemAt(i)
             if (button && button.activeFocus) {
@@ -80,10 +82,10 @@ Components.PlotPlate {
     }
     // Left and Right move between the modes rather than go to a shortcut.
     Keys.onShortcutOverride: function(event) {
-        event.accepted = root.focusInside && root.isStepKey(event)
+        event.accepted = root.focusedIndex() >= 0 && root.isStepKey(event)
     }
     Keys.onPressed: function(event) {
-        if (root.focusInside && root.isStepKey(event)) {
+        if (root.focusedIndex() >= 0 && root.isStepKey(event)) {
             root.stepMode(event.key === Qt.Key_Left ? -1 : 1)
             event.accepted = true
         }
@@ -101,6 +103,14 @@ Components.PlotPlate {
                 root.pointerActivity(scenePosition.x, scenePosition.y)
             }
         }
+    }
+
+    Components.ChannelMixerButtons {
+        id: mixerButtons
+        mixer: root.mixer
+        plate: root
+        plotColors: root.plotColors
+        uiPalette: root.uiPalette
     }
 
     Repeater {

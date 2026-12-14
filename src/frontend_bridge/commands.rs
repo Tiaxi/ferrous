@@ -220,6 +220,11 @@ fn handle_playback_bridge_command(
                     });
             }
         }
+        BridgePlaybackCommand::ChannelLevels(edit) => {
+            context
+                .playback
+                .command(PlaybackCommand::ChannelLevels(*edit));
+        }
         BridgePlaybackCommand::ToggleChannelMute(ch) => {
             context
                 .playback

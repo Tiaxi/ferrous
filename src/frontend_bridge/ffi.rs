@@ -2330,6 +2330,32 @@ pub(super) fn parse_binary_command(payload: &[u8]) -> Result<Option<BridgeComman
     Ok(Some(command))
 }
 
+fn parse_channel_level(
+    cmd_id: u16,
+    reader: &mut BinaryReader<'_>,
+) -> Result<BridgePlaybackCommand, String> {
+    let track_token = reader.read_u64()?;
+    if track_token == 0 {
+        return Err("missing channel level track token".into());
+    }
+    let adjustment = if cmd_id == 99 {
+        let channel = reader.read_u8()?;
+        let level = reader.read_u8()?;
+        if channel >= 64 || level > crate::playback::CHANNEL_SILENCE {
+            return Err("invalid channel level".into());
+        }
+        Some((channel, level))
+    } else {
+        None
+    };
+    Ok(BridgePlaybackCommand::ChannelLevels(
+        crate::playback::ChannelLevelChange {
+            track_token,
+            adjustment,
+        },
+    ))
+}
+
 fn parse_playback_command(
     cmd_id: u16,
     reader: &mut BinaryReader<'_>,
@@ -2347,6 +2373,7 @@ fn parse_playback_command(
             }
             BridgeCommand::Playback(BridgePlaybackCommand::SetVolume(parse_f32(value)?))
         }
+        99 | 100 => BridgeCommand::Playback(parse_channel_level(cmd_id, reader)?),
         96..=98 => {
             use crate::playback::ScrubCommand;
             let id = reader.read_u64()?;
@@ -3381,12 +3408,21 @@ fn encode_playback_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
     push_u64(&mut out, snapshot.play_serial);
     push_replay_gain_report(&mut out, snapshot.playback.replay_gain.as_ref());
     push_u8(&mut out, u8::from(snapshot.playback.stop_after_current));
-    if snapshot.playback.audio_track != 0 || snapshot.playback.scrub_id != 0 {
+    let levels = &snapshot.playback.channel_levels;
+    let include_scrub = snapshot.playback.scrub_id != 0 || !levels.is_empty();
+    if snapshot.playback.audio_track != 0 || include_scrub {
         push_u32(&mut out, snapshot.playback.audio_track);
     }
-    if snapshot.playback.scrub_id != 0 {
+    if include_scrub {
         push_u64(&mut out, snapshot.playback.scrub_id);
         push_f64(&mut out, snapshot.playback.scrub_rate);
+    }
+    if !levels.is_empty() {
+        push_u8(
+            &mut out,
+            u8::try_from(levels.len()).expect("at most 64 channel levels"),
+        );
+        out.extend_from_slice(levels);
     }
     out
 }
@@ -4423,6 +4459,7 @@ mod tests {
                 stop_after_current: false,
                 muted_channels_mask: 0,
                 soloed_channels_mask: 0,
+                channel_levels: Arc::default(),
                 track_token: 7,
                 seek_serial: 3,
                 seek_landed_serial: 2,
@@ -10117,6 +10154,7 @@ mod tests {
     }
 
     struct DecodedSnapshotForTest {
+        channel_levels: Vec<u8>,
         playback_muted_channels_mask: u64,
         playback_soloed_channels_mask: u64,
         playback_track_token: u64,
@@ -10134,6 +10172,7 @@ mod tests {
 
     fn decode_binary_snapshot_for_test(data: &[u8]) -> DecodedSnapshotForTest {
         let mut result = DecodedSnapshotForTest {
+            channel_levels: Vec::new(),
             playback_muted_channels_mask: 0,
             playback_soloed_channels_mask: 0,
             playback_track_token: 0,
@@ -10201,7 +10240,15 @@ mod tests {
                 result.audio_track = read_u32(s, &mut p);
             }
             if p < section_len {
-                result.scrub = Some((read_u64(s, &mut p), read_f64(s, &mut p)));
+                let id = read_u64(s, &mut p);
+                let rate = read_f64(s, &mut p);
+                result.scrub = (id != 0).then_some((id, rate));
+            }
+            if p < section_len {
+                let count = usize::from(s[p]);
+                p += 1;
+                result.channel_levels = s[p..p + count].to_vec();
+                p += count;
             }
             assert_eq!(p, section_len);
             offset += section_len;
@@ -10234,6 +10281,28 @@ mod tests {
             result.settings_channel_buttons_visibility = s[p];
         }
         result
+    }
+
+    #[test]
+    fn channel_level_protocol_is_bounded_and_independent_of_scrubbing() {
+        let mut payload = 7_u64.to_le_bytes().to_vec();
+        assert!(parse_binary_command(&encode_command(100, &payload)).is_ok());
+        for (index, level, valid) in [(63, 121, true), (64, 0, false), (0, 122, false)] {
+            payload.truncate(8);
+            payload.extend([index, level]);
+            assert_eq!(
+                parse_binary_command(&encode_command(99, &payload)).is_ok(),
+                valid
+            );
+        }
+        let mut snapshot = sample_snapshot();
+        snapshot.playback.channel_levels = vec![0, 12, 121].into();
+        for id in [0, 5] {
+            snapshot.playback.scrub_id = id;
+            let decoded = decode_binary_snapshot_for_test(&encode_binary_snapshot(&snapshot, None));
+            assert_eq!(decoded.channel_levels, [0, 12, 121]);
+            assert_eq!(decoded.scrub.is_some(), id != 0);
+        }
     }
 
     #[test]

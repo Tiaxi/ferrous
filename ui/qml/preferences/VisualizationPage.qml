@@ -178,7 +178,7 @@ Preferences.PreferencesPage {
     Components.DialogComboBox {
         id: channelButtonsComboBox
         objectName: "channelButtonsComboBox"
-        Kirigami.FormData.label: I18n.i18nc("@label:listbox", "Mute and solo buttons:")
+        Kirigami.FormData.label: I18n.i18nc("@label:listbox", "Channel controls:")
         Layout.preferredWidth: root.comboWidth
         model: [
             I18n.i18nc("@item:inlistbox channel buttons", "Never"),

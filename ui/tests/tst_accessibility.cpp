@@ -4529,8 +4529,13 @@ void AccessibilityTest::checkLaneButtonsAreTabStopsThatRevealThemselves(QQuickWi
     QTRY_COMPARE((plates = itemsNamed(layer, QStringLiteral("plotLaneButtons"))).size(), 2);
     const QList<QQuickItem *> mutes = itemsNamed(layer, QStringLiteral("plotLaneMuteButton"));
     const QList<QQuickItem *> solos = itemsNamed(layer, QStringLiteral("plotLaneSoloButton"));
+    const auto volumes = itemsNamed(layer, QStringLiteral("plotLaneVolumeButton"));
+    auto *mixer = visibleItemNamed(window, QStringLiteral("channelMixerButton"));
     QCOMPARE(mutes.size(), 2);
     QCOMPARE(solos.size(), 2);
+    QCOMPARE(volumes.size(), 2);
+    QVERIFY(mixer);
+    QCOMPARE(accessibleText(volumes[0], QAccessible::Name), QStringLiteral("Volume of Left"));
     // Hidden until wanted, but in the scene: Tab reaches them.
     for (QQuickItem *plate : plates) {
         QVERIFY(plate->isVisible());
@@ -4543,7 +4548,7 @@ void AccessibilityTest::checkLaneButtonsAreTabStopsThatRevealThemselves(QQuickWi
     QCOMPARE(accessibleRole(mutes[0]), QAccessible::CheckBox);
     QCOMPARE(solos[0]->property("text").toString(), QStringLiteral("Solo Left"));
     QCOMPARE(mutes[1]->property("toolTipText").toString(), QStringLiteral("Mute Right"));
-    // Each lane's Mute and Solo, down the lanes, and then the mode switch,
+    // Each lane’s controls, down the lanes, and then the mixer and mode switch,
     // its one stop the chosen mode's button: from the plot's left to the
     // corner at its right (the switch came first, so Tab went from the far
     // right to the first lane's Mute at the far left).
@@ -4564,11 +4569,17 @@ void AccessibilityTest::checkLaneButtonsAreTabStopsThatRevealThemselves(QQuickWi
     QTRY_VERIFY(solos[0]->hasActiveFocus());
     QCOMPARE(plates[0]->opacity(), 1.0);
     QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(volumes[0]->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Tab);
     QTRY_VERIFY(mutes[1]->hasActiveFocus());
     QTRY_COMPARE(plates[0]->opacity(), 0.0);
     QTRY_COMPARE(plates[1]->opacity(), 1.0);
     QTest::keyClick(window, Qt::Key_Tab);
     QTRY_VERIFY(solos[1]->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(volumes[1]->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(mixer->hasActiveFocus());
     QTest::keyClick(window, Qt::Key_Tab);
     QTRY_VERIFY2(chosenModeButton->hasActiveFocus(),
                  qPrintable(QStringLiteral("Tab went to %1")
@@ -4577,7 +4588,7 @@ void AccessibilityTest::checkLaneButtonsAreTabStopsThatRevealThemselves(QQuickWi
     QTRY_COMPARE(plates[1]->opacity(), 0.0);
     // And back the same way.
     QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
-    QTRY_VERIFY(solos[1]->hasActiveFocus());
+    QTRY_VERIFY(mixer->hasActiveFocus());
     QTest::keyClick(window, Qt::Key_Tab);
     QTRY_VERIFY(chosenModeButton->hasActiveFocus());
     QTRY_COMPARE(plates[1]->opacity(), 0.0);
@@ -4587,11 +4598,15 @@ void AccessibilityTest::checkLaneButtonsAreTabStopsThatRevealThemselves(QQuickWi
     QQuickItem *reset = nullptr;
     QTRY_VERIFY((reset = visibleItemNamed(window, QStringLiteral("plotZoomResetButton"))) != nullptr);
     QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+    QTRY_VERIFY(mixer->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
     QTRY_VERIFY(reset->hasActiveFocus());
     QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
-    QTRY_VERIFY(solos[1]->hasActiveFocus());
+    QTRY_VERIFY(volumes[1]->hasActiveFocus());
     QTest::keyClick(window, Qt::Key_Tab);
     QTRY_VERIFY(reset->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(mixer->hasActiveFocus());
     QTest::keyClick(window, Qt::Key_Tab);
     QTRY_VERIFY(chosenModeButton->hasActiveFocus());
     QVERIFY(layer->setProperty("zoomLevel", 1.0));
@@ -4731,7 +4746,9 @@ void AccessibilityTest::checkLaneButtonsAreCheckableToggles(QQuickWindow *window
     QCOMPARE(inset, modeSwitch->property("padding").toReal());
     QCOMPARE(rectOf(mute).top() - plateRect.top(), inset);
     QCOMPARE(rectOf(firstSolo).left() - rectOf(mute).right(), inset);
-    QCOMPARE(plateRect.right() - rectOf(firstSolo).right(), inset);
+    auto *volume = itemsNamed(heads[0], QStringLiteral("plotLaneVolumeButton")).value(0);
+    QVERIFY(volume && rectOf(volume).left() >= rectOf(firstSolo).right());
+    QVERIFY(plateRect.contains(rectOf(volume)));
     QCOMPARE(plateRect.bottom() - rectOf(mute).bottom(), inset);
     QCOMPARE(plateRect.top(), rectOf(modeSwitch).top());
     const qreal plateInset = layer->property("plateInset").toReal();

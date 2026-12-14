@@ -178,6 +178,7 @@ pub(super) fn playback_snapshot_urgency(
         || previous.stop_after_current != next.stop_after_current
         || previous.muted_channels_mask != next.muted_channels_mask
         || previous.soloed_channels_mask != next.soloed_channels_mask
+        || previous.channel_levels != next.channel_levels
         || previous.duration != next.duration
         // The UI holds its playhead at a seek target until the engine is
         // done with that seek.
@@ -1734,13 +1735,16 @@ mod tests {
     }
 
     #[test]
-    fn channel_mutes_and_solos_reach_the_ui_while_paused() {
+    fn channel_controls_reach_the_ui_while_paused() {
         let paused = PlaybackSnapshot {
             state: PlaybackState::Paused,
             ..PlaybackSnapshot::default()
         };
-        for (muted_channels_mask, soloed_channels_mask) in [(1, 0), (0, 2)] {
+        for (muted_channels_mask, soloed_channels_mask, levels) in
+            [(1, 0, vec![]), (0, 2, vec![]), (0, 0, vec![12])]
+        {
             let changed = PlaybackSnapshot {
+                channel_levels: levels.into(),
                 muted_channels_mask,
                 soloed_channels_mask,
                 ..paused.clone()

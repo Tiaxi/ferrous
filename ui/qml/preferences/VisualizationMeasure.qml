@@ -122,7 +122,7 @@ Preferences.PageMeasure {
     }
 
     Preferences.MeasureRow {
-        Kirigami.FormData.label: I18n.i18nc("@label:listbox", "Mute and solo buttons:")
+        Kirigami.FormData.label: I18n.i18nc("@label:listbox", "Channel controls:")
         Layout.preferredWidth: root.comboWidth
         implicitHeight: comboBoxes.implicitHeight
     }

@@ -302,6 +302,9 @@ ApplicationWindow {
         property bool waveformComplete: false
         property bool waveformEndsEarly: false
         property var mutedChannels: []
+        property var channelLevels: []
+        function setChannelLevel(channel, attenuation) {}
+        function resetChannelLevels() {}
         property real dbRange: 132
         property int fftSize: 8192
         property int spectrogramViewMode: 0
@@ -2721,6 +2724,7 @@ ApplicationWindow {
         // whichever plot shows, in its colours.
         Viewers.PlotLayer {
             id: plotLayer
+            openMixerViewer: viewerController.openSpectrogramViewer
             // Over both plots while one comes in over the other.
             z: 2
             anchors.fill: parent
@@ -2779,6 +2783,7 @@ ApplicationWindow {
 
     Viewers.SpectrogramViewerShell {
         id: spectrogramViewerShell
+        mixer: plotLayer
         objectName: "spectrogramViewerShell"
         windowRoot: root
         uiPalette: root.uiPalette

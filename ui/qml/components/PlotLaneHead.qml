@@ -3,6 +3,7 @@
 import QtQuick 2.15
 import org.kde.kirigami 2.20 as Kirigami
 import FerrousUi 1.0
+import "../logic/ColorUtils.js" as ColorUtils
 import "." as Components
 import "../logic/ChannelLabels.js" as ChannelLabels
 
@@ -55,6 +56,19 @@ Item {
     // Left", not "Mute L", which a screen reader spelled out.
     readonly property string channelName: ChannelLabels.name(root.label)
     required property int channelIndex
+    property bool levelAvailable: false
+    property bool levelExpanded: false
+    property bool mixerActive: false
+    property int attenuation: 0
+    property string levelSource: ""
+    property bool menuOpen: false
+    property real levelRoom: 0
+    signal toggleLevel()
+    signal changeLevel(int attenuation)
+    signal openLevelMenu(Item anchor, point position)
+    readonly property bool levelFits: level.width >= level.minimumWidth
+    readonly property bool mixerLevelFits: root.levelRoom - root.baseWidth - root.platePadding >= level.minimumWidth
+    readonly property bool sliderShown: levelAvailable && levelExpanded && levelFits
     property bool muted: false
     property bool soloed: false
     // Never (0), on the pointer or keyboard focus (1), or always (2), as
@@ -89,6 +103,7 @@ Item {
     // The pane, which the buttons' tooltips keep inside.
     property Item toolTipBounds: null
     readonly property bool focusInside: muteButton.activeFocus || soloButton.activeFocus
+        || volumeButton.activeFocus || level.focusInside
     // Where the pointer is over the plot, in the head's parent's
     // coordinates, while `pointerKnown`: the label takes no hover of its
     // own, which would take it from the plot under it and its crosshair.
@@ -118,7 +133,7 @@ Item {
         return root.playheadX >= left - root.crossingMargin
             && root.playheadX <= left + labelPlate.glyphBackingRect.width + root.crossingMargin
     }
-    readonly property bool keepsWhole: root.muted || root.soloed || root.laneHovered
+    readonly property bool keepsWhole: root.sliderShown || root.muted || root.soloed || root.laneHovered
         || root.plateHovered || root.focusInside
     // The least of the plate's fill that keeps the label 4.5:1 over the
     // brightest the plot draws behind it: #ececec on the spectrogram's
@@ -162,7 +177,7 @@ Item {
     readonly property bool buttonsRevealed: root.buttonsVisibility === 2
         || (root.buttonsVisibility === 1
             && ((!root.buttonsWithControls && (root.laneHovered || buttonsHover.hovered))
-                || root.focusInside || root.muted || root.soloed))
+                || root.focusInside || root.muted || root.soloed || root.sliderShown || root.menuOpen))
     // Whether the buttons' plate shows, by either way.
     readonly property bool buttonsShown: root.buttonsRevealed || root.buttonsWithControls
     // The buttons' size: compact, the small label's line and 5 px, 20 px
@@ -186,7 +201,7 @@ Item {
     // The plate's, around and between its buttons, as on the mode switch,
     // so that a button's focus ring, 3 px out from it, keeps 1 px of the
     // plate outside it and clears the divider.
-    readonly property int platePadding: 4
+    readonly property int platePadding: root.levelAvailable && root.laneRoom < root.buttonSize + 10 ? 2 : 4
     // The label's chip: the widest label and the room beside it, and at
     // least a button's width, so a letter's chip is never taller than it
     // is wide.
@@ -199,7 +214,11 @@ Item {
     property real labelX: root.labelY
     // The label's cell, up to the divider: the chip with the room around it.
     readonly property real cellWidth: 2 * root.labelX + root.labelWidth
-    readonly property real plateWidth: root.cellWidth + 1 + 3 * root.platePadding + 2 * root.buttonSize
+    readonly property real baseWidth: root.cellWidth + 1 + 3 * root.platePadding + 2 * root.buttonSize
+    readonly property real collapsedWidth: root.baseWidth
+        + (root.levelAvailable && !root.mixerActive ? root.buttonSize + root.platePadding : 0)
+    readonly property real plateWidth: root.collapsedWidth
+        + (root.sliderShown ? level.width + root.platePadding : 0)
     // The sizes from the font and the pane alone, at once, rather than as
     // the plate's row is laid out, for the plot's overlays to keep clear.
     implicitWidth: buttons.visible ? root.plateWidth : root.cellWidth
@@ -296,6 +315,25 @@ Item {
         glyphBacked: root.glyphCrossed
     }
 
+    // A shortened level bar on the label remains visible after collapsing.
+    Rectangle {
+        visible: root.levelAvailable && root.attenuation > 0 && !root.sliderShown
+        x: labelPlate.x + 3
+        y: labelPlate.y + labelPlate.height - 3
+        width: labelPlate.width - 6
+        height: 2
+        radius: 1
+        color: ColorUtils.withAlpha(root.plotColors.plotText, 0.35)
+        opacity: labelPlate.opacity
+        z: 2
+        Rectangle {
+            height: parent.height
+            width: parent.width * (1 - root.attenuation / 121)
+            color: root.plotColors.plotText
+            radius: 1
+        }
+    }
+
     Components.PlotPlate {
         id: buttons
         objectName: "plotLaneButtons"
@@ -389,6 +427,57 @@ Item {
             onToggled: soloButton.checked = Qt.binding(function() { return root.soloed })
             Accessible.onPressAction: root.toggleSolo()
             onClicked: root.toggleSolo()
+        }
+
+        Components.PlotToolButton {
+            id: volumeButton
+            objectName: "plotLaneVolumeButton"
+            visible: root.levelAvailable && !root.mixerActive
+            plate: buttons
+            quietAtRest: true
+            plotColors: root.plotColors
+            uiPalette: root.uiPalette
+            implicitWidth: root.buttonSize
+            implicitHeight: root.buttonSize
+            icon.source: Qt.resolvedUrl("../assets/volume.svg")
+            icon.width: Math.min(root.uiPalette.toolIconSize, root.buttonSize - 4)
+            icon.height: Math.min(root.uiPalette.toolIconSize, root.buttonSize - 4)
+            text: I18n.i18nc("@action:button %1 is a channel", "Volume of %1", root.channelName)
+            toolTipText: I18n.i18nc("@info:tooltip channel volume", "%1 (%2)", text, level.levelText)
+            toolTipBounds: root.toolTipBounds
+            checkable: true
+            checked: root.sliderShown
+            onToggled: checked = Qt.binding(() => root.sliderShown)
+            onClicked: root.toggleLevel()
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                onClicked: mouse => root.openLevelMenu(volumeButton, Qt.point(mouse.x, mouse.y))
+            }
+        }
+
+        Components.ChannelLevel {
+            id: level
+            visible: root.sliderShown
+            width: Math.max(0, Math.min(root.uiPalette.scaledSize(180),
+                root.levelRoom - root.collapsedWidth - root.platePadding))
+            height: root.buttonSize
+            plotColors: root.plotColors
+            uiPalette: root.uiPalette
+            channelName: root.channelName
+            pointSize: root.glyphPointSize
+            attenuation: root.attenuation
+            levelSource: root.levelSource
+            onAdjusted: attenuation => root.changeLevel(attenuation)
+            onDismissed: {
+                soloButton.forceActiveFocus(Qt.TabFocusReason)
+                root.toggleLevel()
+            }
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                onClicked: mouse => root.openLevelMenu(level, Qt.point(mouse.x, mouse.y))
+            }
         }
     }
 }
