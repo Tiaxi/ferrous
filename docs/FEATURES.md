@@ -350,10 +350,19 @@ enable **Include videos in folder scans** in
 **Configure Ferrous → Library**. This is off by default. You can always
 add individual videos and playlists that name them.
 
-For multichannel MOGG recordings, choose **Per channel** to inspect, mute or
-solo each channel before mixing. Eight-channel Vorbis uses the 7.1 speaker
-layout. With more than eight channels (up to 64), Ferrous numbers the lanes
-in decoded order and mixes every channel equally into both stereo speakers by default.
+For MOGG recordings with more than two channels, Ferrous defaults to
+**Independent Channels**. It numbers the lanes in decoded order and mixes
+each channel equally into both stereo speakers. Choose **Per channel** to
+inspect, mute, solo or adjust the level of each stem. For recordings with
+three to eight channels, the Vorbis decoder can reorder channels for
+speaker playback. If you have a stem list in file order, use **Solo** to
+check which instrument each lane contains.
+
+For a surround recording, choose **Automatic** under **MOGG Channel Layout**
+in the **Playback** menu or right-click the format in the status bar.
+Ferrous uses the decoder’s speaker positions when available. Without positions,
+the lanes stay numbered and the mix stays equal. The choice lasts through
+seeks and Repeat-One. A different recording starts with independent channels.
 
 The [Flatpak](INSTALL.md#flatpak) includes its own codecs. The Fedora RPM
 recommends `gstreamer1-plugin-libav` for Monkey’s Audio, WMA, AC-3 and DTS.

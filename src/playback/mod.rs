@@ -101,7 +101,34 @@ pub struct ChannelLevelChange {
 /// One step below -60 dB is silence.
 pub const CHANNEL_SILENCE: u8 = 121;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MoggChannelMode {
+    #[default]
+    Independent,
+    Automatic,
+}
+
 impl PlaybackSnapshot {
+    #[cfg(feature = "gst")]
+    fn mogg_layout(&self) -> Option<MoggChannelMode> {
+        self.current
+            .as_deref()
+            .filter(|path| crate::mogg::is_mogg(path))
+            .map(|_| self.mogg_mode)
+    }
+
+    fn set_mogg_mode(&mut self, token: u64, mode: MoggChannelMode) -> bool {
+        if token == 0
+            || token != self.track_token
+            || !self.current.as_deref().is_some_and(crate::mogg::is_mogg)
+            || self.mogg_mode == mode
+        {
+            return false;
+        }
+        self.mogg_mode = mode;
+        true
+    }
+
     fn adjust_levels(&mut self, edit: ChannelLevelChange) -> bool {
         if edit.track_token == 0 || edit.track_token != self.track_token {
             return false;
@@ -128,6 +155,7 @@ impl PlaybackSnapshot {
         if matches!(kind, TrackChangeKind::Manual | TrackChangeKind::AudioTrack)
             || self.current_queue_index != Some(index)
         {
+            self.mogg_mode = MoggChannelMode::default();
             self.channel_levels = Arc::default();
         }
     }
@@ -173,6 +201,7 @@ pub struct PlaybackSnapshot {
     pub soloed_channels_mask: u64,
     /// Per-source attenuation in half-dB steps. Missing entries are unity.
     pub channel_levels: Arc<[u8]>,
+    pub mogg_mode: MoggChannelMode,
     /// `track_token` of the `TrackChanged` event that made `current`
     /// current, or 0 before any. It changes on every track change, also
     /// when the same file plays again.
@@ -354,6 +383,10 @@ pub enum PlaybackCommand {
     /// Mute or unmute a channel.
     ToggleChannelMute(u8),
     ChannelLevels(ChannelLevelChange),
+    SetMoggMode {
+        track_token: u64,
+        mode: MoggChannelMode,
+    },
     /// Add a channel to the soloed channels, or remove it.
     SoloChannel(u8),
     Poll,

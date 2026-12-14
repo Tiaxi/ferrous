@@ -179,6 +179,7 @@ pub(super) fn playback_snapshot_urgency(
         || previous.muted_channels_mask != next.muted_channels_mask
         || previous.soloed_channels_mask != next.soloed_channels_mask
         || previous.channel_levels != next.channel_levels
+        || previous.mogg_mode != next.mogg_mode
         || previous.duration != next.duration
         // The UI holds its playhead at a seek target until the engine is
         // done with that seek.

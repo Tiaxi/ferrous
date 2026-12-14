@@ -273,6 +273,7 @@ enum CommandId : quint16 {
     CmdEndScrub = 98,  // ID only
     CmdSetChannelLevel = 99, // u64 track token, u8 channel, u8 attenuation in half-dB steps
     CmdResetChannelLevels = 100, // u64 track token
+    CmdSetMoggMode = 101, // u64 track token, u8 automatic
 };
 
 enum PlaylistSaveResult : quint8 {
@@ -416,6 +417,7 @@ struct DecodedPlayback {
     quint64 mutedChannelsMask{0};
     quint64 soloedChannelsMask{0};
     QList<int> channelLevels;
+    bool automaticMoggLayout{false};
     // Changes on every track change, also when the same file plays again.
     quint64 trackToken{0};
     // Serial of the last seek the engine is done with, and of the last one
@@ -975,6 +977,7 @@ QByteArray encodeCommandI32(quint16 cmdId, qint32 value);
 QByteArray encodeCommandU32(quint16 cmdId, quint32 value);
 QByteArray encodeCommandU64(quint16 cmdId, quint64 value);
 inline constexpr int ChannelSilence = 121; // below -60 dB
+QByteArray encodeMoggMode(quint64 token, bool automatic);
 QByteArray encodeChannelLevel(quint64 token, quint8 channel, quint8 level);
 QByteArray encodeCommandSelectAudioTrack(quint64 token, quint32 number);
 QByteArray encodeCommandStopAfterCurrent(quint64 playSerial, bool enabled);

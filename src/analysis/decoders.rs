@@ -2183,7 +2183,9 @@ mod tests {
             assert_eq!(metadata.channels, Some(channels as u8));
             assert_eq!(metadata.format_label, "Vorbis");
             let labels = crate::analysis::probe_source_channel_labels(&path);
-            if channels == 8 {
+            if channels == 6 {
+                assert_eq!(labels, ["L", "R", "C", "LFE", "RL", "RR"]);
+            } else if channels == 8 {
                 assert_eq!(labels, ["L", "R", "C", "LFE", "RL", "RR", "SL", "SR"]);
             } else {
                 assert!(labels.iter().all(String::is_empty), "{labels:?}");

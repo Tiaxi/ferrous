@@ -22,7 +22,8 @@ pub(crate) const TONES: &[(&str, &[u8])] = &[
 /// Channel frequencies in decoded order. Each falls to a quarter of its
 /// amplitude halfway through the recording.
 pub(crate) const MOGG_HZ: [f64; 10] = [200., 300., 400., 80., 500., 600., 700., 800., 900., 1000.];
-pub(crate) const MOGG: [(usize, &[u8]); 2] = [
+pub(crate) const MOGG: [(usize, &[u8]); 3] = [
+    (6, include_bytes!("analysis/fixtures/channels-6.mogg")),
     (8, include_bytes!("analysis/fixtures/channels-8.mogg")),
     (10, include_bytes!("analysis/fixtures/channels-10.mogg")),
 ];

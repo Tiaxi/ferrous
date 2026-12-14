@@ -135,6 +135,8 @@ class BridgeClient : public QObject {
     Q_PROPERTY(QString currentTrackChannelLayoutText READ currentTrackChannelLayoutText NOTIFY trackMetadataChanged)
     Q_PROPERTY(QString currentTrackChannelLayoutIconKey READ currentTrackChannelLayoutIconKey NOTIFY trackMetadataChanged)
     Q_PROPERTY(int currentTrackChannels READ currentTrackChannels NOTIFY trackMetadataChanged)
+    Q_PROPERTY(bool moggLayoutAvailable READ moggLayoutAvailable NOTIFY trackMetadataChanged)
+    Q_PROPERTY(bool automaticMoggLayout READ automaticMoggLayout NOTIFY trackMetadataChanged)
     Q_PROPERTY(QStringList currentTrackChannelLabels READ currentTrackChannelLabels NOTIFY trackMetadataChanged)
     // The keys of the library tree rows that hold the current track,
     // outermost first, as the backend groups the tree; empty when the
@@ -403,6 +405,9 @@ public:
     QString currentTrackChannelLayoutText() const;
     QString currentTrackChannelLayoutIconKey() const;
     int currentTrackChannels() const;
+    bool moggLayoutAvailable() const;
+    bool automaticMoggLayout() const { return m_automaticMoggLayout; }
+    Q_INVOKABLE void setAutomaticMoggLayout(bool automatic);
     QStringList currentTrackChannelLabels() const;
     QStringList currentTrackTreeKeys() const;
     QString currentTrackLibraryPath() const;
@@ -1281,6 +1286,7 @@ private:
     QString m_currentTrackFormatLabel;
     int m_currentTrackChannels{0};
     QStringList m_currentTrackChannelLabels;
+    bool m_automaticMoggLayout{false};
     QStringList m_currentTrackTreeKeys;
     QString m_currentTrackLibraryPath;
     int m_currentTrackSampleRateHz{0};

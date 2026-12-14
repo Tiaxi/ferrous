@@ -148,15 +148,15 @@ mac tone.wav tag-tone.ape -c2000
 
 ## Multichannel Ogg Vorbis
 
-`channels-8.mogg` and `channels-10.mogg` are standalone Ogg Vorbis streams.
+`channels-6.mogg`, `channels-8.mogg` and `channels-10.mogg` are standalone Ogg Vorbis streams.
 Each channel has a distinct tone. At 0.6 seconds every tone drops to a
 quarter of its amplitude so a seek can be checked against the signal.
-The eight-channel file uses the 7.1 layout (80 Hz in the LFE channel).
-The ten-channel file has no speaker positions. Generate both with Bash
+The six- and eight-channel files use 5.1 and 7.1 layouts (80 Hz in the LFE channel).
+The ten-channel file has no speaker positions. Generate all three with Bash
 and FFmpeg with libvorbis in this directory.
 
 ```bash
-for n in 8 10; do
+for n in 6 8 10; do
   tones=()
   for hz in 200 300 400 80 500 600 700 800 900 1000; do
     tones+=("0.15*sin(2*PI*$hz*t)*if(lt(t,0.6),1,0.25)")
