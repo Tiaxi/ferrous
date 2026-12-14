@@ -1759,13 +1759,17 @@ impl GstPlaybackRuntime {
             // The run no longer plays once it has prerolled.
             self.output_rise = OutputRise::Silenced;
         }
+        // Only a new run started for a seek must still preroll on
+        // deadline. Pause cancels the wait for Play after a scrub.
+        if self.restart != Some(RunRestart::Prerolling) {
+            self.playing_state_requested_at = None;
+        }
         if self.restarting() {
             // The restarted run stays in Paused until its seek has landed.
             self.snapshot.state = PlaybackState::Paused;
             self.emit_snapshot();
             return;
         }
-        self.playing_state_requested_at = None;
         if self.set_pipeline_state(gst::State::Paused).is_ok() {
             self.snapshot.state = PlaybackState::Paused;
             // Where playback paused, rather than where it was last polled.
@@ -8257,10 +8261,15 @@ mod engine_tests {
         });
         r.scrub_command(ScrubCommand::End { id: 1 });
         r.play();
-        // The cue cannot be issued until this run prerolls.
+        // The park cue is waiting for preroll. Only time it while the
+        // listener is still asking to play.
+        r.pause();
         r.playing_state_timeout = Duration::ZERO;
+        let paused_deadline = r.stuck_state_change_due();
+        r.play();
         let reported = r.check_stuck_state_change();
         hold.release();
+        assert!(paused_deadline.is_none());
         assert!(reported);
         assert_eq!(r.snapshot.state, PlaybackState::Stopped);
     }
