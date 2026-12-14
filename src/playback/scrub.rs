@@ -18,12 +18,13 @@ use parking_lot::Mutex;
 use super::{channel_mix::ChannelMix, volume_level_to_gain, FileStamp};
 use crate::analysis::scrub_pcm::Samples;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Controls {
     pub rate: f64,
     pub volume: f32,
     pub gain: Option<f64>,
     pub mix: ChannelMix,
+    pub levels: Arc<[u8]>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -92,18 +93,20 @@ impl Session {
 /// All distances are fractional source frames. Integrate the magnitude
 /// before combining reports, even for a reversal within a single block.
 struct Head {
+    levels: crate::playback::channel_mix::LevelRamp,
     position: f64,
     travel: f64,
     rate: f64,
 }
 
 impl Head {
-    fn render(&mut self, pcm: &Samples, settings: Controls, samples: &mut [f32]) {
+    fn render(&mut self, pcm: &Samples, settings: &Controls, samples: &mut [f32]) {
         // No audio or source travel until the current gain is known.
         let Some(gain) = settings.gain else {
             samples.fill(0.0);
             return;
         };
+        self.levels.prepare(&settings.levels, pcm.rate);
         let silent = settings
             .mix
             .silenced(u32::try_from(pcm.channels).expect("at most 64 lanes"));
@@ -122,7 +125,13 @@ impl Head {
                 #[allow(clippy::cast_possible_truncation)]
                 let level = (gain * (distance * 50.0).min(1.0)) as f32;
                 for (i, sample) in frame.iter_mut().enumerate() {
-                    *sample *= if silent & (1 << i) == 0 { level } else { 0.0 };
+                    #[allow(clippy::cast_possible_truncation)]
+                    let channel_gain = self.levels.next_gain(i) as f32;
+                    *sample *= if silent & (1 << i) == 0 {
+                        level * channel_gain
+                    } else {
+                        0.0
+                    };
                 }
             } else {
                 frame.fill(0.0);
@@ -265,6 +274,7 @@ fn run(
     );
     let initial = *progress.lock();
     let mut head = Head {
+        levels: crate::playback::channel_mix::LevelRamp::default(),
         position: initial.position.as_secs_f64() * f64::from(pcm.rate),
         rate: 0.0,
         travel: 0.0,
@@ -328,8 +338,8 @@ fn run(
         if !stop.is_empty() {
             return Ok(());
         }
-        let settings = *controls.lock();
-        head.render(&pcm, settings, &mut samples);
+        let settings = controls.lock().clone();
+        head.render(&pcm, &settings, &mut samples);
         let start = timestamp(written);
         written += frames as u64;
         let end = timestamp(written);
@@ -371,19 +381,21 @@ mod tests {
             volume: 0.5,
             gain: None,
             mix: ChannelMix::default(),
+            levels: Arc::default(),
         };
         settings.mix.toggle_mute(1);
         let mut head = Head {
+            levels: crate::playback::channel_mix::LevelRamp::default(),
             position: 12000.0,
             travel: 0.0,
             rate: -0.5,
         };
         let mut block = [1.0; 480];
-        head.render(&pcm, settings, &mut block);
+        head.render(&pcm, &settings, &mut block);
         assert!(block.iter().all(|s| s.abs() < f32::EPSILON));
         assert!(head.travel.abs() < f64::EPSILON);
         settings.gain = Some(2.0);
-        head.render(&pcm, settings, &mut block);
+        head.render(&pcm, &settings, &mut block);
         push_block(
             &stream.input,
             &block,
@@ -438,14 +450,16 @@ mod tests {
                 volume: 1.0,
                 gain: Some(1.0),
                 mix: ChannelMix::default(),
+                levels: Arc::default(),
             };
             let mut head = Head {
+                levels: crate::playback::channel_mix::LevelRamp::default(),
                 position: 16384.0 - 1000.0 * rate,
                 travel: 0.0,
                 rate,
             };
             let mut block = [0.0; 2000];
-            head.render(&pcm, settings, &mut block);
+            head.render(&pcm, &settings, &mut block);
             let mut noise = 0.0;
             let mut power = 0.0;
             for (i, sample) in (0..2000).zip(block) {
@@ -477,36 +491,38 @@ mod tests {
             volume: 1.0,
             gain: Some(1.0),
             mix: ChannelMix::default(),
+            levels: Arc::from([0, 40]),
         };
         let mut head = Head {
+            levels: crate::playback::channel_mix::LevelRamp::default(),
             position: 16380.0,
             travel: 0.0,
             rate: 0.2,
         };
         let mut out = [0.0; 80];
-        head.render(&pcm, settings, &mut out);
+        head.render(&pcm, &settings, &mut out);
         for (i, pair) in (0_u16..).zip(out.chunks_exact(2)) {
             let expected = f32::from(i) * 0.2 - 4.0;
             assert!((pair[0] * 32768.0 - expected).abs() < 0.001);
-            assert!((pair[0] + pair[1]).abs() < 0.00001);
+            assert!((pair[0] * 0.1 + pair[1]).abs() < 1e-7);
         }
         assert!((head.travel - 8.0).abs() < 1e-6);
         head.rate = -0.2;
         settings.rate = -0.2;
         settings.mix.toggle_solo(0);
         let mut reverse = [0.0; 80];
-        head.render(&pcm, settings, &mut reverse);
+        head.render(&pcm, &settings, &mut reverse);
         for (a, b) in out.chunks_exact(2).rev().zip(reverse.chunks_exact(2)) {
             assert!((a[0] - b[0]).abs() < 1e-7);
             assert!(b[1].abs() < f32::EPSILON);
         }
         assert!((head.travel - 16.0).abs() < 1e-6);
         settings.rate = 0.0;
-        head.render(&pcm, settings, &mut reverse);
+        head.render(&pcm, &settings, &mut reverse);
         assert!(head.rate < 0.0 && head.rate > -0.2);
-        head.render(&pcm, settings, &mut [0.0; 2048]);
+        head.render(&pcm, &settings, &mut [0.0; 2048]);
         let parked = head.travel;
-        head.render(&pcm, settings, &mut reverse);
+        head.render(&pcm, &settings, &mut reverse);
         assert!(reverse.iter().all(|sample| sample.abs() < f32::EPSILON));
         assert!((head.travel - parked).abs() < f64::EPSILON);
     }

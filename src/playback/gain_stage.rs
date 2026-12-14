@@ -30,6 +30,7 @@ use gstreamer::prelude::*;
 use gstreamer_audio as gst_audio;
 
 use super::replay_gain::{gain_for, AppliedGain, GainTags, ReplayGainSettings, TrackPick};
+use super::{channel_mix::LevelRamp, PlaybackSnapshot};
 
 /// What the stage applies, for the engine to report.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,12 +53,19 @@ struct StageState {
     pick: TrackPick,
     /// How the tracks the pipeline was given and whose streams have not
     /// reached the stage came to play, in the order they play.
-    pending_picks: VecDeque<TrackPick>,
+    pending_picks: VecDeque<(TrackPick, bool)>,
+    // The output may be ahead of the engine by one or more gapless starts.
+    // Count the same plays as advance_track_token, anchored at each new run.
+    output_token: u64,
+    // All passes of a repeated entry share its adjustments, including a
+    // last edit just as the output starts the next pass.
+    first_pass: u64,
+    levels: Arc<[u8]>,
     /// The next stream is the first of a new run.
     run_starting: bool,
     output: StageOutput,
     /// The format of the current stream's samples, from its caps.
-    format: Option<gst_audio::AudioFormatInfo>,
+    format: Option<gst_audio::AudioInfo>,
     /// The factor the samples are multiplied by, or `None` to leave the
     /// buffers untouched, as when `ReplayGain` is off.
     scale: Option<f64>,
@@ -78,6 +86,9 @@ impl GainStage {
                 tags: GainTags::default(),
                 pick: TrackPick::default(),
                 pending_picks: VecDeque::new(),
+                output_token: 0,
+                first_pass: 0,
+                levels: Arc::default(),
                 run_starting: false,
                 output: StageOutput {
                     group: None,
@@ -99,10 +110,13 @@ impl GainStage {
     /// A new pipeline run starts with a track that came to play by `pick`.
     /// The tracks given to the previous run, whose streams will not reach
     /// the stage, are forgotten. Call it before the run starts.
-    pub(super) fn start_run(&self, pick: TrackPick) {
+    pub(super) fn start_run(&self, pick: TrackPick, snapshot: &PlaybackSnapshot) {
         if let Ok(mut state) = self.state.lock() {
             state.pending_picks.clear();
-            state.pending_picks.push_back(pick);
+            state.pending_picks.push_back((pick, true));
+            state.output_token = snapshot.track_token;
+            state.first_pass = snapshot.track_token;
+            state.levels = Arc::clone(&snapshot.channel_levels);
             state.run_starting = true;
         }
     }
@@ -110,9 +124,17 @@ impl GainStage {
     /// The pipeline is given a successor that came to play by `pick`, after
     /// the tracks it was given before. Call it before the pipeline can
     /// start the successor's stream.
-    pub(super) fn hand_over(&self, pick: TrackPick) {
+    pub(super) fn hand_over(&self, pick: TrackPick, repeats_current: bool) {
         if let Ok(mut state) = self.state.lock() {
-            state.pending_picks.push_back(pick);
+            state.pending_picks.push_back((pick, repeats_current));
+        }
+    }
+
+    pub(super) fn set_levels(&self, snapshot: &PlaybackSnapshot) {
+        if let Ok(mut state) = self.state.lock() {
+            if (state.first_pass..=state.output_token).contains(&snapshot.track_token) {
+                state.levels = Arc::clone(&snapshot.channel_levels);
+            }
         }
     }
 
@@ -149,7 +171,14 @@ impl GainStage {
             // run can give its first stream the group of the previous run's.
             let new_run = std::mem::take(&mut state.run_starting);
             if new_run || group.is_none() || group != state.output.group {
-                if let Some(pick) = state.pending_picks.pop_front() {
+                if let Some((pick, repeats_current)) = state.pending_picks.pop_front() {
+                    if !new_run {
+                        state.output_token += 1;
+                    }
+                    if !repeats_current {
+                        state.first_pass = state.output_token;
+                        state.levels = Arc::default();
+                    }
                     state.pick = pick;
                 }
             }
@@ -167,26 +196,54 @@ impl GainStage {
     }
 
     fn caps_arrived(&self, caps: &gst::CapsRef) {
-        let format = gst_audio::AudioInfo::from_caps(caps)
-            .ok()
-            .map(|info| info.format_info());
+        let format = gst_audio::AudioInfo::from_caps(caps).ok();
         if let Ok(mut state) = self.state.lock() {
             state.format = format;
         }
     }
 
-    /// The gain to multiply a buffer of the current stream by, and the
-    /// format of its samples, or `None` to leave it as it is.
-    fn gain_for_buffer(&self) -> Option<(f64, gst_audio::AudioFormatInfo)> {
-        let mut state = self.state.lock().ok()?;
-        state.output.playing = true;
-        Some((state.scale?, state.format?))
+    fn apply(&self, ramp: &mut LevelRamp, buffer: &mut gst::Buffer) {
+        let (scale, format, channels, rate, levels) = {
+            let Ok(mut state) = self.state.lock() else {
+                return;
+            };
+            state.output.playing = true;
+            let Some(format) = &state.format else { return };
+            (
+                state.scale,
+                format.format_info(),
+                format.channels() as usize,
+                format.rate(),
+                Arc::clone(&state.levels),
+            )
+        };
+        ramp.prepare(&levels, rate);
+        let per_channel = ramp.active();
+        if scale.is_none() && !per_channel {
+            return;
+        }
+        let gain = scale.unwrap_or(1.0);
+        if let Ok(mut map) = buffer.make_mut().map_writable() {
+            let data = map.as_mut_slice();
+            if per_channel {
+                let mut channel = 0;
+                scale_with(data, format, || {
+                    let factor = gain * ramp.next_gain(channel);
+                    channel = (channel + 1) % channels;
+                    factor
+                });
+            } else {
+                scale_samples(data, format, gain);
+            }
+        }
     }
 
     /// Apply the gain to the audio that passes `pad`, an output pad of an
     /// element whose output is raw audio.
     pub(super) fn install(self: &Arc<Self>, pad: &gst::Pad) {
         let stage = Arc::downgrade(self);
+        // Only this pad's serialized events and audio use the ramp.
+        let ramp = parking_lot::Mutex::new(LevelRamp::default());
         pad.add_probe(
             gst::PadProbeType::BUFFER
                 | gst::PadProbeType::BUFFER_LIST
@@ -199,6 +256,7 @@ impl GainStage {
                     Some(gst::PadProbeData::Event(event)) => match event.view() {
                         gst::EventView::StreamStart(start) => {
                             stage.stream_started(start.group_id());
+                            *ramp.lock() = LevelRamp::default();
                         }
                         gst::EventView::Tag(tag) => {
                             stage.tags_arrived(GainTags::from_tag_list(tag.tag()));
@@ -207,17 +265,13 @@ impl GainStage {
                         _ => {}
                     },
                     Some(gst::PadProbeData::Buffer(buffer)) => {
-                        if let Some((gain, format)) = stage.gain_for_buffer() {
-                            scale_buffer(buffer.make_mut(), format, gain);
-                        }
+                        stage.apply(&mut ramp.lock(), buffer);
                     }
                     Some(gst::PadProbeData::BufferList(list)) => {
-                        if let Some((gain, format)) = stage.gain_for_buffer() {
-                            list.make_mut().foreach_mut(|mut buffer, _| {
-                                scale_buffer(buffer.make_mut(), format, gain);
-                                std::ops::ControlFlow::Continue(Some(buffer))
-                            });
-                        }
+                        list.make_mut().foreach_mut(|mut buffer, _| {
+                            stage.apply(&mut ramp.lock(), &mut buffer);
+                            std::ops::ControlFlow::Continue(Some(buffer))
+                        });
                     }
                     _ => {}
                 }
@@ -227,25 +281,23 @@ impl GainStage {
     }
 }
 
-fn scale_buffer(buffer: &mut gst::BufferRef, format: gst_audio::AudioFormatInfo, gain: f64) {
-    if let Ok(mut map) = buffer.map_writable() {
-        scale_samples(map.as_mut_slice(), format, gain);
-    }
-}
-
 /// Multiply the samples in `data`, of `format`, by `gain`. Every sample
 /// takes the same gain, so the channels' layout does not matter. Integer
 /// samples are rounded and saturate at full scale; float samples are not
 /// limited.
 pub(super) fn scale_samples(data: &mut [u8], format: gst_audio::AudioFormatInfo, gain: f64) {
+    scale_with(data, format, || gain);
+}
+
+fn scale_with(data: &mut [u8], format: gst_audio::AudioFormatInfo, mut gain: impl FnMut() -> f64) {
     let big_endian = format.endianness() == gst_audio::AudioEndianness::BigEndian;
     let width = usize::try_from(format.width() / 8).unwrap_or(0);
     if format.is_float() {
         match width {
             4 => {
-                #[allow(clippy::cast_possible_truncation)]
-                let gain = gain as f32;
                 for sample in data.chunks_exact_mut(4) {
+                    #[allow(clippy::cast_possible_truncation)]
+                    let gain = gain() as f32;
                     let bytes: [u8; 4] = sample.try_into().unwrap_or_default();
                     let value = if big_endian {
                         f32::from_be_bytes(bytes)
@@ -266,7 +318,7 @@ pub(super) fn scale_samples(data: &mut [u8], format: gst_audio::AudioFormatInfo,
                         f64::from_be_bytes(bytes)
                     } else {
                         f64::from_le_bytes(bytes)
-                    } * gain;
+                    } * gain();
                     sample.copy_from_slice(&if big_endian {
                         value.to_be_bytes()
                     } else {
@@ -311,7 +363,7 @@ pub(super) fn scale_samples(data: &mut [u8], format: gst_audio::AudioFormatInfo,
             raw
         };
         #[allow(clippy::cast_precision_loss)]
-        let scaled = (value as f64 * gain).round().clamp(lowest, highest);
+        let scaled = (value as f64 * gain()).round().clamp(lowest, highest);
         // In the sample's range, which the clamp keeps it in.
         #[allow(clippy::cast_possible_truncation)]
         let scaled = scaled as i64;
@@ -373,7 +425,7 @@ mod tests {
     #[test]
     fn a_handed_over_pick_waits_for_the_next_stream_to_start() {
         let stage = auto_stage();
-        stage.start_run(TrackPick::Other);
+        stage.start_run(TrackPick::Other, &PlaybackSnapshot::default());
         let first = gst::GroupId::next();
         start_stream(&stage, first);
         assert_eq!(chosen(&stage), Some(GainChoice::Album));
@@ -382,7 +434,7 @@ mod tests {
 
         // The successor's pick changes nothing while the stream plays, nor
         // when a seek or a chained stream of the file starts it again.
-        stage.hand_over(TrackPick::Shuffle);
+        stage.hand_over(TrackPick::Shuffle, false);
         stage.tags_arrived(album_and_track_tags());
         assert_eq!(chosen(&stage), Some(GainChoice::Album));
         start_stream(&stage, first);
@@ -394,7 +446,7 @@ mod tests {
         assert_eq!(stage.output().applied.unwrap().source, GainSource::Track);
 
         // Repeat-One hands the same pick over for each pass.
-        stage.hand_over(TrackPick::Shuffle);
+        stage.hand_over(TrackPick::Shuffle, false);
         start_stream(&stage, gst::GroupId::next());
         assert_eq!(chosen(&stage), Some(GainChoice::Track));
         // A stream that the engine handed nothing over for keeps the pick.
@@ -407,9 +459,9 @@ mod tests {
         let stage = auto_stage();
         // A short track hands over its successors before its own stream
         // reaches the stage.
-        stage.start_run(TrackPick::Shuffle);
-        stage.hand_over(TrackPick::Other);
-        stage.hand_over(TrackPick::Shuffle);
+        stage.start_run(TrackPick::Shuffle, &PlaybackSnapshot::default());
+        stage.hand_over(TrackPick::Other, false);
+        stage.hand_over(TrackPick::Shuffle, false);
         let mut choices = Vec::new();
         for _ in 0..3 {
             start_stream(&stage, gst::GroupId::next());
@@ -428,16 +480,16 @@ mod tests {
     #[test]
     fn a_new_run_forgets_the_successors_of_the_previous_one() {
         let stage = auto_stage();
-        stage.start_run(TrackPick::Other);
+        stage.start_run(TrackPick::Other, &PlaybackSnapshot::default());
         start_stream(&stage, gst::GroupId::next());
         // A shuffle pick is handed over, and its stream may even start at
         // the output, before a change drops it and the engine restarts the
         // current track.
-        stage.hand_over(TrackPick::Shuffle);
-        stage.hand_over(TrackPick::Shuffle);
+        stage.hand_over(TrackPick::Shuffle, false);
+        stage.hand_over(TrackPick::Shuffle, false);
         start_stream(&stage, gst::GroupId::next());
         assert_eq!(chosen(&stage), Some(GainChoice::Track));
-        stage.start_run(TrackPick::Other);
+        stage.start_run(TrackPick::Other, &PlaybackSnapshot::default());
         start_stream(&stage, gst::GroupId::next());
         assert_eq!(chosen(&stage), Some(GainChoice::Album));
         start_stream(&stage, gst::GroupId::next());
@@ -453,15 +505,15 @@ mod tests {
         // playbin3 can give the first stream of a run started after a stop
         // the group of the previous run's stream.
         let stage = auto_stage();
-        stage.start_run(TrackPick::Other);
+        stage.start_run(TrackPick::Other, &PlaybackSnapshot::default());
         let group = gst::GroupId::next();
         start_stream(&stage, group);
         assert_eq!(chosen(&stage), Some(GainChoice::Album));
-        stage.start_run(TrackPick::Shuffle);
+        stage.start_run(TrackPick::Shuffle, &PlaybackSnapshot::default());
         start_stream(&stage, group);
         assert_eq!(chosen(&stage), Some(GainChoice::Track));
         // Within the run, the group again is the same stream.
-        stage.hand_over(TrackPick::Other);
+        stage.hand_over(TrackPick::Other, false);
         start_stream(&stage, group);
         assert_eq!(chosen(&stage), Some(GainChoice::Track));
     }
@@ -474,7 +526,7 @@ mod tests {
             mode: ReplayGainMode::Track,
             ..ReplayGainSettings::default()
         });
-        stage.start_run(TrackPick::Other);
+        stage.start_run(TrackPick::Other, &PlaybackSnapshot::default());
         start_stream(&stage, gst::GroupId::next());
         let applied = stage.output().applied.unwrap();
         assert_eq!((applied.source, applied.auto), (GainSource::Track, None));

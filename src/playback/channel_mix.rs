@@ -82,9 +82,100 @@ impl ChannelMix {
     }
 }
 
+/// Per-channel linear ramps. A new source starts at its chosen levels;
+/// live edits ease from the last rendered sample, even across buffers.
+#[cfg(feature = "gst")]
+pub(super) struct LevelRamp {
+    levels: Option<std::sync::Arc<[u8]>>,
+    gains: [f64; 64],
+    targets: [f64; 64],
+    remaining: [u32; 64],
+}
+
+#[cfg(feature = "gst")]
+impl Default for LevelRamp {
+    fn default() -> Self {
+        Self {
+            levels: None,
+            gains: [1.0; 64],
+            targets: [1.0; 64],
+            remaining: [0; 64],
+        }
+    }
+}
+
+#[cfg(feature = "gst")]
+impl LevelRamp {
+    pub fn prepare(&mut self, levels: &std::sync::Arc<[u8]>, rate: u32) {
+        if self.levels.as_ref() == Some(levels) {
+            return;
+        }
+        for (i, target) in self.targets.iter_mut().enumerate() {
+            let steps = levels.get(i).copied().unwrap_or(0);
+            let gain = match steps {
+                0 => 1.0,
+                super::CHANNEL_SILENCE => 0.0,
+                _ => super::replay_gain::db_to_linear(-0.5 * f64::from(steps)),
+            };
+            if self.levels.is_none() {
+                self.gains[i] = gain;
+            } else if (*target - gain).abs() > f64::EPSILON {
+                self.remaining[i] = (rate / 200).max(1);
+            }
+            *target = gain;
+        }
+        self.levels = Some(std::sync::Arc::clone(levels));
+    }
+
+    pub fn active(&self) -> bool {
+        self.levels
+            .as_ref()
+            .is_some_and(|levels| !levels.is_empty())
+            || self.remaining.iter().any(|&left| left > 0)
+    }
+
+    pub fn next_gain(&mut self, channel: usize) -> f64 {
+        let Some(gain) = self.gains.get_mut(channel) else {
+            return 1.0;
+        };
+        let left = &mut self.remaining[channel];
+        if *left != 0 {
+            *gain += (self.targets[channel] - *gain) / f64::from(*left);
+            *left -= 1;
+        }
+        *gain
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "gst")]
+    #[test]
+    fn changes_ramp_across_buffers_and_do_not_restart_other_channels() {
+        use std::sync::Arc;
+        let mut ramp = LevelRamp::default();
+        ramp.prepare(&Arc::default(), 48_000);
+        assert!(!ramp.active());
+        ramp.prepare(&Arc::from([121]), 48_000);
+        let mut previous = 1.0;
+        for frame in 0..240 {
+            if frame == 90 {
+                ramp.prepare(&Arc::from([121, 40]), 48_000);
+            }
+            let sample = ramp.next_gain(0);
+            assert!(sample < previous && previous - sample < 0.01);
+            previous = sample;
+        }
+        assert!(previous.abs() < f64::EPSILON);
+        ramp.prepare(&Arc::default(), 48_000);
+        for _ in 0..240 {
+            ramp.next_gain(0);
+            ramp.next_gain(1);
+        }
+        assert!(!ramp.active());
+    }
 
     fn soloed(channels: &[u8]) -> ChannelMix {
         let mut mix = ChannelMix::default();

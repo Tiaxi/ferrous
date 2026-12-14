@@ -23,6 +23,85 @@ Item {
     property var clock: null
     property int visualizationMode: 0
     property var pairController: null
+    property var openMixerViewer: null
+    readonly property bool levelsAvailable: !root.beforeAudio && root.visualizationMode < 2
+        && root.laneCount > 1 && root.uiBridge.channelButtonsVisibility > 0
+        && root.uiBridge.channelLevels !== undefined
+    readonly property var levels: root.uiBridge.channelLevels || []
+    // A video can switch audio streams without starting another play.
+    readonly property string levelSource: (root.uiBridge.currentPlaySerial || 0)
+        + "/" + (root.uiBridge.audioTrack || 0)
+    property int pinnedChannel: -1
+    property Item previewHead: null
+    readonly property int expandedChannel: {
+        // A lane count change replaces even the heads whose indices survive.
+        const head = root.previewHead || (root.pinnedChannel >= 0 && root.pinnedChannel < laneHeads.count
+            ? laneHeads.itemAt(root.pinnedChannel) : null)
+        return head && head.levelFits ? head.channelIndex : -1
+    }
+    property bool mixerRequested: false
+    // The viewer relinquishes the plot before the pane's anchors resize
+    // it. Remember where a request belongs when we open the larger view.
+    property bool viewerOnly: false
+    // The entire plate, including the space between controls, is a single
+    // target. Give the pointer time to come back after a small excursion.
+    Timer {
+        interval: 350
+        running: !!root.previewHead && !root.previewHead.holdsPreview
+        onTriggered: root.previewHead = null
+    }
+    Shortcut {
+        sequences: [StandardKey.Cancel]
+        enabled: root.visible && root.expandedChannel >= 0 && !levelMenu.visible
+        onActivated: root.dismissLevel()
+    }
+    function dismissLevel() {
+        root.viewerOnly = false
+        root.previewHead = null
+        root.pinnedChannel = -1
+        root.mixerRequested = false
+    }
+    // Allow room for the reset action even before the mixer opens. A short
+    // first lane can also lose part of its height to a viewer title strip.
+    readonly property real levelRoom: root.plotWidth - root.laneHeadInset - 8
+        - (root.controlsInViewer ? root.pairCorner.width
+            : root.reservedCorner.width - root.meterWidth)
+        - (root.mixerRequested ? 0 : root.uiPalette.toolButtonSize + 4)
+    readonly property bool mixerFits: {
+        const first = laneHeads.count ? laneHeads.itemAt(0) : null
+        return !!first && first.mixerLevelFits && root.shortestLane() >= first.height + 2
+            && first.y + first.height + 2 <= root.laneTop(1) + root.headInset(first.height)
+    }
+    readonly property bool mixerActive: root.levelsAvailable && root.mixerRequested && root.mixerFits
+    function toggleMixer() {
+        const close = root.mixerActive || (root.controlsInViewer && root.mixerRequested)
+        const fits = root.mixerFits
+        root.dismissLevel()
+        if (close) return
+        root.mixerRequested = true
+        root.showInViewerIfNeeded(fits)
+    }
+    function showInViewerIfNeeded(fits) {
+        root.viewerOnly = !fits && !root.controlsInViewer && !!root.openMixerViewer
+        if (root.viewerOnly) root.openMixerViewer()
+    }
+    function toggleLevel(index) {
+        root.mixerRequested = false
+        // Pin before releasing the preview so the slider stays in place.
+        root.pinnedChannel = root.pinnedChannel === index && root.expandedChannel === index ? -1 : index
+        root.previewHead = null
+        root.showInViewerIfNeeded(root.pinnedChannel < 0 || laneHeads.itemAt(index).levelFits)
+    }
+    onLevelsAvailableChanged: {
+        if (!root.levelsAvailable) root.dismissLevel()
+    }
+    onControlsInViewerChanged: {
+        if (!root.controlsInViewer && root.viewerOnly) root.dismissLevel()
+    }
+    onLaneCountChanged: {
+        if (root.pinnedChannel >= root.laneCount) root.pinnedChannel = -1
+        root.previewHead = null
+    }
     property QtObject spectrum: null
     property size pairCorner: Qt.size(0, 0)
     property var setVisualizationMode: function(mode) {}
@@ -301,7 +380,7 @@ Item {
     // reveal as the viewer opened and, under the closing viewer, back out.
     readonly property bool cornerWanted: root.beforeAudio
         || (!root.controlsInViewer && (root.plotPointerOn || root.paneHovered || modeSwitch.pointerHovered
-            || modeSwitch.focusInside || zoomPlate.focusInside || root.viewAutoscrolling))
+            || modeSwitch.focusInside || zoomPlate.focusInside || root.viewAutoscrolling || root.mixerActive))
 
     // As a view follows again, "Not following" leaves the plate as it came
     // (PlotZoomPlate's notice): with the row staying, its text fades out
@@ -432,7 +511,27 @@ Item {
         }
     }
 
-    // The lane labels, with Mute and Solo: the plot's first Tab stops.
+    Components.AppMenu {
+        id: levelMenu
+        objectName: "channelLevelMenu"
+        property int channel: -1
+        property string source: ""
+        readonly property bool current: source === root.levelSource && root.levelsAvailable
+            && channel >= 0 && channel < root.laneCount
+        onCurrentChanged: if (!current) close()
+        Components.AppMenuItem {
+            text: I18n.i18nc("@action:inmenu", "Reset Channel Level")
+            enabled: levelMenu.current && (root.levels[levelMenu.channel] || 0) > 0
+            onTriggered: root.uiBridge.setChannelLevel(levelMenu.channel, 0)
+        }
+        Components.AppMenuItem {
+            text: I18n.i18nc("@action:inmenu", "Reset All Channel Levels")
+            enabled: levelMenu.current && root.levels.length > 0
+            onTriggered: root.uiBridge.resetChannelLevels()
+        }
+    }
+
+    // The lane controls are the plot's first Tab stops.
     Repeater {
         id: laneHeads
         model: root.laneCount
@@ -465,6 +564,29 @@ Item {
             channelIndex: index
             compact: root.headsCompact()
             textScale: root.textScale
+            levelAvailable: root.levelsAvailable && index < 64
+            levelRoom: root.levelRoom
+            mixerActive: root.mixerActive
+            levelPinned: root.pinnedChannel === index && levelFits
+            levelExpanded: root.mixerActive || root.expandedChannel === index
+            attenuation: root.levels[index] || 0
+            levelSource: root.levelSource
+            menuOpen: levelMenu.visible && levelMenu.channel === index
+            onToggleLevel: root.toggleLevel(index)
+            onDismissLevel: root.dismissLevel()
+            onPreviewLevel: {
+                if (root.pinnedChannel < 0 && !root.mixerActive && !levelMenu.visible
+                        && !root.viewAutoscrolling && !root._handHolds
+                        && (!root.previewHead || !root.previewHead.holdsPreview))
+                    root.previewHead = laneHead
+            }
+            onChangeLevel: attenuation => root.uiBridge.setChannelLevel(index, attenuation)
+            onOpenLevelMenu: function(anchor, position) {
+                levelMenu.source = root.levelSource
+                levelMenu.channel = index
+                const at = anchor.mapToItem(root, position)
+                levelMenu.popupAt(root, at.x, at.y)
+            }
             muted: (root.uiBridge.mutedChannels || [])[index] === true
             soloed: (root.uiBridge.soloedChannels || [])[index] === true
             // Before any audio the lanes at rest are named, with nothing
@@ -569,6 +691,7 @@ Item {
     // viewer has a switch of its own.
     Components.PlotModeSwitch {
         id: modeSwitch
+        mixer: root
         z: 2
         anchors.top: parent.top
         anchors.right: parent.right

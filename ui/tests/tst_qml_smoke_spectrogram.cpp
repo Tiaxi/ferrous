@@ -171,6 +171,82 @@ bool settlesTo(SteppedAnimationDriver &animations, Done done) {
     }, 5000);
 }
 
+void checkChannelLevelHover(QQuickWindow *window, QQuickItem *layer, SteppedAnimationDriver &animations) {
+    const auto speakers = itemsNamed(layer, QStringLiteral("plotLaneVolumeButton"));
+    const auto sliders = itemsNamed(layer, QStringLiteral("channelLevelSlider"));
+    const auto readouts = itemsNamed(layer, QStringLiteral("channelLevelReadout"));
+    QVERIFY(speakers.size() >= 2 && speakers.size() == sliders.size() && sliders.size() == readouts.size());
+    auto *speaker = speakers.first();
+    auto *slider = sliders.first();
+    const auto center = [](QQuickItem *item) {
+        return item->mapToScene(item->boundingRect().center()).toPoint();
+    };
+    const auto hover = [&](QQuickItem *item) {
+        QTRY_VERIFY(!layoutPending(item));
+        QTest::mouseMove(window, center(item));
+        QTRY_VERIFY(item->property("hovered").toBool());
+    };
+    const QPoint away(window->width() / 2, window->height() / 2);
+
+    // Passing the button is not a request. A deliberate hover reveals
+    // without pinning, and a short excursion can end on the readout.
+    hover(speaker);
+    (void)animations.step(50);
+    QVERIFY(!slider->isVisible());
+    QTest::mouseMove(window, away);
+    (void)animations.step(600);
+    QVERIFY(!slider->isVisible());
+    hover(speaker);
+    QVERIFY(settlesTo(animations, [&]() { return slider->isVisible(); }));
+    QVERIFY(!speaker->property("checked").toBool());
+    QTRY_VERIFY(!layoutPending(slider));
+    QTest::mouseMove(window, away);
+    (void)animations.step(100);
+    QTest::mouseMove(window, center(readouts.first()));
+    (void)animations.step(600);
+    QVERIFY(slider->isVisible());
+
+    // A held drag owns the slider outside its lane. Mouse focus alone
+    // must not keep the preview open after release.
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, center(slider));
+    QTRY_VERIFY(slider->property("pressed").toBool());
+    QTest::mouseMove(window, away);
+    (void)animations.step(600);
+    QVERIFY(slider->isVisible());
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, away);
+    QVERIFY(settlesTo(animations, [&]() { return !slider->isVisible(); }));
+    QVERIFY(!slider->hasActiveFocus());
+    const auto plates = itemsNamed(layer, QStringLiteral("plotLaneButtons"));
+    QVERIFY(!plates.isEmpty());
+    QVERIFY(settlesTo(animations, [&]() { return plates.first()->opacity() == 0.0; }));
+
+    // Letting go of the first preview and settling on a second speaker
+    // transfers the preview. Neither pinning nor keyboard focus is needed.
+    hover(speaker);
+    QVERIFY(settlesTo(animations, [&]() { return slider->isVisible(); }));
+    hover(speakers.at(1));
+    QVERIFY(settlesTo(animations, [&]() { return sliders.at(1)->isVisible(); }));
+    QVERIFY(!slider->isVisible());
+
+    // Clicking an already revealed slider's speaker pins it. Another
+    // lane cannot steal it. Clicking again dismisses until a fresh entry.
+    hover(speaker);
+    QVERIFY(settlesTo(animations, [&]() { return slider->isVisible(); }));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(speaker));
+    QVERIFY(speaker->property("checked").toBool());
+    hover(speakers.at(1));
+    (void)animations.step(600);
+    QVERIFY(slider->isVisible() && !sliders.at(1)->isVisible());
+    hover(speaker);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(speaker));
+    (void)animations.step(600);
+    QVERIFY(!slider->isVisible());
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center(speaker));
+    QTest::mouseMove(window, away);
+    QTest::keyClick(window, Qt::Key_Escape);
+    QVERIFY(!slider->isVisible());
+}
+
 } // namespace
 
 void SpectrogramSmokeTest::spectrogramWholeScreenControlsIgnoreDuplicateHoverPoints() {
@@ -436,6 +512,15 @@ Window {
         property int channelButtonsVisibility: 1
         property var soloedChannels: []
         property int muteCalls: 0
+        property var channelLevels: []
+        property double currentPlaySerial: 1
+        property int viewerRequests: 0
+        function setChannelLevel(index, level) {
+            const levels = channelLevels.slice()
+            levels[index] = level
+            channelLevels = levels
+        }
+        function resetChannelLevels() { channelLevels = [] }
         property bool showLevelMeter: false
         // A track: before any audio the lanes at rest have no Mute and Solo.
         property string currentTrackPath: "/fixture/track.flac"
@@ -477,6 +562,7 @@ Window {
         laneCount: surface.laneCount
         laneLabels: surface.laneLabels
         hoveredLane: surface.hoveredLane
+        openMixerViewer: function() { ++bridge.viewerRequests }
     }
 }
 )QML"), baseUrl, &errorText));
@@ -569,6 +655,144 @@ Window {
         bridge->setProperty("soloedChannels", QVariantList{});
         QVERIFY(buttonsAt(0.0));
     }
+
+    // A real source lane can open just its own slider or the whole mixer.
+    auto item = [&](const char *name) { return findQuickItemByObjectName(layer, QString::fromLatin1(name)); };
+    QVERIFY(!item("plotLaneVolumeButton")->isVisible());
+    bridge->setProperty("playbackState", QStringLiteral("Paused"));
+    bridge->setProperty("currentTrackChannels", 8);
+    QTRY_COMPARE(layer->property("laneCount").toInt(), 8);
+    checkChannelLevelHover(window, layer, animations);
+    QVERIFY(!QTest::currentTestFailed());
+    bridge->setProperty("channelLevels", QVariantList{});
+    auto click = [&](QQuickItem *control) {
+        QVERIFY(control && control->isVisible());
+        QTRY_VERIFY(!layoutPending(control));
+        const auto center = control->mapToScene(control->boundingRect().center()).toPoint();
+        QTest::mouseMove(window, center);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center);
+    };
+    auto *volume = item("plotLaneVolumeButton");
+    QVERIFY(volume && volume->isVisible());
+    volume->forceActiveFocus(Qt::TabFocusReason);
+    QVERIFY(settlesTo(animations, [&]() { return item("plotLaneButtons")->opacity() == 1.0; }));
+    click(volume);
+
+    // The pinned channel survives a layout change, but its lane head is
+    // replaced. Its new slider must still follow the space in the pane.
+    QTest::mouseMove(window, QPoint(450, 90));
+    for (int channels : {2, 8}) {
+        bridge->setProperty("currentTrackChannels", channels);
+        QTRY_COMPARE(layer->property("laneCount").toInt(), channels);
+        QTRY_VERIFY(!layoutPending(item("plotLaneVolumeButton")));
+    }
+    volume = item("plotLaneVolumeButton");
+    auto *slider = item("channelLevelSlider");
+    QTRY_VERIFY(slider && slider->isVisible());
+    window->resize(330, 320);
+    QTRY_VERIFY(!slider->isVisible());
+    QCOMPARE(layer->property("expandedChannel").toInt(), -1);
+    window->resize(640, 320);
+    QTRY_VERIFY(slider->isVisible());
+    QCOMPARE(layer->property("expandedChannel").toInt(), 0);
+    slider->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(window, Qt::Key_Left);
+    QTRY_COMPARE(bridge->property("channelLevels").toList(), QVariantList{1});
+    QTest::keyClick(window, Qt::Key_Up);
+    QCOMPARE(slider->property("value").toDouble(), 0.0);
+    QTest::keyClick(window, Qt::Key_Down);
+    QCOMPARE(slider->property("value").toDouble(), -0.5);
+    QTest::keyClick(window, Qt::Key_Home);
+    QTRY_COMPARE(bridge->property("channelLevels").toList(), QVariantList{121});
+    QTest::keyClick(window, Qt::Key_End);
+    QTRY_COMPARE(slider->property("value").toDouble(), 0.0);
+    QTRY_VERIFY(!layoutPending(slider));
+    click(slider);
+    QTRY_VERIFY(slider->property("value").toDouble() < 0);
+    QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier,
+                       slider->mapToScene(slider->boundingRect().center()).toPoint());
+    QTRY_COMPARE(slider->property("value").toDouble(), 0.0);
+    QTest::keyClick(window, Qt::Key_Left);
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(!slider->isVisible());
+
+    auto *mixer = item("channelMixerButton");
+    QVERIFY(mixer);
+    mixer->forceActiveFocus(Qt::TabFocusReason);
+    QVERIFY(settlesTo(animations, [&]() { return item("visualizationModeSwitch")->opacity() == 1.0; }));
+    click(mixer);
+    QTRY_VERIFY(layer->property("mixerActive").toBool());
+    QTRY_VERIFY(!layoutPending(item("resetAllChannelLevels")));
+    QList<QQuickItem *> sliders;
+    for (auto *child : layer->childItems()) {
+        if (child->objectName() == QStringLiteral("plotLaneHead")) {
+            auto *control = findQuickItemByObjectName(child, QStringLiteral("channelLevelSlider"));
+            QVERIFY(control && control->isVisible());
+            sliders.append(control);
+        }
+    }
+    QCOMPARE(sliders.size(), 8);
+    for (const auto *control : std::as_const(sliders)) {
+        const auto bounds = control->mapRectToScene(control->boundingRect());
+        QVERIFY(window->contentItem()->boundingRect().contains(bounds));
+        for (const auto *other : std::as_const(sliders)) {
+            if (other != control) QVERIFY(!bounds.intersects(other->mapRectToScene(other->boundingRect())));
+        }
+    }
+    QObject *menu = layer->findChild<QObject *>(QStringLiteral("channelLevelMenu"));
+    QVERIFY(menu);
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier,
+                      slider->mapToScene(slider->boundingRect().center()).toPoint());
+    QTRY_VERIFY(menu->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    click(item("resetAllChannelLevels"));
+    QTRY_VERIFY(bridge->property("channelLevels").toList().isEmpty());
+
+    // A height change cannot stack sliders on adjacent lanes. Asking for
+    // the mixer in this space takes the listener to the larger viewer.
+    click(mixer);
+    window->resize(640, 120);
+    QTRY_VERIFY(!layer->property("mixerFits").toBool());
+    click(mixer);
+    QTRY_COMPARE(bridge->property("viewerRequests").toInt(), 1);
+    QVERIFY(!slider->isVisible());
+    window->resize(640, 320);
+    QTRY_VERIFY(slider->isVisible());
+
+    // A mixer that no longer fits must leave the corner free at rest and
+    // allow one lane to preview. A resize back can restore the full mixer.
+    layer->forceActiveFocus();
+    QTest::mouseMove(window, QPoint(450, 90));
+    window->resize(640, 200);
+    QTRY_VERIFY(!layer->property("mixerActive").toBool());
+    QVERIFY(!layer->property("cornerWanted").toBool());
+    QTRY_VERIFY(!layoutPending(volume));
+    QTest::mouseMove(window, volume->mapToScene(volume->boundingRect().center()).toPoint());
+    QVERIFY(settlesTo(animations, [&]() { return slider->isVisible(); }));
+    QTest::mouseMove(window, QPoint(450, 90));
+    QVERIFY(settlesTo(animations, [&]() { return !slider->isVisible(); }));
+    window->resize(640, 320);
+    QTRY_VERIFY(layer->property("mixerActive").toBool());
+
+    // Returning from the larger viewer must retire a fallback that the
+    // pane cannot display, including a pin that would take Escape.
+    // The viewer gives the plot back before the pane resizes it.
+    layer->setProperty("controlsInViewer", true);
+    layer->setProperty("controlsInViewer", false);
+    QVERIFY(!layer->property("mixerRequested").toBool());
+    window->resize(330, 200);
+    QTRY_COMPARE(layer->width(), 330.0);
+    click(volume);
+    QTRY_COMPARE(bridge->property("viewerRequests").toInt(), 2);
+    layer->setProperty("controlsInViewer", true);
+    QTRY_VERIFY(slider->isVisible());
+    layer->setProperty("controlsInViewer", false);
+    QTRY_VERIFY(!slider->isVisible());
+    QVERIFY(!volume->property("checked").toBool());
+    QCOMPARE(layer->property("expandedChannel").toInt(), -1);
+    bridge->setProperty("channelButtonsVisibility", 0);
+    QTRY_VERIFY(!mixer->isVisible() && !slider->isVisible() && !volume->isVisible());
 }
 
 void SpectrogramSmokeTest::spectrogramSoloButtonsShowEverySoloedChannel() {

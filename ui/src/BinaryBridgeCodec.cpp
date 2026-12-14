@@ -240,10 +240,21 @@ bool decodePlaybackSection(const QByteArray &payload, DecodedPlayback *out) {
         return false;
     }
     if (!reader.atEnd() && !reader.readU32(&out->audioTrack)) return false;
-    if (!reader.atEnd() && (!reader.readU64(&out->scrubId) || !out->scrubId
+    if (!reader.atEnd() && (!reader.readU64(&out->scrubId)
                             || !reader.readF64(&out->scrubRate)
-                            || !std::isfinite(out->scrubRate) || std::abs(out->scrubRate) > 1.0)) {
+                            || !std::isfinite(out->scrubRate) || std::abs(out->scrubRate) > 1.0
+                            || (!out->scrubId && (reader.atEnd() || out->scrubRate != 0.0)))) {
         return false;
+    }
+    out->channelLevels.clear();
+    if (!reader.atEnd()) {
+        quint8 count = 0;
+        if (!reader.readU8(&count) || !count || count > 64) return false;
+        for (int i = 0; i < count; ++i) {
+            quint8 level = 0;
+            if (!reader.readU8(&level) || level > ChannelSilence) return false;
+            out->channelLevels.append(level);
+        }
     }
     if (!reader.atEnd()) {
         return false;
@@ -1016,6 +1027,14 @@ QByteArray encodeCommandU32(quint16 cmdId, quint32 value) {
     payload.reserve(4);
     appendLe<quint32>(payload, value);
     return finalizeCommand(cmdId, payload);
+}
+
+QByteArray encodeChannelLevel(quint64 token, quint8 channel, quint8 level) {
+    QByteArray payload;
+    appendLe<quint64>(payload, token);
+    appendLe<quint8>(payload, channel);
+    appendLe<quint8>(payload, level);
+    return finalizeCommand(CmdSetChannelLevel, payload);
 }
 
 QByteArray encodeCommandSelectAudioTrack(quint64 token, quint32 number) {

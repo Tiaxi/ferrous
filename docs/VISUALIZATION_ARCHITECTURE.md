@@ -468,7 +468,7 @@ keeps each node within Qt’s 16-bit index range.
 ## The plot layer
 
 [PlotLayer.qml](../ui/qml/viewers/PlotLayer.qml) provides the lane labels,
-Mute and Solo buttons, plot switch, meter and end-of-file warning. Both
+Mute, Solo and Volume controls, plot switch, meter and end-of-file warning. Both
 plots use the same [lane boundaries](../ui/qml/logic/PlotLanes.js).
 The spectral plots share a time scale. The same setting controls the
 spectrogram’s frequency scale and the pan and phase labels and guides.
@@ -490,10 +490,17 @@ layout the status bar keeps the channel count and unidentified surround
 lanes use numbers. Late labels update the lanes, meter tooltips and
 accessible names without clearing the plot.
 
+The [channel mixer](../ui/qml/components/ChannelLevel.qml) follows the decoded
+order in both plots. The [playback gain stage](../src/playback/gain_stage.rs)
+applies each level before speaker conversion, together with ReplayGain to
+avoid rounding twice. A new source starts at unity. A Repeat-One replay keeps
+the levels from the previous pass. The output makes that choice when the
+stream starts, before the engine receives the track change.
+
 ### Level meter
 
 [LevelMeterItem](../ui/src/LevelMeterItem.cpp) measures the source before
-listening volume, mute and solo. A single lane shows the loudest channel.
+listening volume, channel levels, mute and solo. A single lane shows the loudest channel.
 Separate lanes show their own channels. That’s why the meter can still
 light up when a downmixed waveform shows cancellation.
 

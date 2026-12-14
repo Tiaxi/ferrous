@@ -281,10 +281,12 @@ in the spectrogram. The seek bar is the only place for an amber playhead.
 ### Plot controls
 
 - **Lane labels.** Give every [lane head](../ui/qml/components/PlotLaneHead.qml)
-  the width of the longest label so Mute and Solo line up. Reveal them
+  the width of the longest label so Mute, Solo and Volume line up. Reveal them
   on the same backing without moving the label. A checked control stays
   visible so the listener can see why a lane is silent and undo it.
   Use the full channel name in accessible labels, such as “Mute Left”.
+  Align the mixer sliders across lanes and reserve space for the widest
+  level readout so the handle stays under the pointer as the level changes.
 - **Toggles and choices.** Mute and Solo use `checkedFill`. The selected
   [plot mode](../ui/qml/components/PlotModeSwitch.qml) gets a neutral fill.
   Outline the other mode on hover so only one looks selected. Tab reaches

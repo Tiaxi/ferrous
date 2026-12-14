@@ -90,6 +90,49 @@ impl FileStamp {
     }
 }
 
+/// A level edit belongs to the source whose lanes the listener saw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChannelLevelChange {
+    pub track_token: u64,
+    /// Channel and attenuation in half-dB steps, or None to reset all levels.
+    pub adjustment: Option<(u8, u8)>,
+}
+
+/// One step below -60 dB is silence.
+pub const CHANNEL_SILENCE: u8 = 121;
+
+impl PlaybackSnapshot {
+    fn adjust_levels(&mut self, edit: ChannelLevelChange) -> bool {
+        if edit.track_token == 0 || edit.track_token != self.track_token {
+            return false;
+        }
+        let Some((channel, attenuation)) = edit.adjustment else {
+            self.channel_levels = Arc::default();
+            return true;
+        };
+        let index = usize::from(channel);
+        if index >= 64 || attenuation > CHANNEL_SILENCE {
+            return false;
+        }
+        let mut levels = self.channel_levels.to_vec();
+        levels.resize(levels.len().max(index + 1), 0);
+        levels[index] = attenuation;
+        while levels.last() == Some(&0) {
+            levels.pop();
+        }
+        self.channel_levels = levels.into();
+        true
+    }
+
+    fn enter_source(&mut self, index: usize, kind: &TrackChangeKind) {
+        if matches!(kind, TrackChangeKind::Manual | TrackChangeKind::AudioTrack)
+            || self.current_queue_index != Some(index)
+        {
+            self.channel_levels = Arc::default();
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlaybackSnapshot {
     pub audio_track: u32,
@@ -128,6 +171,8 @@ pub struct PlaybackSnapshot {
     pub muted_channels_mask: u64,
     /// The channels of the current stream that are soloed.
     pub soloed_channels_mask: u64,
+    /// Per-source attenuation in half-dB steps. Missing entries are unity.
+    pub channel_levels: Arc<[u8]>,
     /// `track_token` of the `TrackChanged` event that made `current`
     /// current, or 0 before any. It changes on every track change, also
     /// when the same file plays again.
@@ -308,6 +353,7 @@ pub enum PlaybackCommand {
     },
     /// Mute or unmute a channel.
     ToggleChannelMute(u8),
+    ChannelLevels(ChannelLevelChange),
     /// Add a channel to the soloed channels, or remove it.
     SoloChannel(u8),
     Poll,
@@ -2011,6 +2057,25 @@ mod tests {
         clock.advance(Duration::from_millis(100));
         let events = handle(&engine, &rx, [PlaybackCommand::Poll]);
         assert_eq!(track_changes(&events), vec![(c, 2, "natural", 3)]);
+    }
+
+    #[test]
+    fn channel_levels_belong_to_the_play_that_was_adjusted() {
+        let (engine, rx) = make_test_engine();
+        engine.command(PlaybackCommand::LoadQueue(vec![
+            "a.wav".into(),
+            "b.wav".into(),
+        ]));
+        let first = recv_snapshot(&rx).unwrap();
+        let edit = PlaybackCommand::ChannelLevels(super::ChannelLevelChange {
+            track_token: first.track_token,
+            adjustment: Some((63, 121)),
+        });
+        engine.command(edit.clone());
+        assert_eq!(recv_snapshot(&rx).unwrap().channel_levels[63], 121);
+        engine.command(PlaybackCommand::Next);
+        engine.command(edit);
+        assert!(recv_snapshot(&rx).unwrap().channel_levels.is_empty());
     }
 
     #[test]

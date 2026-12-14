@@ -255,6 +255,11 @@ impl MockPlaybackRuntime {
         }
     }
 
+    fn rows_moved(&mut self, cancelled: Option<CancelledAdvance>) {
+        self.continue_after_cancelled_advance(cancelled);
+        self.snapshot.current_queue_index = self.queue.current_index();
+    }
+
     fn handle_command(&mut self, cmd: PlaybackCommand) {
         if cmd.edits_queue() {
             self.snapshot.queue_commands += 1;
@@ -283,18 +288,15 @@ impl MockPlaybackRuntime {
             PlaybackCommand::RemoveAt(idx) => self.remove_many(&[idx]),
             PlaybackCommand::MoveQueue { from, to } => {
                 let cancelled = self.queue.move_item(from, to);
-                self.continue_after_cancelled_advance(cancelled);
-                self.snapshot.current_queue_index = self.queue.current_index();
+                self.rows_moved(cancelled);
             }
             PlaybackCommand::ReorderQueue(order) => {
                 let cancelled = self.queue.reorder(&order);
-                self.continue_after_cancelled_advance(cancelled);
-                self.snapshot.current_queue_index = self.queue.current_index();
+                self.rows_moved(cancelled);
             }
             PlaybackCommand::InsertIntoQueue { at, paths } => {
                 let cancelled = self.queue.insert(at, paths);
-                self.continue_after_cancelled_advance(cancelled);
-                self.snapshot.current_queue_index = self.queue.current_index();
+                self.rows_moved(cancelled);
             }
             PlaybackCommand::ClearQueue => {
                 let _ = self.queue.clear();
@@ -353,6 +355,9 @@ impl MockPlaybackRuntime {
                 track_token,
                 enabled,
             } => self.set_stop_after_current(track_token, enabled),
+            PlaybackCommand::ChannelLevels(edit) => {
+                self.snapshot.adjust_levels(edit);
+            }
             PlaybackCommand::ToggleChannelMute(ch) => self.toggle_channel_mute(ch),
             PlaybackCommand::SoloChannel(ch) => self.solo_channel(ch),
             PlaybackCommand::Poll => self.poll(),
@@ -422,6 +427,7 @@ impl MockPlaybackRuntime {
         self.about_to_finish_fired = false;
         self.track_token_counter += 1;
         let track_token = self.track_token_counter;
+        self.snapshot.enter_source(queue_index, &kind);
         self.snapshot.current_file = FileStamp::of(&path);
         self.snapshot.current = Some(path.clone());
         self.snapshot.current_queue_index = Some(queue_index);
@@ -503,6 +509,7 @@ impl MockPlaybackRuntime {
         self.snapshot.position = Duration::ZERO;
         self.snapshot.duration = Duration::ZERO;
         self.snapshot.track_token = 0;
+        self.snapshot.channel_levels = Arc::default();
     }
     /// Like the `GStreamer` backend; see [`PlaybackCommand::Cue`].
     fn cue(&mut self, position: Duration, expected: FileStamp) {

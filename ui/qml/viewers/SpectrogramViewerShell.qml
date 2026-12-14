@@ -20,6 +20,7 @@ Item {
     required property string titleText
     required property var closeViewer
     property int visualizationMode: 0
+    property Item mixer: null
     property bool pairAvailable: false
     property var setVisualizationMode: function(mode) {}
     property var displaySleepInhibitor: null
@@ -221,7 +222,8 @@ Item {
         // The controls stay while one of them has focus from the keyboard
         // or assistive technology; the focus a click gives a button lets
         // them hide after the pointer rests, as before the click.
-        held: root.focusedItem !== root.viewFocus
+        held: (!!root.mixer && (root.mixer.mixerActive || root.mixer.expandedChannel >= 0))
+            || root.focusedItem !== root.viewFocus
             && root.isInside(root.focusedItem, root.viewerScope)
             && root.focusedItem.focusReason !== Qt.MouseFocusReason
         // The focus a click gave one of them goes to the view as they hide,
@@ -325,6 +327,13 @@ Item {
                 modeSwitch.stepMode(event.key === Qt.Key_Left ? -1 : 1)
                 event.accepted = true
             }
+        }
+
+        Components.ChannelMixerButtons {
+            mixer: root.mixer
+            uiPalette: root.uiPalette
+            plotColors: modeSwitch.plotColors
+            anchors.verticalCenter: parent.verticalCenter
         }
 
         Repeater {

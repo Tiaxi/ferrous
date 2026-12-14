@@ -307,12 +307,15 @@ pub(crate) fn same_audio_extension(a: &Path, b: &Path) -> bool {
 /// A successor staged before the track ahead of it ends.
 #[derive(Debug, Clone)]
 struct PendingAdvance {
+    // Already given to the output with the pick. A restage cannot turn a
+    // replay into another row of the same file and keep its channel levels.
+    repeats_current: bool,
     audio_track: u32,
     path: PathBuf,
     cursor: Cursor,
     handoff: Handoff,
     staged_spectrogram: bool,
-    random_successor: bool,
+    rules: Rules,
     /// The successor is the first marked row of the cursor before it.
     marked: bool,
 }
@@ -320,6 +323,7 @@ struct PendingAdvance {
 /// The successor that `stage_natural` staged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StagedAdvance {
+    pub(crate) repeats_current: bool,
     pub(crate) path: PathBuf,
     pub(crate) handoff: Handoff,
     /// Ask analysis to prepare a spectrogram continuation. Only the
@@ -1078,6 +1082,7 @@ impl GaplessQueue {
         let feeding = self.feeding();
         let finishing = self.queue.get(feeding.index)?.clone();
         let (cursor, marked) = self.natural_successor(feeding)?;
+        let repeats_current = cursor.index == feeding.index;
         let path = self.queue.get(cursor.index)?.clone();
         let handoff = if self.handoffs_held {
             Handoff::AtEos
@@ -1087,15 +1092,17 @@ impl GaplessQueue {
         let staged_spectrogram = handoff == Handoff::Gapless && self.pending.is_empty();
         let pick = cursor.pick;
         self.pending.push_back(PendingAdvance {
+            repeats_current,
             audio_track: self.audio_tracks[cursor.index],
             path: path.clone(),
             cursor,
             handoff,
             staged_spectrogram,
-            random_successor: rules.random_successor(),
+            rules,
             marked,
         });
         Some(StagedAdvance {
+            repeats_current,
             path,
             handoff,
             staged_spectrogram,
@@ -1182,7 +1189,7 @@ impl GaplessQueue {
                 rest = marks.len();
                 !pending.marked
                     && if rules.random_successor() {
-                        pending.random_successor
+                        pending.rules.random_successor()
                     } else {
                         self.sequential_successor(previous) == Some(pending.cursor.index)
                     }
@@ -1204,7 +1211,12 @@ impl GaplessQueue {
                 cut = Some(position);
                 break;
             }
-            previous = self.pending[position].cursor.index;
+            let staged = &self.pending[position];
+            if staged.repeats_current != (staged.cursor.index == previous) {
+                cut = Some(position);
+                break;
+            }
+            previous = staged.cursor.index;
         }
         self.drop_pending_from(cut?)
     }
@@ -1231,7 +1243,7 @@ impl GaplessQueue {
         let pending = &mut self.pending[position];
         pending.cursor = cursor;
         pending.marked = marked;
-        pending.random_successor = rules.random_successor();
+        pending.rules = rules;
         true
     }
 
@@ -1811,6 +1823,17 @@ mod tests {
         assert_eq!(queue.stage_natural(gapless).unwrap().path, duplicate);
         assert_eq!(committed_index(&mut queue), Some(1));
         assert_eq!(queue.stage_natural(gapless), None);
+    }
+
+    #[test]
+    fn a_staged_replay_cannot_pass_adjustments_to_a_duplicate_row() {
+        let file = PathBuf::from("/fixture/same.flac");
+        let mut queue = GaplessQueue::new();
+        queue.set_queue(vec![file.clone(), file]);
+        queue.set_repeat_mode(RepeatMode::One);
+        assert!(queue.stage_natural(gapless).unwrap().repeats_current);
+        assert_eq!(queue.set_repeat_mode(RepeatMode::Off), HANDED);
+        assert!(!queue.stage_natural(gapless).unwrap().repeats_current);
     }
 
     #[test]

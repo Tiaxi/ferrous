@@ -171,12 +171,26 @@ Under **Settings › Configure Ferrous… › Visualization**, choose how to see
 | --- | --- |
 | **Rolling** | Shows the sound up to the playhead as the track plays |
 | **Centered** | Shows the passage around the playhead and lets you explore ahead |
-| **Downmix** or **Per channel** | Combine the channels in one view or give each its own lane with mute and solo controls |
+| **Downmix** or **Per channel** | Combine the channels in one view or give each its own lane with mute, solo and volume controls |
 | **Axis labels and time scale** | Show the time scale and the frequency, pan or phase axis for the current spectral plot |
 | **Frequency legend in Pan and Phase** | Show the color key in the lower left, independently of the axes |
 | **Crosshair on hover** | Read the time and level under the pointer, plus frequency in the spectral plots |
 
 Both the axes and the frequency legend can also be toggled from **View**.
+
+In **Per channel**, hover over the speaker beside **M** and **S** to adjust one
+lane. Move away to hide the slider, or click the speaker to keep it open.
+Click again or press **Escape** to close it. Choose **Channel Mixer** beside
+the plot controls to show all levels.
+If the pane is too small, the mixer opens in the visualization viewer.
+Use the arrow keys to adjust a focused slider in 0.5 dB steps. **Home** silences
+the channel. **End** or a double-click restores the original level (0 dB).
+Right-click a speaker or slider to reset one channel or all channels.
+
+Levels affect playback, including scrubbing. The plots and meters still show
+the source signals. Mute and Solo keep your levels, as do seeking and Repeat-One.
+A new track starts at 0 dB on every channel. In Preferences, **Channel controls**
+sets when the buttons appear.
 
 You can also change the FFT window, dynamic range and frequency scale. **Limit to
 22.05 or 24 kHz** hides higher frequencies in high-resolution recordings.
@@ -339,7 +353,7 @@ add individual videos and playlists that name them.
 For multichannel MOGG recordings, choose **Per channel** to inspect, mute or
 solo each channel before mixing. Eight-channel Vorbis uses the 7.1 speaker
 layout. With more than eight channels (up to 64), Ferrous numbers the lanes
-in decoded order and mixes every channel equally into both stereo speakers.
+in decoded order and mixes every channel equally into both stereo speakers by default.
 
 The [Flatpak](INSTALL.md#flatpak) includes its own codecs. The Fedora RPM
 recommends `gstreamer1-plugin-libav` for Monkey’s Audio, WMA, AC-3 and DTS.

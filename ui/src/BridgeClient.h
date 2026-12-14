@@ -169,6 +169,7 @@ class BridgeClient : public QObject {
     Q_PROPERTY(bool shuffleEnabled READ shuffleEnabled NOTIFY snapshotChanged)
     // Whether each channel, 0 to 63, is muted. QML numbers hold 53 bits, so
     // the 64-bit mask itself stays in C++.
+    Q_PROPERTY(QList<int> channelLevels READ channelLevels NOTIFY channelLevelsChanged)
     Q_PROPERTY(QList<bool> mutedChannels READ mutedChannels NOTIFY playbackChanged)
     Q_PROPERTY(QList<bool> soloedChannels READ soloedChannels NOTIFY playbackChanged)
     Q_PROPERTY(QString audioOutputId READ audioOutputId NOTIFY snapshotChanged)
@@ -425,6 +426,7 @@ public:
     int repeatMode() const;
     bool shuffleEnabled() const;
     bool stopAfterCurrent() const { return m_stopAfterCurrent; }
+    const QList<int> &channelLevels() const { return m_channelLevels; }
     quint64 mutedChannelsMask() const;
     QList<bool> mutedChannels() const;
     quint64 soloedChannelsMask() const;
@@ -554,6 +556,8 @@ public:
     Q_INVOKABLE void setStopAfterCurrent(bool enabled);
     Q_INVOKABLE void setRepeatMode(int mode);
     Q_INVOKABLE void setShuffleEnabled(bool value);
+    Q_INVOKABLE void setChannelLevel(int channelIndex, int attenuation);
+    Q_INVOKABLE void resetChannelLevels();
     Q_INVOKABLE void toggleChannelMute(int channelIndex);
     Q_INVOKABLE void soloChannel(int channelIndex);
     Q_INVOKABLE void setChannelButtonsVisibility(int value);
@@ -776,6 +780,7 @@ public:
 signals:
     // A seek landed at `seconds`, and no newer seek waits.
     void seekLanded(double seconds);
+    void channelLevelsChanged();
     void playbackChanged();
     void scrubbingChanged();
     void trackIdentityChanged();
@@ -1304,6 +1309,7 @@ private:
     int m_repeatMode{0};
     bool m_shuffleEnabled{false};
     bool m_stopAfterCurrent{false};
+    QList<int> m_channelLevels;
     quint64 m_mutedChannelsMask{0};
     quint64 m_soloedChannelsMask{0};
     int m_channelButtonsVisibility{1};
