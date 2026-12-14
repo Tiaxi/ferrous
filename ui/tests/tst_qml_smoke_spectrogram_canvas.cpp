@@ -40,6 +40,7 @@ private slots:
     void spectrogramGaplessSwitchBetweenCappedAndWholeBandsStartsAFreshRing();
     void spectrogramZoomProperty();
     void spectrogramZoomLimitsWithTrackData();
+    void spectrogramWheelAtTrackFitKeepsTheSameZoom();
     void spectrogramZoomOutBlockedWhenSongFits();
     void spectrogramEffectiveZoomMatchesBackendHop();
     void spectrogramAdvanceWorksWhenBackendMatchesZoom();
@@ -1849,6 +1850,55 @@ void SpectrogramCanvasSmokeTest::spectrogramZoomLimitsWithTrackData() {
     QVERIFY(minZoom <= 1.0);
     // 1920 / 9600 = 0.2
     QVERIFY(std::abs(minZoom - 0.2) < 0.01);
+}
+
+void SpectrogramCanvasSmokeTest::spectrogramWheelAtTrackFitKeepsTheSameZoom() {
+    // The session sizes its buffers with 64 extra reference columns.
+    // Its last report drops that allowance. Neither changes the file.
+    constexpr int bins = 4;
+    constexpr int frames = 100 * 48'000;
+    constexpr int estimate = (frames / 1024 + 64) * 1024;
+    for (int mode : {0, 1}) {
+        SpectrogramItem item;
+        item.setWidth(3840);
+        item.setHeight(100);
+        item.setDisplayMode(mode);
+        item.setZoomEnabled(true);
+        connect(&item, &SpectrogramItem::zoomRequested, &item, &SpectrogramItem::setZoomLevel);
+        const auto out = [&]() {
+            QWheelEvent event(QPointF(100, 50), QPointF(100, 50), {}, QPoint(0, -120),
+                Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            item.wheelEvent(&event);
+        };
+        item.feedPrecomputedChunk(QByteArray(bins, '\x40'), bins, 0, 1, 0, estimate / 1024,
+            48'000, 1024, false, true, 1, true, 1, 0, 2048, frames, 4687);
+        out();
+        const double fit = item.zoomLevel();
+        QVERIFY(fit < 1.0);
+        QVERIFY(sendPendingBackendZoom(item));
+        const int hop = item.columnHopForZoomLocked(fit);
+        const int end = static_cast<int>(ferrous_ffi_spectrogram_decoded_end_column(
+            frames, 2048, static_cast<float>(fit), 48'000));
+        QVERIFY(end <= item.width());
+        QSignalSpy changes(&item, &SpectrogramItem::zoomLevelChanged);
+        item.feedPrecomputedChunk(QByteArray(end * bins, '\x40'), bins, 0, end, 0,
+            (estimate + hop - 1) / hop, 48'000, hop, false, true, 1, true, 2, 0, 2048, frames, end);
+        out();
+        item.feedPrecomputedChunk({}, bins, 0, 0, end, end,
+            48'000, hop, true, false, 1, false, 2, 0, 2048, frames, end);
+        out();
+        QCOMPARE(item.minimumZoomLevel(), fit);
+        // Even if a resize raises the limit past the chosen zoom, an
+        // outward notch must not send an inward zoom to the other lanes.
+        item.setWidth(4000);
+        QVERIFY(item.minimumZoomLevel() > fit);
+        QSignalSpy requests(&item, &SpectrogramItem::zoomRequested);
+        out();
+        QCOMPARE(requests.count(), 0);
+        QCOMPARE(item.zoomLevel(), fit);
+        QCOMPARE(changes.count(), 0);
+        QVERIFY(!item.m_zoomDebounceTimer->isActive());
+    }
 }
 
 void SpectrogramCanvasSmokeTest::spectrogramZoomOutBlockedWhenSongFits() {
@@ -4466,7 +4516,9 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredZoomPreviewShowsTheColumnsOf
     }
     quickWindow.resize(width + 40, 160);
     SpectrogramItem &item = *new SpectrogramItem(quickWindow.contentItem());
-    item.setWidth(width);
+    // Choose 0.5 while the pane is narrow enough to allow it. At the
+    // wider size some of these tracks already fit at a deeper zoom.
+    item.setWidth(1600);
     item.setHeight(100);
     item.setDisplayMode(1);
     item.setPlaying(false);
@@ -4516,6 +4568,7 @@ void SpectrogramCanvasSmokeTest::spectrogramCenteredZoomPreviewShowsTheColumnsOf
         lengthKnown ? decodedEndAt(referenceHop) : 0);
     item.setZoomLevel(0.5);
     QVERIFY(sendPendingBackendZoom(item));
+    item.setWidth(width);
     feedSession(startHop);
     setTestPosition(item, position);
     QSGNode *node = paintSettled(item, nullptr);

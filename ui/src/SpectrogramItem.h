@@ -1334,6 +1334,7 @@ private:
     void applyCanvasScaleLocked(double scale);
     double minimumZoomLevelLocked() const;
     double maximumZoomLevelLocked() const;
+    quint64 trackFramesLocked() const;
     // The zoom at which the track's columns fill the view
     // (ferrous_ffi_spectrogram_fit_zoom), of the frames its data tells or
     // else the clock's duration of the same track; below 0 while its length,
@@ -1681,6 +1682,7 @@ private:
     QMetaObject::Connection m_clockConnection;
     // A copy of the clock's state, which the render thread evaluates.
     PlaybackClockState m_clockState;
+    PlotPlaybackPosition m_plotPosition;
     ViewFollow::ScrubEdge m_scrubEdge;
     bool scrubAnimatingLocked() const { return m_clockState.scrubMoving() || m_scrubEdge.active(); }
     // The playback travel up to m_playbackTravelAt; the shown position's

@@ -424,6 +424,7 @@ void WaveformEditorItem::clockStateChanged() {
                 ? ViewFollow::ScrubEdge::begin(state.positionAt(nowNs), m_drawnRange.first, m_drawnRange.second, nowNs)
                 : ViewFollow::ScrubEdge{};
         }
+        m_plotPosition.clockChanged(m_clockState, state);
         m_clockState = state;
         if (released) {
             reattachLocked();
@@ -1293,7 +1294,7 @@ void WaveformEditorItem::clearPendingRequestLocked() {
 
 double WaveformEditorItem::displayedPositionSecondsLocked(qint64 nowNs) const {
     return std::clamp(
-        m_clockState.positionAt(nowNs), 0.0, std::max(0.0, m_durationSeconds));
+        m_plotPosition.positionAt(m_clockState, nowNs), 0.0, std::max(0.0, m_durationSeconds));
 }
 
 double WaveformEditorItem::displayedPositionSecondsLocked() const {
@@ -3114,6 +3115,7 @@ void WaveformEditorItem::paint(QPainter *painter) {
         crosshairOpacity = m_crosshairOpacity;
         scale = renderScaleLocked();
         position = displayedPositionSecondsLocked(frameNs);
+        m_plotPosition.drawn = position;
         // Tiles made here, a few at a time, come in the next frames; tiles
         // from the workers ask for their own frame.
         const bool tilesContinue = m_playbackTilesInline

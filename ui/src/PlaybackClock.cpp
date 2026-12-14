@@ -52,6 +52,30 @@ std::optional<qint64> PlaybackClockState::reachesAt(double position) const {
     return anchorNs + static_cast<qint64>(untilNs);
 }
 
+void PlotPlaybackPosition::clockChanged(
+    const PlaybackClockState &previous, const PlaybackClockState &next) {
+    if (previous.epoch != next.epoch || previous.trackToken != next.trackToken
+        || previous.scrubbing || next.scrubbing || next.anchorSeconds == 0.0) {
+        *this = {};
+        return;
+    }
+    if (previous.advancing() && !next.advancing()) {
+        pauseFloor = drawn;
+    }
+    // A genuine change of position takes effect even within the same
+    // track. Only a small timing correction bridges a pause and resume.
+    if (next.anchorSeconds >= pauseFloor
+        || pauseFloor - next.anchorSeconds >= PlaybackClock::kJumpThresholdSeconds) {
+        pauseFloor = 0.0;
+    }
+}
+
+double PlotPlaybackPosition::positionAt(const PlaybackClockState &state, qint64 nowNs) const {
+    const double floor = state.durationSeconds > 0.0
+        ? std::min(pauseFloor, state.durationSeconds) : pauseFloor;
+    return std::max(floor, state.positionAt(nowNs));
+}
+
 PlaybackClock::PlaybackClock(QObject *parent)
     : QObject(parent),
       m_timeSource(monotonicNowNs) {
