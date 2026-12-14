@@ -702,19 +702,29 @@ Item {
     bridge->setProperty("soloedChannels", QVariantList{});
     QTRY_COMPARE(soloShown(), (QList<bool>{false, false, false}));
 
-    // A channel can show both, and a solo lights no mute button.
+    // While paused, the buttons and panes follow each change of the mix.
+    bridge->setProperty("currentTrackPath", QStringLiteral("/fixture/track.wav"));
+    bridge->setProperty("playbackState", QStringLiteral("Paused"));
     bridge->setProperty("soloedChannels", QVariantList{true, false, false});
+    QTRY_COMPARE(soloShown(), (QList<bool>{true, false, false}));
+    QTRY_COMPARE(muteShown(), (QList<bool>{false, false, false}));
+    QTRY_COMPARE(greyShown(), (QList<bool>{false, true, true}));
+
+    // A soloed channel can also be muted.
     bridge->setProperty("mutedChannels", QVariantList{true, false, false});
     QTRY_COMPARE(soloShown(), (QList<bool>{true, false, false}));
     QTRY_COMPARE(muteShown(), (QList<bool>{true, false, false}));
     QTRY_COMPARE(greyShown(), (QList<bool>{true, true, true}));
+    bridge->setProperty("mutedChannels", QVariantList{});
+    QTRY_COMPARE(muteShown(), (QList<bool>{false, false, false}));
+    QTRY_COMPARE(greyShown(), (QList<bool>{false, true, true}));
 
     // A change of the solos alone greys out the panes they leave out.
-    bridge->setProperty("mutedChannels", QVariantList{});
-    QTRY_COMPARE(greyShown(), (QList<bool>{false, true, true}));
     bridge->setProperty("soloedChannels", QVariantList{false, true, false});
+    QTRY_COMPARE(soloShown(), (QList<bool>{false, true, false}));
     QTRY_COMPARE(greyShown(), (QList<bool>{true, false, true}));
     bridge->setProperty("soloedChannels", QVariantList{});
+    QTRY_COMPARE(soloShown(), (QList<bool>{false, false, false}));
     QTRY_COMPARE(greyShown(), (QList<bool>{false, false, false}));
 
     // The tenth lane can be soloed even on a stereo output.

@@ -176,6 +176,8 @@ pub(super) fn playback_snapshot_urgency(
         || previous.repeat_mode != next.repeat_mode
         || previous.shuffle_enabled != next.shuffle_enabled
         || previous.stop_after_current != next.stop_after_current
+        || previous.muted_channels_mask != next.muted_channels_mask
+        || previous.soloed_channels_mask != next.soloed_channels_mask
         || previous.duration != next.duration
         // The UI holds its playhead at a seek target until the engine is
         // done with that seek.
@@ -1729,6 +1731,29 @@ mod tests {
             playback_snapshot_urgency(&previous, &landed),
             SnapshotUrgency::Immediate
         );
+    }
+
+    #[test]
+    fn channel_mutes_and_solos_reach_the_ui_while_paused() {
+        let paused = PlaybackSnapshot {
+            state: PlaybackState::Paused,
+            ..PlaybackSnapshot::default()
+        };
+        for (muted_channels_mask, soloed_channels_mask) in [(1, 0), (0, 2)] {
+            let changed = PlaybackSnapshot {
+                muted_channels_mask,
+                soloed_channels_mask,
+                ..paused.clone()
+            };
+            assert_eq!(
+                playback_snapshot_urgency(&paused, &changed),
+                SnapshotUrgency::Immediate
+            );
+            assert_eq!(
+                playback_snapshot_urgency(&changed, &paused),
+                SnapshotUrgency::Immediate
+            );
+        }
     }
 
     #[test]
