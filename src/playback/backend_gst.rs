@@ -332,7 +332,8 @@ enum RunRestart {
     Required,
     /// Waiting for the new run to preroll before it is given the seek.
     Prerolling,
-    /// The new run was given the seek and waits for it to land.
+    /// The run waits for the seek to land before it may play. A paused
+    /// run parking a scrub also waits here, even without a new preroll.
     Seeking,
 }
 
@@ -753,10 +754,14 @@ impl GstPlaybackRuntime {
             } else {
                 self.snapshot.volume
             },
+            // The stage has an applied gain whenever ReplayGain is enabled,
+            // but only the report identifies it as this track's. Wait for
+            // that report on a cold cue instead of starting at unity.
             gain: self
                 .snapshot
                 .replay_gain
-                .map_or(1.0, |report| report.applied.linear),
+                .map(|report| report.applied.linear)
+                .or_else(|| self.gain_stage.output().applied.is_none().then_some(1.0)),
             mix: self.output_mix.load(),
         }
     }
@@ -818,6 +823,9 @@ impl GstPlaybackRuntime {
                     self.scrub_controls(rate.clamp(-1.0, 1.0)),
                 ) {
                     Ok(session) => {
+                        // This position supersedes even a seek still waiting
+                        // for the locator or pipeline. It did not land.
+                        self.snapshot.seek_serial = self.seek_requests;
                         self.scrub = Some(session);
                         self.emit_snapshot();
                     }
@@ -853,7 +861,9 @@ impl GstPlaybackRuntime {
         drop(session);
         self.snapshot.scrub_travel = at.travel;
         self.set_position_sample(at.position, false);
-        // An internal cue must not consume a serial counted by BridgeClient.
+        // Play must wait for the cue, including a FLAC frame lookup
+        // before the pipeline can even take the seek.
+        self.restart.get_or_insert(RunRestart::Seeking);
         self.queue_seek(SeekTarget {
             position: at.position,
             serial: 0,
@@ -2077,16 +2087,16 @@ impl GstPlaybackRuntime {
         }
         if seek.serial != 0 {
             self.snapshot.seek_serial = self.snapshot.seek_serial.max(seek.serial);
-            if let Some(landing) = landing {
-                self.snapshot.seek_landed_serial = seek.serial;
-                let _ = self
-                    .event_tx
-                    .send(PlaybackEvent::Seeked { position: landing });
+        }
+        // While scrubbing, the paused pipeline can still land an earlier
+        // seek or cue. Its position no longer drives the view or analysis.
+        if self.scrub.is_none() && (seek.serial != 0 || seek.cue) {
+            if let Some(position) = landing {
+                if seek.serial != 0 {
+                    self.snapshot.seek_landed_serial = seek.serial;
+                }
+                let _ = self.event_tx.send(PlaybackEvent::Seeked { position });
             }
-        } else if let (true, Some(landing)) = (seek.cue, landing) {
-            let _ = self
-                .event_tx
-                .send(PlaybackEvent::Seeked { position: landing });
         }
         if self.restarting() {
             self.restart = None;
@@ -8196,6 +8206,59 @@ mod engine_tests {
                 assert!(self.errors.is_empty(), "{:?}", self.errors);
             }
         }
+    }
+
+    #[test]
+    fn scrub_supersedes_a_pending_seek_without_losing_its_serial() {
+        let fixtures = Fixtures::new("scrub-seek");
+        for flac in [false, true] {
+            let path = fixtures.wav_or_flac(flac, "seek", 6000);
+            let mut engine = DirectEngine::start();
+            engine.play_until_opened(vec![path], RepeatMode::Off);
+            engine.wait_until("playing", |r| r.snapshot.position_advancing);
+            let r = &mut engine.runtime;
+            r.pause();
+            r.seek(millis(3000), 1);
+            // No bus messages or locator replies until the scrub parks.
+            assert!(r.seek_pending());
+            r.scrub_command(ScrubCommand::Begin {
+                id: 1,
+                track_token: r.snapshot.track_token,
+                origin: millis(1500),
+                rate: 0.0,
+            });
+            r.scrub_command(ScrubCommand::End { id: 1 });
+            engine.wait_until("parked", |r| !r.seek_pending());
+            assert_eq!(engine.runtime.snapshot.seek_serial, 1);
+            assert_eq!(engine.runtime.snapshot.seek_landed_serial, 0);
+            assert!(engine.runtime.snapshot.position.abs_diff(millis(1500)) < millis(50));
+        }
+    }
+
+    #[test]
+    fn play_during_a_flac_scrub_waits_for_the_park_frame() {
+        let fixtures = Fixtures::new("scrub-play");
+        let mut engine = DirectEngine::start();
+        engine.play_until_opened(vec![fixtures.flac("play.flac", 6000)], RepeatMode::Off);
+        engine.wait_until("playing", |r| r.snapshot.position_advancing);
+        let r = &mut engine.runtime;
+        r.scrub_command(ScrubCommand::Begin {
+            id: 1,
+            track_token: r.snapshot.track_token,
+            origin: millis(2500),
+            rate: 0.0,
+        });
+        engine.wait_until("paused", |r| {
+            r.playbin.current_state() == gst::State::Paused
+        });
+        engine.runtime.apply_command(PlaybackCommand::Play);
+        // The locator's reply has not been processed yet.
+        let r = &engine.runtime;
+        assert!(r.locating.is_some());
+        assert_ne!(r.playbin.current_state(), gst::State::Playing);
+        assert_ne!(r.playbin.pending_state(), gst::State::Playing);
+        engine.wait_until("playing from the scrub", |r| r.snapshot.position_advancing);
+        assert!(engine.runtime.snapshot.position >= millis(2500));
     }
 
     #[test]
@@ -16554,6 +16617,39 @@ mod engine_tests {
                 write_tag(&path, TagType::VorbisComments, items);
                 path
             }
+        }
+
+        #[test]
+        fn stopped_scrub_waits_for_the_tracks_gain_and_owns_the_playhead() {
+            let fixtures = Fixtures::new("scrub-gain");
+            let path = fixtures.tagged_flac(
+                "quiet.flac",
+                4000,
+                &[(ItemKey::ReplayGainTrackGain, "-8 dB")],
+            );
+            let mut engine = DirectEngine::start();
+            let r = &mut engine.runtime;
+            r.set_replay_gain(settings(ReplayGainMode::Track, 0.0, 0.0));
+            r.apply_command(PlaybackCommand::LoadQueue(vec![path]));
+            r.scrub_command(ScrubCommand::Begin {
+                id: 1,
+                track_token: r.snapshot.track_token,
+                origin: millis(500),
+                rate: 1.0,
+            });
+            let initial = r.scrub.as_ref().unwrap().controls.lock().gain;
+            engine.wait_until("cue and gain", |r| {
+                !r.seek_pending() && r.snapshot.replay_gain.is_some()
+            });
+            assert_eq!(initial, None);
+            let gain = engine.runtime.scrub_controls(1.0).gain.unwrap();
+            assert!((gain - db_to_linear(-8.0)).abs() < 1e-6);
+            // The cue of the paused playbin must not move analysis back
+            // under the running scrub.
+            assert!(!engine
+                .events
+                .try_iter()
+                .any(|e| matches!(e, PlaybackEvent::Seeked { .. })));
         }
 
         #[test]

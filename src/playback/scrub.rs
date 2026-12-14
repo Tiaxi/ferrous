@@ -22,7 +22,7 @@ use crate::analysis::scrub_pcm::Samples;
 pub(super) struct Controls {
     pub rate: f64,
     pub volume: f32,
-    pub gain: f64,
+    pub gain: Option<f64>,
     pub mix: ChannelMix,
 }
 
@@ -99,10 +99,15 @@ struct Head {
 
 impl Head {
     fn render(&mut self, pcm: &Samples, settings: Controls, samples: &mut [f32]) {
+        // No audio or source travel until the current gain is known.
+        let Some(gain) = settings.gain else {
+            samples.fill(0.0);
+            return;
+        };
         let silent = settings
             .mix
             .silenced(u32::try_from(pcm.channels).expect("at most 64 lanes"));
-        let gain = settings.gain * f64::from(volume_level_to_gain(settings.volume));
+        let gain = gain * f64::from(volume_level_to_gain(settings.volume));
         // Full forward to full reverse takes 80 ms, independent of how
         // frequently the pointer reports. Ease to silence near rest.
         let step = 1.0 / (0.040 * f64::from(pcm.rate));
@@ -364,7 +369,7 @@ mod tests {
         let mut settings = Controls {
             rate: -0.5,
             volume: 0.5,
-            gain: 2.0,
+            gain: None,
             mix: ChannelMix::default(),
         };
         settings.mix.toggle_mute(1);
@@ -373,7 +378,11 @@ mod tests {
             travel: 0.0,
             rate: -0.5,
         };
-        let mut block = [0.0; 480];
+        let mut block = [1.0; 480];
+        head.render(&pcm, settings, &mut block);
+        assert!(block.iter().all(|s| s.abs() < f32::EPSILON));
+        assert!(head.travel.abs() < f64::EPSILON);
+        settings.gain = Some(2.0);
         head.render(&pcm, settings, &mut block);
         push_block(
             &stream.input,
@@ -427,7 +436,7 @@ mod tests {
             let settings = Controls {
                 rate,
                 volume: 1.0,
-                gain: 1.0,
+                gain: Some(1.0),
                 mix: ChannelMix::default(),
             };
             let mut head = Head {
@@ -466,7 +475,7 @@ mod tests {
         let mut settings = Controls {
             rate: 0.2,
             volume: 1.0,
-            gain: 1.0,
+            gain: Some(1.0),
             mix: ChannelMix::default(),
         };
         let mut head = Head {
