@@ -1332,7 +1332,7 @@ private:
     // The window's device pixel ratio, or the current one without a window.
     double windowDevicePixelRatio() const;
     void applyCanvasScaleLocked(double scale);
-    double minimumZoomLevelLocked() const;
+    std::optional<double> minimumZoomLevelLocked() const;
     double maximumZoomLevelLocked() const;
     quint64 trackFramesLocked() const;
     // The zoom at which the track's columns fill the view
