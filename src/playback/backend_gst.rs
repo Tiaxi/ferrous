@@ -2722,7 +2722,8 @@ impl GstPlaybackRuntime {
         self.finish_scrub();
         self.reset_failures();
         self.snapshot.audio_track = number;
-        self.snapshot.channel_levels = Arc::default();
+        self.snapshot
+            .enter_source(index, &TrackChangeKind::AudioTrack);
         self.reset_channel_mute_state();
         self.snapshot.current_bitrate_kbps = None;
         self.snapshot.duration = Duration::ZERO;
@@ -8698,12 +8699,20 @@ mod engine_tests {
         engine.wait_until("seek", |e| !e.seeked.is_empty());
         engine.send(PlaybackCommand::Pause);
         engine.wait_until("paused", |e| e.snapshot.state == PlaybackState::Paused);
+        engine.send(PlaybackCommand::ChannelLevels(
+            crate::playback::ChannelLevelChange {
+                track_token,
+                adjustment: Some((0, 12)),
+            },
+        ));
+        engine.wait_until("channel level", |e| !e.snapshot.channel_levels.is_empty());
         engine.send(PlaybackCommand::SelectAudioTrack {
             track_token,
             number: 1,
         });
         let choice = engine.wait_for_changes(2);
         assert!(matches!(choice.kind, TrackChangeKind::AudioTrack));
+        assert!(engine.snapshot.channel_levels.is_empty());
         engine.wait_for_playing(0, millis(2000));
         assert_eq!(engine.snapshot.state, PlaybackState::Paused);
         assert!(

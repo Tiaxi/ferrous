@@ -682,6 +682,10 @@ Window {
     slider->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(window, Qt::Key_Left);
     QTRY_COMPARE(bridge->property("channelLevels").toList(), QVariantList{1});
+    QTest::keyClick(window, Qt::Key_Up);
+    QCOMPARE(slider->property("value").toDouble(), 0.0);
+    QTest::keyClick(window, Qt::Key_Down);
+    QCOMPARE(slider->property("value").toDouble(), -0.5);
     QTest::keyClick(window, Qt::Key_Home);
     QTRY_COMPARE(bridge->property("channelLevels").toList(), QVariantList{121});
     QTest::keyClick(window, Qt::Key_End);
@@ -739,6 +743,38 @@ Window {
     QVERIFY(!slider->isVisible());
     window->resize(640, 320);
     QTRY_VERIFY(slider->isVisible());
+
+    // A mixer that no longer fits must leave the corner free at rest and
+    // allow one lane to preview. A resize back can restore the full mixer.
+    layer->forceActiveFocus();
+    QTest::mouseMove(window, QPoint(450, 90));
+    window->resize(640, 200);
+    QTRY_VERIFY(!layer->property("mixerActive").toBool());
+    QVERIFY(!layer->property("cornerWanted").toBool());
+    QTRY_VERIFY(!layoutPending(volume));
+    QTest::mouseMove(window, volume->mapToScene(volume->boundingRect().center()).toPoint());
+    QVERIFY(settlesTo(animations, [&]() { return slider->isVisible(); }));
+    QTest::mouseMove(window, QPoint(450, 90));
+    QVERIFY(settlesTo(animations, [&]() { return !slider->isVisible(); }));
+    window->resize(640, 320);
+    QTRY_VERIFY(layer->property("mixerActive").toBool());
+
+    // Returning from the larger viewer must retire a fallback that the
+    // pane cannot display, including a pin that would take Escape.
+    // The viewer gives the plot back before the pane resizes it.
+    layer->setProperty("controlsInViewer", true);
+    layer->setProperty("controlsInViewer", false);
+    QVERIFY(!layer->property("mixerRequested").toBool());
+    window->resize(330, 200);
+    QTRY_COMPARE(layer->width(), 330.0);
+    click(volume);
+    QTRY_COMPARE(bridge->property("viewerRequests").toInt(), 2);
+    layer->setProperty("controlsInViewer", true);
+    QTRY_VERIFY(slider->isVisible());
+    layer->setProperty("controlsInViewer", false);
+    QTRY_VERIFY(!slider->isVisible());
+    QVERIFY(!volume->property("checked").toBool());
+    QCOMPARE(layer->property("expandedChannel").toInt(), -1);
     bridge->setProperty("channelButtonsVisibility", 0);
     QTRY_VERIFY(!mixer->isVisible() && !slider->isVisible() && !volume->isVisible());
 }

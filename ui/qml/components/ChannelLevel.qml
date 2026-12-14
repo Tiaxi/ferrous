@@ -63,8 +63,14 @@ Item {
         }
         Keys.onEscapePressed: root.dismissed()
         Keys.onPressed: function(event) {
-            if (KeyUtils.isUnmodified(event) && (event.key === Qt.Key_End || event.key === Qt.Key_Home)) {
+            if (!KeyUtils.isUnmodified(event)) return
+            if (event.key === Qt.Key_End || event.key === Qt.Key_Home) {
                 root.adjusted(event.key === Qt.Key_End ? 0 : 121)
+                event.accepted = true
+            } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+                // A horizontal Slider handles only Left and Right.
+                const step = event.key === Qt.Key_Up ? -1 : 1
+                root.adjusted(Math.max(0, Math.min(121, root.attenuation + step)))
                 event.accepted = true
             }
         }

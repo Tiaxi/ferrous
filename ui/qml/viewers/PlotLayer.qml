@@ -33,8 +33,14 @@ Item {
         + "/" + (root.uiBridge.audioTrack || 0)
     property int pinnedChannel: -1
     property Item previewHead: null
-    readonly property int expandedChannel: root.previewHead ? root.previewHead.channelIndex : root.pinnedChannel
+    readonly property int expandedChannel: {
+        const head = root.previewHead || (root.pinnedChannel >= 0 ? laneHeads.itemAt(root.pinnedChannel) : null)
+        return head && head.levelFits ? head.channelIndex : -1
+    }
     property bool mixerRequested: false
+    // The viewer relinquishes the plot before the pane's anchors resize
+    // it. Remember where a request belongs when we open the larger view.
+    property bool viewerOnly: false
     // The entire plate, including the space between controls, is a single
     // target. Give the pointer time to come back after a small excursion.
     Timer {
@@ -48,6 +54,7 @@ Item {
         onActivated: root.dismissLevel()
     }
     function dismissLevel() {
+        root.viewerOnly = false
         root.previewHead = null
         root.pinnedChannel = -1
         root.mixerRequested = false
@@ -65,27 +72,29 @@ Item {
     }
     readonly property bool mixerActive: root.levelsAvailable && root.mixerRequested && root.mixerFits
     function toggleMixer() {
-        root.previewHead = null
-        root.pinnedChannel = -1
-        if (!root.mixerFits && !root.controlsInViewer && root.openMixerViewer) {
-            root.mixerRequested = true
-            root.openMixerViewer()
-        } else {
-            root.mixerRequested = !root.mixerRequested
-        }
+        const close = root.mixerActive || (root.controlsInViewer && root.mixerRequested)
+        const fits = root.mixerFits
+        root.dismissLevel()
+        if (close) return
+        root.mixerRequested = true
+        root.showInViewerIfNeeded(fits)
+    }
+    function showInViewerIfNeeded(fits) {
+        root.viewerOnly = !fits && !root.controlsInViewer && !!root.openMixerViewer
+        if (root.viewerOnly) root.openMixerViewer()
     }
     function toggleLevel(index) {
         root.mixerRequested = false
         // Pin before releasing the preview so the slider stays in place.
-        root.pinnedChannel = root.pinnedChannel === index ? -1 : index
+        root.pinnedChannel = root.pinnedChannel === index && root.expandedChannel === index ? -1 : index
         root.previewHead = null
-        if (root.pinnedChannel < 0) return
-        const head = laneHeads.itemAt(index)
-        if (head && !head.levelFits && !root.controlsInViewer && root.openMixerViewer)
-            root.openMixerViewer()
+        root.showInViewerIfNeeded(root.pinnedChannel < 0 || laneHeads.itemAt(index).levelFits)
     }
     onLevelsAvailableChanged: {
         if (!root.levelsAvailable) root.dismissLevel()
+    }
+    onControlsInViewerChanged: {
+        if (!root.controlsInViewer && root.viewerOnly) root.dismissLevel()
     }
     onLaneCountChanged: {
         if (root.pinnedChannel >= root.laneCount) root.pinnedChannel = -1
@@ -369,7 +378,7 @@ Item {
     // reveal as the viewer opened and, under the closing viewer, back out.
     readonly property bool cornerWanted: root.beforeAudio
         || (!root.controlsInViewer && (root.plotPointerOn || root.paneHovered || modeSwitch.pointerHovered
-            || modeSwitch.focusInside || zoomPlate.focusInside || root.viewAutoscrolling || root.mixerRequested))
+            || modeSwitch.focusInside || zoomPlate.focusInside || root.viewAutoscrolling || root.mixerActive))
 
     // As a view follows again, "Not following" leaves the plate as it came
     // (PlotZoomPlate's notice): with the row staying, its text fades out
@@ -556,7 +565,7 @@ Item {
             levelAvailable: root.levelsAvailable && index < 64
             levelRoom: root.levelRoom
             mixerActive: root.mixerActive
-            levelPinned: root.pinnedChannel === index
+            levelPinned: root.pinnedChannel === index && levelFits
             levelExpanded: root.mixerActive || root.expandedChannel === index
             attenuation: root.levels[index] || 0
             levelSource: root.levelSource
@@ -564,7 +573,7 @@ Item {
             onToggleLevel: root.toggleLevel(index)
             onDismissLevel: root.dismissLevel()
             onPreviewLevel: {
-                if (root.pinnedChannel < 0 && !root.mixerRequested && !levelMenu.visible
+                if (root.pinnedChannel < 0 && !root.mixerActive && !levelMenu.visible
                         && !root.viewAutoscrolling && !root._handHolds
                         && (!root.previewHead || !root.previewHead.holdsPreview))
                     root.previewHead = laneHead
