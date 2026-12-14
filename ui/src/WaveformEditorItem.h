@@ -921,6 +921,7 @@ private:
     QMetaObject::Connection m_clockConnection;
     // A copy of the clock's state, which the render thread evaluates.
     PlaybackClockState m_clockState;
+    PlotPlaybackPosition m_plotPosition;
     ViewFollow::ScrubEdge m_scrubEdge;
     bool scrubAnimatingLocked() const { return m_clockState.scrubMoving() || m_scrubEdge.active(); }
     double m_durationSeconds{0.0};

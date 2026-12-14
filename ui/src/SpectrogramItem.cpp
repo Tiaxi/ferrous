@@ -2891,6 +2891,7 @@ void SpectrogramItem::clockStateChanged() {
                 ? ViewFollow::ScrubEdge::begin(next.positionAt(nowNs), drawnRange.first, drawnRange.second, nowNs)
                 : ViewFollow::ScrubEdge{};
         }
+        m_plotPosition.clockChanged(previous, next);
         m_clockState = next;
         if (next.trackToken != previous.trackToken
             || next.durationSeconds != previous.durationSeconds) {
@@ -4074,10 +4075,16 @@ double SpectrogramItem::minimumZoomLevelLocked() const {
     if (w <= 0) {
         return 1.0;
     }
-    // Use the full track estimate so the zoom-out limit is stable from
-    // the first chunk (set from file metadata) and doesn't shift as
-    // decoding progresses.  Fall back to maxColumnIndex for streams
-    // where the estimate may lag behind actual content.
+    // The session's column estimate includes padding that goes away at
+    // EOF and is rounded anew at each hop. Use the file's length instead,
+    // with a whole sample hop large enough to fit it across the view.
+    constexpr double kBackendMinZoom = 0.05;
+    if (const auto frames = trackFramesLocked(); frames > 0) {
+        const double hop = std::ceil(static_cast<double>(frames) / w);
+        return std::clamp(referenceHopLocked() / hop, kBackendMinZoom, 1.0);
+    }
+    // Streams of unknown length have only the estimate and the extent
+    // already decoded, which can run past it.
     const qint64 totalCols = std::max(
         static_cast<qint64>(m_precomputedTotalColumnsEstimate),
         m_precomputedMaxColumnIndex >= 0
@@ -4086,11 +4093,7 @@ double SpectrogramItem::minimumZoomLevelLocked() const {
     if (totalCols <= 0) {
         return 1.0;
     }
-    // Normalize to reference-hop columns.  With zoom-adapted decimation
-    // the backend reports fewer columns at sub-1.0 zoom (larger hop).
-    // Without normalization, the minimum zoom tightens as you zoom out,
-    // preventing full-song view.  The product totalCols × hop is the
-    // track's sample count and stays constant across zoom levels.
+    // Normalize the session's columns to reference-hop columns.
     const qint64 referenceCols = m_precomputedHopSize > 0
         ? totalCols * static_cast<qint64>(m_precomputedHopSize)
               / static_cast<qint64>(referenceHopLocked())
@@ -4098,14 +4101,6 @@ double SpectrogramItem::minimumZoomLevelLocked() const {
     if (referenceCols <= static_cast<qint64>(w)) {
         return 1.0;
     }
-    // Mirror the Rust-side clamp in AnalysisCommand::SetSpectrogramZoomLevel
-    // (`.clamp(0.05, 16.0)`).  If Qt lets the user request a zoom below
-    // Rust's floor, setSpectrogramZoomLevel(0.04) gets clamped to 0.05
-    // on the backend, the session restarts at a slightly different
-    // effective hop than Qt expected, and the next widthSettle-driven
-    // re-send gets clamped the same way — the user sees their zoom-out
-    // attempts "restart the same zoom level over and over".
-    constexpr double kBackendMinZoom = 0.05;
     const double trackFit =
         static_cast<double>(w) / static_cast<double>(referenceCols);
     return std::max(trackFit, kBackendMinZoom);
@@ -4389,9 +4384,9 @@ double SpectrogramItem::defaultZoomLevel() const {
     return m_defaultZoomLevel;
 }
 
-double SpectrogramItem::fitZoomLocked() const {
+quint64 SpectrogramItem::trackFramesLocked() const {
     const int rate = m_precomputedSampleRateHz;
-    std::uint64_t frames = m_precomputedTrackFrames;
+    quint64 frames = m_precomputedTrackFrames;
     if (frames == 0
         && rate > 0
         && m_clockState.trackToken != 0
@@ -4401,9 +4396,15 @@ double SpectrogramItem::fitZoomLocked() const {
         // The data does not tell its file's frames, as a rolling session's
         // after a gapless continuation does not: the clock's length of the
         // same track does.
-        frames = static_cast<std::uint64_t>(
+        frames = static_cast<quint64>(
             std::llround(m_clockState.durationSeconds * static_cast<double>(rate)));
     }
+    return frames;
+}
+
+double SpectrogramItem::fitZoomLocked() const {
+    const auto frames = trackFramesLocked();
+    const int rate = m_precomputedSampleRateHz;
     const double w = std::floor(width());
     if (frames == 0 || rate <= 0 || m_precomputedFftSize <= 0 || !(w > 0.0)) {
         return -1.0;
@@ -6292,7 +6293,7 @@ double SpectrogramItem::currentRenderPositionSecondsLocked(
     if (positionHeldLocked(nowNs)) {
         return std::max(0.0, m_positionHoldTrajectory.positionAt(nowNs) + m_positionHoldOffset);
     }
-    return std::max(0.0, m_clockState.positionAt(nowNs) + m_gaplessPositionOffset);
+    return std::max(0.0, m_plotPosition.positionAt(m_clockState, nowNs) + m_gaplessPositionOffset);
 }
 
 double SpectrogramItem::playbackTravelSecondsLocked(
@@ -6888,6 +6889,9 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
             // the columns, in one frame.
             const bool frameHeld = holdsShownFrameLocked(
                 hasCanvas, canvasIsView, preview.active, rollingMode, cw, ch, canvasZoom, displayLeft);
+            if (!frameHeld && !positionHeldLocked(monotonicNs(renderNow))) {
+                m_plotPosition.drawn = clampedPositionSeconds - m_gaplessPositionOffset;
+            }
             // Where the overlays are placed: the view's start, and where
             // its first column is drawn.
             const qint64 overlayLeft = frameHeld ? m_shownFrame.displayLeft : displayLeft;
@@ -8336,6 +8340,12 @@ void SpectrogramItem::wheelEvent(QWheelEvent *event) {
     const double minZoom = minimumZoomLevelLocked();
     const double maxZoom = maximumZoomLevelLocked();
     const double currentZoom = m_zoomLevel;
+    // A changed estimate or a wider view can put the current zoom
+    // below the limit. Scrolling out must never zoom in, or move the
+    // anchor of a detached view when the zoom cannot change.
+    if ((steps < 0 && currentZoom <= minZoom) || (steps > 0 && currentZoom >= maxZoom)) {
+        return;
+    }
     // A view the user moved zooms about the pointer: the time under it
     // stays there. One that follows the playhead, or glides back to it,
     // zooms about the playhead.

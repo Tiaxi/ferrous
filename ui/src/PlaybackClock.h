@@ -206,3 +206,14 @@ private:
     double m_positionStepSeconds{0.0};
     double m_frameRate{kDefaultFrameRate};
 };
+
+// A pause report can arrive just after a frame extrapolated past it.
+// Keep the plot at the last position it actually drew until playback
+// catches up. The clock itself still reports the exact pipeline position.
+struct PlotPlaybackPosition {
+    double drawn{0.0};
+    double pauseFloor{0.0};
+
+    void clockChanged(const PlaybackClockState &previous, const PlaybackClockState &next);
+    double positionAt(const PlaybackClockState &state, qint64 nowNs) const;
+};

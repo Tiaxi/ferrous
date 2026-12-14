@@ -25,6 +25,9 @@ private slots:
     void spectrogramCenteredSeekFollowsLocalVisualClock();
     void spectrogramEarlyCenteredSeekFollowsLocalVisualClockBeforePrecomputedReady();
     void visualizationsDrawTheSharedPlaybackClock();
+    void pauseBehindTheLastFrameDoesNotRewindThePlot_data();
+    void pauseBehindTheLastFrameDoesNotRewindThePlot();
+    void pauseKeepsTheWaveformStillButAllowsASeek();
     void scrubPacesBothPlotsBetweenOutputReports();
     void scrubEasesIntoEitherEdge();
     void scrubReleaseHoldsBothPlotsUntilPlaybackGlidesBack();
@@ -826,6 +829,73 @@ void SpectrogramPlaybackSmokeTest::visualizationsDrawTheSharedPlaybackClock() {
             QVERIFY(left <= position && left + 40.0 >= position);
         }
     }
+}
+
+void SpectrogramPlaybackSmokeTest::pauseBehindTheLastFrameDoesNotRewindThePlot_data() {
+    QTest::addColumn<bool>("rolling");
+    QTest::addColumn<int>("hop");
+    QTest::newRow("centered, one column") << false << 8192;
+    QTest::newRow("centered, several columns") << false << 512;
+    QTest::newRow("rolling") << true << 512;
+}
+
+void SpectrogramPlaybackSmokeTest::pauseBehindTheLastFrameDoesNotRewindThePlot() {
+    QFETCH(bool, rolling);
+    QFETCH(int, hop);
+    TestTime time;
+    SpectrogramItem item;
+    time.drive(item);
+    prepareHighRatePlayback(item, 32, 24, 4, rolling, hop);
+    PlaybackClock &clock = testClock(item);
+    setTestPosition(item, 0.5, 1);
+    time.advance(0.013);
+    QSGNode *node = paintSettled(item, nullptr);
+    const auto shown = item.m_drawnRange;
+    const auto playhead = item.m_shownFrame.playheadRect;
+    // At 0.513 s the plot has just crossed a column. The pipeline
+    // paused 8 ms earlier, before the GUI learned about it.
+    PlaybackSample sample{0.505, time.nowNs - 8'000'000, false, 0.0, 1};
+    for (bool advancing : {false, false, true}) {
+        sample.advancing = advancing;
+        if (advancing) sample.sampledAtNs = time.nowNs;
+        clock.applySample(sample, false);
+        item.setPlaying(advancing);
+        node = paintSettled(item, node);
+        QCOMPARE(clock.currentPositionSeconds(), sample.positionSeconds);
+        QCOMPARE(item.m_drawnRange, shown);
+        QCOMPARE(item.m_shownFrame.playheadRect, playhead);
+        time.advance(0.05);
+    }
+    node = paintSettled(item, node);
+    QVERIFY(item.m_drawnRange.first > shown.first);
+    delete node;
+}
+
+void SpectrogramPlaybackSmokeTest::pauseKeepsTheWaveformStillButAllowsASeek() {
+    TestTime time;
+    WaveformEditorItem wave;
+    time.drive(wave);
+    wave.setWidth(400);
+    wave.setHeight(40);
+    wave.setDurationSeconds(4.0);
+    wave.setZoomLevel(10.0);
+    wave.setPlaying(true);
+    setTestPosition(wave, 1.0, 1);
+    time.advance(0.1);
+    QImage frame(400, 40, QImage::Format_ARGB32_Premultiplied);
+    QPainter painter(&frame);
+    wave.paint(&painter);
+    const auto shown = wave.m_drawnRange;
+    PlaybackClock &clock = testClock(wave);
+    clock.applySample({1.09, time.nowNs, false, 4.0, 1}, false);
+    wave.setPlaying(false);
+    wave.paint(&painter);
+    QCOMPARE(wave.m_drawnRange, shown);
+    QCOMPARE(wave.positionSeconds(), 1.1);
+    clock.holdAt(1.08);
+    wave.paint(&painter);
+    QCOMPARE(wave.positionSeconds(), 1.08);
+    QVERIFY(wave.m_drawnRange.first < shown.first);
 }
 
 void SpectrogramPlaybackSmokeTest::scrubPacesBothPlotsBetweenOutputReports() {
