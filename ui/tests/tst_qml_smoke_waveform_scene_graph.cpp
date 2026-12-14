@@ -281,6 +281,18 @@ void WaveformSceneGraphSmokeTest::waveformEditorBuildsPlaybackTilesWithinFrameBu
         QVERIFY(rendered > 0);
         QVERIFY(rendered <= 2);
     }
+    // A reverse scrub while transport is paused needs the tile on the
+    // left next. Give the worker room for just that one.
+    item.m_playing = false;
+    item.m_clockState.scrubbing = true;
+    item.m_clockState.rate = -1.0;
+    QVERIFY(item.playbackTilesEligibleLocked(visibleStart, visibleEnd));
+    QVERIFY(!item.m_playbackTiles.contains(firstTile - 1));
+    QCOMPARE(item.renderMissingPlaybackTilesLocked(visibleStart, visibleEnd, 180, 1), 1);
+    QVERIFY(item.m_playbackTiles.contains(firstTile - 1));
+    item.m_clockState.scrubbing = false;
+    item.m_clockState.rate = 0.0;
+    item.m_playing = true;
     const auto paints = item.playbackTilePaintsLocked(
         visibleStart, visibleEnd, 320, 180);
     QVERIFY(!paints.empty());
@@ -1163,6 +1175,15 @@ void WaveformSceneGraphSmokeTest::waveformEditorDrawsMarkersByLogicalSpacing() {
     QVERIFY(item.samplePointsVisibleLocked());
     QVERIFY(item.renderDetailDirectlyLocked(start, end));
     QVERIFY(!item.playbackTilesEligibleLocked(start, end));
+    // At sample zoom a reverse scrub can cross the left edge of the
+    // decoded window. Keep drawing its overlap while waiting for more.
+    item.m_playing = false;
+    item.m_clockState.scrubbing = true;
+    item.m_clockState.rate = -1.0;
+    const double edge = item.m_detail.startSeconds;
+    const double half = (end - start) / 2.0;
+    QVERIFY(!item.detailCoversRangeLocked(edge - half, edge + half));
+    QVERIFY(item.renderDetailDirectlyLocked(edge - half, edge + half));
 }
 
 void WaveformSceneGraphSmokeTest::waveformEditorMakesPlaybackTilesOnWorkers() {

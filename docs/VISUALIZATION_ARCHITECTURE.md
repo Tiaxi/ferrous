@@ -410,7 +410,12 @@ On release, [ViewFollow](../ui/src/ViewFollow.h) decides when to glide back.
 
 The glide follows playback time. Switching between centered plots transfers
 the center of a detached view and arms it again for the current playhead.
-A rolling spectrogram always follows playback.
+
+A [scrub](SHORTCUTS.md#scrub-through-a-track) parks the last drawn range
+on release. Playback starts the glide from the playhead’s fraction of that
+range, without waiting for the pan threshold. A rolling spectrogram shows
+playback history and accepts no scrub gestures. Scrubbing the waveform
+leaves that history alone until the final seek.
 
 **Switching from centered to rolling** needs a whole view of history behind
 the playhead. A centered session can fill the missing left half. If the session

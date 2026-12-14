@@ -172,6 +172,7 @@ pub enum BridgeCommand {
 
 #[derive(Debug, Clone)]
 pub enum BridgePlaybackCommand {
+    Scrub(crate::playback::ScrubCommand),
     Play,
     Pause,
     Stop,
@@ -1004,6 +1005,7 @@ struct LastFmPlaybackTracker {
     duration_seconds: Option<u32>,
     started_at_utc: Option<i64>,
     listened_duration: Duration,
+    counted_scrub: Duration,
     last_listen_tick: Option<Instant>,
     now_playing_sent: bool,
     scrobble: PlayScrobble,
@@ -1914,10 +1916,11 @@ impl BridgeLoopRuntime {
     /// stopped, the engine reports each change itself, so the bridge sleeps
     /// until an event or a command wakes it.
     fn next_playback_poll_delay(&self) -> Option<Duration> {
-        (self.state.playback.state == PlaybackState::Playing).then(|| {
-            self.playing_poll_interval
-                .saturating_sub(self.last_playing_poll.elapsed())
-        })
+        (self.state.playback.state == PlaybackState::Playing || self.state.playback.scrub_id != 0)
+            .then(|| {
+                self.playing_poll_interval
+                    .saturating_sub(self.last_playing_poll.elapsed())
+            })
     }
 
     fn next_snapshot_emit_delay(&self) -> Option<Duration> {
@@ -1935,6 +1938,9 @@ impl BridgeLoopRuntime {
     }
 
     fn snapshot_heartbeat_interval(&self) -> Option<Duration> {
+        if self.state.playback.scrub_id != 0 {
+            return Some(Duration::from_millis(16));
+        }
         match self.state.playback.state {
             PlaybackState::Playing => Some(self.playing_snapshot_interval),
             PlaybackState::Paused if self.state.playback.current.is_some() => {
@@ -2846,7 +2852,8 @@ impl BridgeLoopRuntime {
     }
 
     fn poll_playback_if_due(&mut self) {
-        if self.state.playback.state == PlaybackState::Playing
+        if (self.state.playback.state == PlaybackState::Playing
+            || self.state.playback.scrub_id != 0)
             && self.last_playing_poll.elapsed() >= self.playing_poll_interval
         {
             self.playback.command(PlaybackCommand::Poll);

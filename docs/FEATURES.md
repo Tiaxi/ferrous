@@ -138,7 +138,9 @@ and write tags, use a tool such as [rsgain](https://github.com/complexlogic/rsga
 ## Spectrogram and waveform
 
 Press `Ctrl+1` for the spectrogram or `Ctrl+2` for the waveform. The wheel zooms
-in and out, down to individual samples in the waveform. Double-click a plot
+in and out, down to individual samples in the waveform. In the waveform or
+a **Centered** spectral plot, [drag to scrub](SHORTCUTS.md#scrub-through-a-track)
+through a passage in either direction. Double-click a plot
 to open its viewer. All plots start at the same time scale. Press `Ctrl+0`
 to return to that scale, or scroll out to see the whole waveform.
 If the waveform shows more time or finer detail than the spectrogram can,
@@ -266,7 +268,10 @@ The Flatpak ships without it.
 
 A track must be **longer than 30 seconds**. It qualifies after you listen to
 half the track or four minutes, whichever comes first. Seeking ahead adds no
-listening time. Hover over the Last.fm indicator for progress.
+listening time. When you [scrub](SHORTCUTS.md#scrub-through-a-track), each
+pass counts the length of audio you hear in either direction. Scrubbing five
+seconds of audio at 20% speed adds five seconds. Hover over the Last.fm
+indicator for progress.
 
 Ferrous saves each qualifying play and sends it immediately by default.
 Under **Send scrobbles**, choose **When the track ends or changes** to wait until

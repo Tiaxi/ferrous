@@ -70,6 +70,7 @@ private slots:
     void positionIsItsWholeSecondAndALengthIsRounded();
     void steadyPlaybackAdvancesInRealTime();
     void lateDeliveryDoesNotDelayThePosition();
+    void scrubFollowsOutputTimeBetweenIrregularReports();
     void pauseHoldsAndResumeStartsFromTheNewSample();
     void seekHoldsTheTargetUntilTheEngineLands();
     void seekLandingElsewhereStartsOverFromTheLanding();
@@ -179,6 +180,42 @@ void PlaybackClockTest::lateDeliveryDoesNotDelayThePosition() {
         clock.applySample(sample(30.0 + seconds(sampledAt - kStart), sampledAt, true), false);
         QVERIFY(std::abs(clock.positionAt(m_now) - (30.0 + seconds(m_now - kStart))) < 1e-9);
         QCOMPARE(clock.state().rate, 1.0);
+    }
+}
+
+void PlaybackClockTest::scrubFollowsOutputTimeBetweenIrregularReports() {
+    PlaybackClock clock;
+    attach(clock);
+    clock.setPositionStepSeconds(0.001);
+    for (double rate : {1.0, -1.0, 0.2, -0.2}) {
+        const qint64 start = m_now;
+        PlaybackSample report = sample(10.0, start, false);
+        report.scrubbing = true;
+        report.scrubRate = rate;
+        clock.applySample(report, true);
+        QVERIFY(!clock.advancing());
+        QVERIFY(clock.nextTickNs().has_value());
+        double previous = clock.currentPositionSeconds();
+        for (int frame = 1; frame <= 24; ++frame) {
+            m_now += 8 * kMs;
+            if (frame % 3 == 0) {
+                // A late sample, with a little output clock quantization.
+                report.sampledAtNs = m_now - (frame % 5 + 2) * kMs;
+                report.positionSeconds = 10.0 + rate * seconds(report.sampledAtNs - start)
+                    + (frame % 2 == 0 ? 0.001 : -0.001);
+                clock.applySample(report, false);
+            }
+            const double at = clock.currentPositionSeconds();
+            QVERIFY(std::abs(at - previous - 0.008 * rate) < 0.0001);
+            previous = at;
+        }
+        report.positionSeconds = previous;
+        report.sampledAtNs = m_now;
+        report.scrubRate = 0.0;
+        clock.applySample(report, false);
+        m_now += 100 * kMs;
+        QCOMPARE(clock.currentPositionSeconds(), previous);
+        QVERIFY(!clock.nextTickNs().has_value());
     }
 }
 

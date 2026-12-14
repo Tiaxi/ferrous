@@ -753,6 +753,10 @@ SCOPES.update({
                           (("vi-spectrogram-panned-decoded", "2.5 s later"), ("vi-rolling-zoomed", "Rolling, zoomed")))]
              + [[("main", "vi-waveform-zoomed", _PANE, "Waveform zoomed, light", dict(_HALF, theme="light")),
                  ("main", "vi-waveform-panned", _PANE, "Middle-dragged back, light", dict(_HALF, theme="light"))]]),
+            ("vi-scrub", "Scrub origin, playhead and signed speed", "dark",
+             [[("main", "vi-scrub-centered", _PANE, "Reverse in the centered spectrogram", _HALF),
+               ("main", "vi-scrub-waveform", _PANE, "Forward from pause", _HALF)],
+              [("main", "vi-scrub-waveform", _PANE, "Forward in the light theme", dict(_HALF, theme="light"))]]),
             ("vi-moves-band", "The band through a drag, Follow Playhead and the two seeks: the seek bar at 1:1 from "
              "the recordings", "dark",
              [[dict(strip=nm, item=(152, 4, 1240, 40), times=[t], zoom=1, pad=0, lh=16, gap=4, label=f"{lb}: about {t:+d} ms")]
@@ -772,6 +776,8 @@ SCOPES.update({
              "the view staying where the drag put it while the playhead runs on; the way back"),
             ("sheet", "vi-spectrogram-views", "dark", "The centred spectrogram's view: following, dragged, filled in; rolling zoomed",
              "the moved view's columns arriving; nothing jumping back"),
+            ("sheet", "vi-scrub", "dark", "Scrubbing in both directions",
+             "the dotted start marker, the moving playhead and the signed speed across both themes"),
             ("sheet", "vi-autoscroll-band", "dark", "Autoscroll: the band every 0.4 s from the recording, 1:1",
              "slow near the click, faster at the edge, going on outside the window, then stopping"),
             ("sheet", "vi-moves-band", "dark", "The band through a drag, F and the two seeks, frame by frame, 1:1",

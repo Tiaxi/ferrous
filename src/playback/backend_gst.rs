@@ -39,6 +39,7 @@ use super::{
     PlaybackErrorOutcome, PlaybackEvent, PlaybackSnapshot, PlaybackState, RepeatMode,
     ReplayGainReport, TrackChangeKind, TrackPick,
 };
+use super::{scrub, ScrubCommand};
 use super::{AudioDevice, AudioOutput};
 use crate::file_identity::{self, file_id, FileId, ResolvedPath, WatchedFile};
 
@@ -331,7 +332,8 @@ enum RunRestart {
     Required,
     /// Waiting for the new run to preroll before it is given the seek.
     Prerolling,
-    /// The new run was given the seek and waits for it to land.
+    /// The run waits for the seek to land before it may play. A paused
+    /// run parking a scrub also waits here, even without a new preroll.
     Seeking,
 }
 
@@ -356,6 +358,8 @@ enum OutputRise {
 }
 
 struct GstPlaybackRuntime {
+    scrub: Option<scrub::Session>,
+    scrub_sink: String,
     playbin: gst::Element,
     monitor: Option<Monitor>,
     output_sink: Option<gst::Element>,
@@ -664,6 +668,8 @@ impl GstPlaybackRuntime {
         let (stream_volume, stream_volume_rx) = StreamVolumeWatch::new(1.0);
         Self {
             playbin,
+            scrub: None,
+            scrub_sink: String::from("fakesink"),
             monitor: None,
             output_sink: None,
             routing: Routing::default(),
@@ -727,9 +733,165 @@ impl GstPlaybackRuntime {
     }
 
     fn emit_snapshot(&self) {
-        let _ = self
-            .event_tx
-            .send(PlaybackEvent::Snapshot(self.snapshot.clone()));
+        let mut snapshot = self.snapshot.clone();
+        if let Some(session) = &self.scrub {
+            let at = *session.progress.lock();
+            snapshot.position = at.position;
+            snapshot.scrub_travel = at.travel;
+            snapshot.scrub_id = session.id;
+            snapshot.position_advancing = false;
+            snapshot.scrub_rate = at.rate;
+            snapshot.position_sampled_at = at.sampled_at;
+        }
+        let _ = self.event_tx.send(PlaybackEvent::Snapshot(snapshot));
+    }
+
+    fn scrub_controls(&self, rate: f64) -> scrub::Controls {
+        scrub::Controls {
+            rate,
+            volume: if self.stream_muted {
+                0.0
+            } else {
+                self.snapshot.volume
+            },
+            // The stage has an applied gain whenever ReplayGain is enabled,
+            // but only the report identifies it as this track's. Wait for
+            // that report on a cold cue instead of starting at unity.
+            gain: self
+                .snapshot
+                .replay_gain
+                .map(|report| report.applied.linear)
+                .or_else(|| self.gain_stage.output().applied.is_none().then_some(1.0)),
+            mix: self.output_mix.load(),
+        }
+    }
+
+    fn scrub_command(&mut self, command: ScrubCommand) {
+        match command {
+            ScrubCommand::Begin {
+                id,
+                track_token,
+                origin,
+                rate,
+            } => {
+                if track_token != self.snapshot.track_token || id == 0 || !rate.is_finite() {
+                    return;
+                }
+                let Some(path) = self.snapshot.current.clone() else {
+                    return;
+                };
+                self.finish_scrub();
+                let origin = if self.snapshot.duration.is_zero() {
+                    origin
+                } else {
+                    origin.min(self.snapshot.duration)
+                };
+                if self.snapshot.state == PlaybackState::Stopped {
+                    let Some(stamp) = self.snapshot.current_file else {
+                        self.report_failure(
+                            Some(path),
+                            "file unavailable".into(),
+                            PlaybackErrorOutcome::ScrubFailed,
+                        );
+                        return;
+                    };
+                    self.cue(origin, stamp);
+                } else {
+                    self.pause();
+                }
+                if self.snapshot.state != PlaybackState::Paused {
+                    return;
+                }
+                let source = scrub::Source {
+                    audio_track: self.snapshot.audio_track,
+                    path: path.clone(),
+                    stamp: self.snapshot.current_file,
+                    duration: self.snapshot.duration,
+                    sink: self.scrub_sink.clone(),
+                    device: self.routing.target.clone(),
+                };
+                let initial = scrub::Progress {
+                    position: origin,
+                    travel: self.snapshot.scrub_travel,
+                    sampled_at: (self.clock)(),
+                    rate: 0.0,
+                };
+                match scrub::Session::start(
+                    id,
+                    source,
+                    initial,
+                    self.scrub_controls(rate.clamp(-1.0, 1.0)),
+                ) {
+                    Ok(session) => {
+                        // This position supersedes even a seek still waiting
+                        // for the locator or pipeline. It did not land.
+                        self.snapshot.seek_serial = self.seek_requests;
+                        self.scrub = Some(session);
+                        self.emit_snapshot();
+                    }
+                    Err(error) => self.report_failure(
+                        Some(path),
+                        error.to_string(),
+                        PlaybackErrorOutcome::ScrubFailed,
+                    ),
+                }
+            }
+            ScrubCommand::Rate { id, rate } => {
+                if let Some(session) = self
+                    .scrub
+                    .as_ref()
+                    .filter(|s| s.id == id && rate.is_finite())
+                {
+                    session.controls.lock().rate = rate.clamp(-1.0, 1.0);
+                }
+            }
+            ScrubCommand::End { id } => {
+                if self.scrub.as_ref().is_some_and(|s| s.id == id) {
+                    self.finish_scrub();
+                }
+            }
+        }
+    }
+
+    fn finish_scrub(&mut self) {
+        let Some(session) = self.scrub.take() else {
+            return;
+        };
+        let at = *session.progress.lock();
+        drop(session);
+        self.snapshot.scrub_travel = at.travel;
+        self.set_position_sample(at.position, false);
+        // Play must wait for the cue, including a FLAC frame lookup
+        // before the pipeline can even take the seek.
+        self.restart.get_or_insert(RunRestart::Seeking);
+        self.queue_seek(SeekTarget {
+            position: at.position,
+            serial: 0,
+            cue: true,
+        });
+        self.emit_snapshot();
+    }
+
+    fn scrub_updated(&mut self) {
+        let Some(session) = &self.scrub else { return };
+        let failure = match session.failure.try_recv() {
+            Ok(detail) => Some(detail),
+            Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                Some("scrub worker stopped".into())
+            }
+            Err(crossbeam_channel::TryRecvError::Empty) => None,
+        };
+        if let Some(detail) = failure {
+            self.finish_scrub();
+            self.report_failure(
+                self.snapshot.current.clone(),
+                detail,
+                PlaybackErrorOutcome::ScrubFailed,
+            );
+            return;
+        }
+        self.follow_replay_gain();
+        self.emit_snapshot();
     }
 
     fn clear_recent_seek_trace(&mut self) {
@@ -1020,6 +1182,8 @@ impl GstPlaybackRuntime {
 
     /// Advance identity for every track change.
     fn advance_track_token(&mut self) -> u64 {
+        self.scrub = None;
+        self.snapshot.scrub_travel = Duration::ZERO;
         self.track_token_counter += 1;
         self.track_token_counter
     }
@@ -1483,8 +1647,10 @@ impl GstPlaybackRuntime {
         }
         self.buffering_active = false;
         if self.restarting() {
-            // The restarted run would play from its start; it plays once
-            // its seek has landed.
+            // Play waits for the seek to land. A scrub can park on a
+            // paused run that still needs to preroll before taking it.
+            self.playing_state_requested_at
+                .get_or_insert_with(Instant::now);
             self.snapshot.state = PlaybackState::Playing;
             self.emit_snapshot();
             return;
@@ -1563,6 +1729,7 @@ impl GstPlaybackRuntime {
     }
 
     fn reopen_output(&mut self, pause: bool) {
+        self.finish_scrub();
         if pause {
             self.pause();
         }
@@ -1579,17 +1746,7 @@ impl GstPlaybackRuntime {
 
     fn apply_output_device(&self) {
         if let Some(sink) = &self.output_sink {
-            // Keep WirePlumber from moving a named stream to speakers
-            // before the removal reaches us. We reopen on the default
-            // ourselves, paused or playing per the listener's policy.
-            let mut props = gst::Structure::new_empty("props");
-            if self.routing.target.is_some() {
-                props.set("node.dont-reconnect", "true");
-                props.set("node.dont-fallback", "true");
-                props.set("node.follow-default-target", "false");
-            }
-            sink.set_property("stream-properties", props);
-            sink.set_property("device", self.routing.target.as_deref());
+            configure_device(sink, self.routing.target.as_deref());
         }
     }
 
@@ -1602,13 +1759,17 @@ impl GstPlaybackRuntime {
             // The run no longer plays once it has prerolled.
             self.output_rise = OutputRise::Silenced;
         }
+        // Only a new run started for a seek must still preroll on
+        // deadline. Pause cancels the wait for Play after a scrub.
+        if self.restart != Some(RunRestart::Prerolling) {
+            self.playing_state_requested_at = None;
+        }
         if self.restarting() {
             // The restarted run stays in Paused until its seek has landed.
             self.snapshot.state = PlaybackState::Paused;
             self.emit_snapshot();
             return;
         }
-        self.playing_state_requested_at = None;
         if self.set_pipeline_state(gst::State::Paused).is_ok() {
             self.snapshot.state = PlaybackState::Paused;
             // Where playback paused, rather than where it was last polled.
@@ -1932,16 +2093,16 @@ impl GstPlaybackRuntime {
         }
         if seek.serial != 0 {
             self.snapshot.seek_serial = self.snapshot.seek_serial.max(seek.serial);
-            if let Some(landing) = landing {
-                self.snapshot.seek_landed_serial = seek.serial;
-                let _ = self
-                    .event_tx
-                    .send(PlaybackEvent::Seeked { position: landing });
+        }
+        // While scrubbing, the paused pipeline can still land an earlier
+        // seek or cue. Its position no longer drives the view or analysis.
+        if self.scrub.is_none() && (seek.serial != 0 || seek.cue) {
+            if let Some(position) = landing {
+                if seek.serial != 0 {
+                    self.snapshot.seek_landed_serial = seek.serial;
+                }
+                let _ = self.event_tx.send(PlaybackEvent::Seeked { position });
             }
-        } else if let (true, Some(landing)) = (seek.cue, landing) {
-            let _ = self
-                .event_tx
-                .send(PlaybackEvent::Seeked { position: landing });
         }
         if self.restarting() {
             self.restart = None;
@@ -2252,6 +2413,10 @@ impl GstPlaybackRuntime {
     /// successors. Unless the current track continues in the new run,
     /// also drop the seeks that wait.
     fn begin_pipeline_run(&mut self, current_continues: bool) {
+        if !current_continues {
+            self.scrub = None;
+            self.snapshot.scrub_travel = Duration::ZERO;
+        }
         if let Some(bus) = self.playbin.bus() {
             // Taken rather than flushed, to count them; see `BusCount`.
             while bus.pop().is_some() {
@@ -2549,6 +2714,7 @@ impl GstPlaybackRuntime {
         }) else {
             return;
         };
+        self.finish_scrub();
         self.reset_failures();
         self.snapshot.audio_track = number;
         self.reset_channel_mute_state();
@@ -3057,6 +3223,9 @@ impl GstPlaybackRuntime {
     }
 
     fn apply_step(&mut self, step: EngineStep) {
+        if matches!(step, EngineStep::Seek { .. } | EngineStep::Navigate(_)) {
+            self.finish_scrub();
+        }
         match step {
             EngineStep::Command(cmd) => self.apply_command(cmd),
             EngineStep::Seek { position, requests } => self.seek(position, requests),
@@ -3075,11 +3244,7 @@ impl GstPlaybackRuntime {
         self.emit_snapshot();
     }
 
-    fn apply_command(&mut self, cmd: PlaybackCommand) {
-        let edits_queue = cmd.edits_queue();
-        if edits_queue {
-            self.snapshot.queue_commands += 1;
-        }
+    fn reset_for_command(&mut self, cmd: &PlaybackCommand) {
         if matches!(
             cmd,
             PlaybackCommand::LoadQueue(_)
@@ -3096,6 +3261,17 @@ impl GstPlaybackRuntime {
         ) {
             self.reset_failures();
         }
+    }
+
+    fn apply_command(&mut self, cmd: PlaybackCommand) {
+        let edits_queue = cmd.edits_queue();
+        if cmd.interrupts_scrub() {
+            self.finish_scrub();
+        }
+        if edits_queue {
+            self.snapshot.queue_commands += 1;
+        }
+        self.reset_for_command(&cmd);
         match cmd {
             PlaybackCommand::LoadQueue(paths) => self.load_queue(paths, 0, false),
             PlaybackCommand::LoadQueueAt { paths, current } => {
@@ -3134,6 +3310,7 @@ impl GstPlaybackRuntime {
                 track_token,
                 number,
             } => self.select_audio_track(track_token, number),
+            PlaybackCommand::Scrub(command) => self.scrub_command(command),
             PlaybackCommand::Seek(pos) => self.seek(pos, 1),
             PlaybackCommand::Cue { position, expected } => self.cue(position, expected),
             PlaybackCommand::SetVolume(volume) => self.set_volume(volume),
@@ -3507,6 +3684,13 @@ fn start_gst_engine(
         stream_durations,
         stream_ends,
     );
+    if !cfg!(test) {
+        runtime.scrub_sink = output
+            .factory()
+            .context("missing output factory")?
+            .name()
+            .to_string();
+    }
     if let Some(monitor) = monitor {
         runtime.output_sink = Some(output);
         runtime.route_output(AudioOutput::default(), monitor.devices());
@@ -3614,7 +3798,12 @@ fn run_gst_engine(
         let timer = runtime
             .command_wait_timeout(Instant::now())
             .map_or_else(crossbeam_channel::never, crossbeam_channel::after);
+        let updates = runtime
+            .scrub
+            .as_ref()
+            .map_or_else(crossbeam_channel::never, |s| s.updated.clone());
         crossbeam_channel::select! {
+            recv(updates) -> _ => runtime.scrub_updated(),
             recv(cmd_rx) -> cmd => {
                 let Ok(cmd) = cmd else {
                     break;
@@ -3658,6 +3847,10 @@ fn run_gst_engine(
         let now = Instant::now();
         runtime.poll_volume_ramp(now);
         runtime.report_unreleased(now);
+        if let Some(session) = &runtime.scrub {
+            let mut controls = session.controls.lock();
+            *controls = runtime.scrub_controls(controls.rate);
+        }
     }
 
     bus.unset_sync_handler();
@@ -4808,6 +5001,20 @@ fn mute_sample(format: gstreamer_audio::AudioFormatInfo, positive: bool) -> [u8;
         bytes[..(format.width() / 8) as usize].reverse();
     }
     bytes
+}
+
+pub(super) fn configure_device(sink: &gst::Element, device: Option<&str>) {
+    // Keep WirePlumber from moving a named stream to speakers
+    // before the removal reaches us. We reopen on the default
+    // ourselves, paused or playing per the listener's policy.
+    let mut props = gst::Structure::new_empty("props");
+    if device.is_some() {
+        props.set("node.dont-reconnect", "true");
+        props.set("node.dont-fallback", "true");
+        props.set("node.follow-default-target", "false");
+    }
+    sink.set_property("stream-properties", props);
+    sink.set_property("device", device);
 }
 
 type Output = (gst::Element, Option<Monitor>);
@@ -7988,6 +8195,200 @@ mod engine_tests {
             assert_ne!((shuffle, row), (true, 1), "{case}: {successor:?}");
             assert_change(&successor, &queue[row], row, Expect::Gapless);
             assert!(engine.errors.is_empty(), "{case}: {:?}", engine.errors);
+        }
+    }
+
+    impl Engine {
+        // Unlike regular playback the scrub output keeps reporting while
+        // paused. Check each event instead of waiting for a quiet bus.
+        fn wait_scrub(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+            let deadline = Instant::now() + TIMEOUT;
+            while !done(self) {
+                let event = self
+                    .events
+                    .recv_deadline(deadline)
+                    .unwrap_or_else(|_| panic!("{}", self.report(what)));
+                self.record(event);
+                assert!(self.errors.is_empty(), "{:?}", self.errors);
+            }
+        }
+    }
+
+    #[test]
+    fn scrub_supersedes_a_pending_seek_without_losing_its_serial() {
+        let fixtures = Fixtures::new("scrub-seek");
+        for flac in [false, true] {
+            let path = fixtures.wav_or_flac(flac, "seek", 6000);
+            let mut engine = DirectEngine::start();
+            engine.play_until_opened(vec![path], RepeatMode::Off);
+            engine.wait_until("playing", |r| r.snapshot.position_advancing);
+            let r = &mut engine.runtime;
+            r.pause();
+            r.seek(millis(3000), 1);
+            // No bus messages or locator replies until the scrub parks.
+            assert!(r.seek_pending());
+            r.scrub_command(ScrubCommand::Begin {
+                id: 1,
+                track_token: r.snapshot.track_token,
+                origin: millis(1500),
+                rate: 0.0,
+            });
+            r.scrub_command(ScrubCommand::End { id: 1 });
+            engine.wait_until("parked", |r| !r.seek_pending());
+            assert_eq!(engine.runtime.snapshot.seek_serial, 1);
+            assert_eq!(engine.runtime.snapshot.seek_landed_serial, 0);
+            assert!(engine.runtime.snapshot.position.abs_diff(millis(1500)) < millis(50));
+        }
+    }
+
+    #[test]
+    fn play_after_a_scrub_reports_a_track_that_never_prerolls() {
+        let fixtures = Fixtures::new("scrub-stalled");
+        let a = fixtures.wav("a.wav", 4000);
+        let b = fixtures.wav("b.wav", 4000);
+        let mut engine = DirectEngine::start();
+        engine.play_until_opened(vec![a, b.clone()], RepeatMode::Off);
+        engine.runtime.pause();
+        let hold = hold_reads(&b);
+        engine.runtime.apply_command(PlaybackCommand::PlayAt(1));
+        engine.wait_until("read of the paused track", |_| hold.holds_a_read());
+        let r = &mut engine.runtime;
+        r.scrub_command(ScrubCommand::Begin {
+            id: 1,
+            track_token: r.snapshot.track_token,
+            origin: millis(1500),
+            rate: 0.0,
+        });
+        r.scrub_command(ScrubCommand::End { id: 1 });
+        r.play();
+        // The park cue is waiting for preroll. Only time it while the
+        // listener is still asking to play.
+        r.pause();
+        r.playing_state_timeout = Duration::ZERO;
+        let paused_deadline = r.stuck_state_change_due();
+        r.play();
+        let reported = r.check_stuck_state_change();
+        hold.release();
+        assert!(paused_deadline.is_none());
+        assert!(reported);
+        assert_eq!(r.snapshot.state, PlaybackState::Stopped);
+    }
+
+    #[test]
+    fn play_during_a_flac_scrub_waits_for_the_park_frame() {
+        let fixtures = Fixtures::new("scrub-play");
+        let mut engine = DirectEngine::start();
+        engine.play_until_opened(vec![fixtures.flac("play.flac", 6000)], RepeatMode::Off);
+        engine.wait_until("playing", |r| r.snapshot.position_advancing);
+        let r = &mut engine.runtime;
+        r.scrub_command(ScrubCommand::Begin {
+            id: 1,
+            track_token: r.snapshot.track_token,
+            origin: millis(2500),
+            rate: 0.0,
+        });
+        engine.wait_until("paused", |r| {
+            r.playbin.current_state() == gst::State::Paused
+        });
+        engine.runtime.apply_command(PlaybackCommand::Play);
+        // The locator's reply has not been processed yet.
+        let r = &engine.runtime;
+        assert!(r.locating.is_some());
+        assert_ne!(r.playbin.current_state(), gst::State::Playing);
+        assert_ne!(r.playbin.pending_state(), gst::State::Playing);
+        engine.wait_until("playing from the scrub", |r| r.snapshot.position_advancing);
+        assert!(engine.runtime.snapshot.position >= millis(2500));
+    }
+
+    #[test]
+    fn scrub_from_stop_reverses_parks_and_resumes_on_the_same_play() {
+        let fixtures = Fixtures::new("scrub");
+        let mut engine = Engine::start();
+        engine.send(PlaybackCommand::LoadQueue(vec![
+            fixtures.wav("a.wav", 4000),
+            fixtures.wav("b.wav", 4000),
+        ]));
+        let token = engine.wait_for_changes(1).token;
+        engine.send(PlaybackCommand::Scrub(ScrubCommand::Begin {
+            id: 1,
+            track_token: token,
+            origin: millis(1500),
+            rate: 1.0,
+        }));
+        engine.wait_scrub("no scrub output", |e| {
+            e.snapshot.scrub_travel >= millis(100)
+        });
+        assert!(engine.snapshot.position >= millis(1600));
+        assert!(engine.snapshot.scrub_rate > 0.99);
+        let forward_at = engine.snapshot.position_sampled_at;
+        engine.send(PlaybackCommand::Scrub(ScrubCommand::Rate {
+            id: 1,
+            rate: -1.0,
+        }));
+        engine.send(PlaybackCommand::Scrub(ScrubCommand::End { id: 2 }));
+        engine.wait_scrub("did not reverse", |e| e.snapshot.position < millis(1450));
+        assert!(engine.snapshot.scrub_rate < -0.99);
+        assert!(engine.snapshot.position_sampled_at > forward_at);
+        engine.send(PlaybackCommand::Scrub(ScrubCommand::End { id: 1 }));
+        engine.wait_scrub("did not park", |e| {
+            e.snapshot.scrub_id == 0 && e.seeked.last().is_some_and(|p| *p < millis(1450))
+        });
+        assert_eq!(engine.snapshot.state, PlaybackState::Paused);
+        assert_eq!(engine.snapshot.seek_serial, 0);
+        let parked = engine.snapshot.position;
+        engine.send(PlaybackCommand::Play);
+        engine.wait_until("did not resume", |e| {
+            e.snapshot.position > parked + millis(100)
+        });
+        assert_eq!(engine.snapshot.track_token, token);
+        assert!(engine.errors.is_empty(), "{:?}", engine.errors);
+    }
+
+    #[test]
+    fn scrub_in_gapless_window_parks_before_successor_and_rejects_stale_gestures() {
+        for repeat in [RepeatMode::Off, RepeatMode::One] {
+            let fixtures = Fixtures::new("scrub-window");
+            let a = fixtures.flac("a.flac", 2500);
+            let b = fixtures.flac("b.flac", 3000);
+            let mut engine = Engine::start();
+            engine.send(PlaybackCommand::LoadQueue(vec![a.clone(), b.clone()]));
+            engine.send(PlaybackCommand::SetRepeatMode(repeat));
+            engine.send(PlaybackCommand::Play);
+            let successor = if repeat == RepeatMode::One { &a } else { &b };
+            engine.wait_for_settled_window(successor);
+            let token = engine.snapshot.track_token;
+            let begin = PlaybackCommand::Scrub(ScrubCommand::Begin {
+                id: 9,
+                track_token: token,
+                origin: millis(1900),
+                rate: -0.5,
+            });
+            engine.send(begin.clone());
+            engine.wait_scrub("no reverse audio", |e| {
+                e.snapshot.scrub_travel >= millis(40)
+            });
+            engine.send(PlaybackCommand::Scrub(ScrubCommand::End { id: 9 }));
+            engine.wait_scrub("did not park before the boundary", |e| {
+                e.snapshot.scrub_id == 0 && !e.seeked.is_empty()
+            });
+            assert_eq!(engine.snapshot.state, PlaybackState::Paused);
+            assert_eq!(engine.snapshot.track_token, token);
+            assert!(engine.snapshot.position < millis(1900));
+            engine.send(PlaybackCommand::Play);
+            let change = engine.wait_for_changes(2);
+            assert_change(
+                &change,
+                successor,
+                usize::from(repeat != RepeatMode::One),
+                Expect::Gapless,
+            );
+            engine.send(begin);
+            engine.wait_until("successor did not advance", |e| {
+                e.snapshot.position >= millis(100)
+            });
+            assert_eq!(engine.snapshot.scrub_id, 0);
+            assert_eq!(engine.snapshot.scrub_travel, Duration::ZERO);
+            assert!(engine.errors.is_empty(), "{:?}", engine.errors);
         }
     }
 
@@ -16255,6 +16656,39 @@ mod engine_tests {
                 write_tag(&path, TagType::VorbisComments, items);
                 path
             }
+        }
+
+        #[test]
+        fn stopped_scrub_waits_for_the_tracks_gain_and_owns_the_playhead() {
+            let fixtures = Fixtures::new("scrub-gain");
+            let path = fixtures.tagged_flac(
+                "quiet.flac",
+                4000,
+                &[(ItemKey::ReplayGainTrackGain, "-8 dB")],
+            );
+            let mut engine = DirectEngine::start();
+            let r = &mut engine.runtime;
+            r.set_replay_gain(settings(ReplayGainMode::Track, 0.0, 0.0));
+            r.apply_command(PlaybackCommand::LoadQueue(vec![path]));
+            r.scrub_command(ScrubCommand::Begin {
+                id: 1,
+                track_token: r.snapshot.track_token,
+                origin: millis(500),
+                rate: 1.0,
+            });
+            let initial = r.scrub.as_ref().unwrap().controls.lock().gain;
+            engine.wait_until("cue and gain", |r| {
+                !r.seek_pending() && r.snapshot.replay_gain.is_some()
+            });
+            assert_eq!(initial, None);
+            let gain = engine.runtime.scrub_controls(1.0).gain.unwrap();
+            assert!((gain - db_to_linear(-8.0)).abs() < 1e-6);
+            // The cue of the paused playbin must not move analysis back
+            // under the running scrub.
+            assert!(!engine
+                .events
+                .try_iter()
+                .any(|e| matches!(e, PlaybackEvent::Seeked { .. })));
         }
 
         #[test]

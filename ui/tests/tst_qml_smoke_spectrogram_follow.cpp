@@ -27,6 +27,8 @@ private slots:
     void middleDragInRollingModeOrOfTheWholeTrackDoesNothing();
     void wheelZoomsAboutThePointerWhileDetached();
     void wheelZoomsAboutThePlayheadWhileFollowing();
+    void zoomAfterScrubKeepsThePlayheadAndRefillsTheView_data();
+    void zoomAfterScrubKeepsThePlayheadAndRefillsTheView();
     void wheelZoomsAboutThePointerAtAnEndOfTheTrack();
     void farPanShowsTheOldCanvasAtItsOwnTimes();
     void detachedViewGlidesBackFromItsReattachPoint();
@@ -558,6 +560,71 @@ void SpectrogramFollowSmokeTest::wheelZoomsAboutThePointerWhileDetached() {
         QVERIFY(std::abs(item.viewSecondsAtLocked(pointer) - before)
             <= 1.0 / target.columnsPerSecond);
     }
+}
+
+void SpectrogramFollowSmokeTest::zoomAfterScrubKeepsThePlayheadAndRefillsTheView_data() {
+    QTest::addColumn<double>("fraction");
+    QTest::addColumn<int>("steps");
+    QTest::newRow("left") << 0.2 << 15;
+    QTest::newRow("right") << 0.8 << 15;
+    QTest::newRow("wide view, playhead near right edge") << 0.94 << 1;
+}
+
+void SpectrogramFollowSmokeTest::zoomAfterScrubKeepsThePlayheadAndRefillsTheView() {
+    QFETCH(double, fraction);
+    QFETCH(int, steps);
+    SpectrogramItem item;
+    TestTime time;
+    prepare(item, time, 60.0, false);
+    takeZoomRequests(item);
+    QSignalSpy anchors(item.viewFollow(), &SpectrogramViewFollow::backendAnchorChanged);
+    std::unique_ptr<QSGNode> node(paintSettled(item, nullptr));
+    const auto [start, end] = item.m_drawnRange;
+    QVERIFY(end > start);
+    const double position = start + fraction * (end - start);
+    PlaybackSample sample{position, time.nowNs, false, 120.0, 1, true};
+    testClock(item).applySample(sample, true);
+    node.reset(paintSettled(item, node.release()));
+    sample.scrubbing = false;
+    testClock(item).applySample(sample, false);
+    node.reset(paintSettled(item, node.release()));
+    QCOMPARE(modeOf(item), ViewFollow::Mode::Parked);
+    QCOMPARE(item.m_drawnRange.first, start);
+    // Several wheel steps before any new columns arrive. A parked
+    // playhead keeps its place even with the pointer somewhere else.
+    for (int step = 0; step < steps; ++step) wheelAt(item, 180.0, 120);
+    node.reset(item.updatePaintNode(node.release(), nullptr));
+    QVERIFY(item.m_zoomPreviewShown);
+    const auto playheadX = [&]() {
+        const auto [left, right] = item.m_drawnRange;
+        return kWidth * (position - left) / (right - left);
+    };
+    const double previewX = playheadX();
+    QVERIFY(sendPendingBackendZoom(item));
+    const int hop = item.columnHopForZoomLocked(item.backendZoomForRequestLocked());
+    QVERIFY(hop > 0 && hop < kHop);
+    // A zoom restarts near the requested passage, with two seconds of
+    // warmup. No columns for the old view's far left will be sent.
+    const double rate = static_cast<double>(kRate) / hop;
+    const double center = position + (0.5 - fraction) * kWidth / rate;
+    QTRY_VERIFY(!anchors.isEmpty() && std::abs(anchors.last().at(1).toDouble() - center) <= 1.0 / rate);
+    const int first = static_cast<int>(center * rate) - kWindow / 2 - 2 * kRate / hop;
+    const int count = kWindow + 2 * kRate / hop + 16;
+    item.feedPrecomputedChunk(QByteArray(kBins * count, '\x70'), kBins, 0, count, first,
+        120 * kRate / hop, kRate, hop, false, true, 1, true, 2, 0, 0, 0, 0, true);
+    node.reset(paintSettled(item, node.release()));
+    QVERIFY2(!item.m_zoomPreviewShown, qPrintable(QStringLiteral("preview still shown at x=%1").arg(previewX)));
+    QVERIFY(!item.m_zoomFillActive);
+    QVERIFY(std::abs(previewX - fraction * kWidth) <= 1.0);
+    QCOMPARE(playheadX(), previewX);
+    QVERIFY(std::abs((item.m_drawnRange.second - item.m_drawnRange.first) * rate - kWidth) <= 1.0);
+
+    // Resuming playback or starting another scrub right at the parked
+    // position releases the temporary decode anchor.
+    sample.scrubbing = fraction > 0.5;
+    sample.advancing = !sample.scrubbing;
+    testClock(item).applySample(sample, false);
+    QVERIFY(std::isnan(anchors.last().at(1).toDouble()));
 }
 
 // Following, the wheel zooms about the playhead, and the view goes on

@@ -25,6 +25,9 @@ private slots:
     void spectrogramCenteredSeekFollowsLocalVisualClock();
     void spectrogramEarlyCenteredSeekFollowsLocalVisualClockBeforePrecomputedReady();
     void visualizationsDrawTheSharedPlaybackClock();
+    void scrubPacesBothPlotsBetweenOutputReports();
+    void scrubEasesIntoEitherEdge();
+    void scrubReleaseHoldsBothPlotsUntilPlaybackGlidesBack();
     void spectrogramRollingGaplessContinuesWhereThePreviousTrackEnds_data();
     void spectrogramRollingGaplessContinuesWhereThePreviousTrackEnds();
     void spectrogramGaplessTrackChangePreservesRollingHistory();
@@ -800,6 +803,229 @@ void SpectrogramPlaybackSmokeTest::visualizationsDrawTheSharedPlaybackClock() {
     QCOMPARE(rolling.positionSeconds(), 300.0);
     QCOMPARE(centered.positionSeconds(), 300.0);
     QCOMPARE(waveform.positionSeconds(), 300.0);
+
+    // Scrubbing through a passage moves the playhead within that passage,
+    // including on reversal. At an edge the view follows it either way.
+    waveform.setWidth(400);
+    waveform.setZoomLevel(15.0);
+    waveform.m_drawnRange = {280.0, 320.0};
+    centered.m_precomputedTotalColumnsEstimate = 6000;
+    centered.m_drawnRange = waveform.m_drawnRange;
+    sample.advancing = false;
+    sample.scrubbing = true;
+    for (double position : {290.0, 310.0, 290.0, 260.0, 340.0}) {
+        sample.positionSeconds = position;
+        clock.applySample(sample, false);
+        const double waveLeft = waveform.visibleRangeForZoomLocked(15.0).first;
+        const auto view = centered.centeredViewLocked(position, 400, 100, 1.0, 10.0);
+        const double spectralLeft = static_cast<double>(view.left) / 10.0;
+        for (double left : {waveLeft, spectralLeft}) {
+            if (position >= 280 && position <= 320) {
+                QCOMPARE(left, 280.0);
+            }
+            QVERIFY(left <= position && left + 40.0 >= position);
+        }
+    }
+}
+
+void SpectrogramPlaybackSmokeTest::scrubPacesBothPlotsBetweenOutputReports() {
+    TestTime time;
+    SpectrogramItem spectrum;
+    WaveformEditorItem wave;
+    time.drive(spectrum);
+    time.drive(wave);
+    prepareHighRatePlayback(spectrum, 400, 100, 8, false);
+    spectrum.setPlaying(false);
+    wave.setDurationSeconds(4.0);
+    wave.setWidth(400);
+    wave.setZoomLevel(10.0);
+    const auto report = [&](double position, double rate) {
+        PlaybackSample sample{position, time.nowNs, false, 4.0, 1, true, rate};
+        testClock(spectrum).applySample(sample, true);
+        testClock(wave).applySample(sample, true);
+    };
+    for (double direction : {1.0, -1.0}) {
+        // A 400 ms view, first holding still and then scrolling at its
+        // edge. No bridge message arrives between the two refreshes.
+        wave.m_drawnRange = spectrum.m_drawnRange = {0.8, 1.2};
+        report(1.0, direction);
+        time.advance(0.008);
+        QCOMPARE(wave.displayedPositionSecondsLocked(), 1.0 + 0.008 * direction);
+        QCOMPARE(spectrum.currentRenderPositionSecondsLocked(spectrum.m_now()), 1.0 + 0.008 * direction);
+        QCOMPARE(wave.visibleRangeForZoomLocked(10.0).first, 0.8);
+        const auto left = [&]() {
+            const double position = spectrum.currentRenderPositionSecondsLocked(spectrum.m_now());
+            return spectrum.centeredViewLocked(position, 400, 100, 1.0, 1000.0).left;
+        };
+        QCOMPARE(left(), 800);
+        report(1.0 + 0.5 * direction, direction);
+        const double waveStart = wave.visibleRangeForZoomLocked(10.0).first;
+        const qint64 spectralStart = left();
+        const auto waveRequests = wave.m_playbackFrameRequests;
+        const auto spectralRequests = spectrum.m_playbackFrameRequests;
+        wave.handleWindowFrameSwapped();
+        spectrum.handleWindowAfterAnimating();
+        QVERIFY(wave.m_playbackFrameRequests > waveRequests);
+        QVERIFY(spectrum.m_playbackFrameRequests > spectralRequests);
+        time.advance(0.008);
+        QCOMPARE(wave.visibleRangeForZoomLocked(10.0).first - waveStart, 0.008 * direction);
+        QCOMPARE(left() - spectralStart, direction > 0 ? 8 : -8);
+        report(1.0, 0.0);
+        const auto parkedWave = wave.m_playbackFrameRequests;
+        const auto parkedSpectrum = spectrum.m_playbackFrameRequests;
+        wave.handleWindowFrameSwapped();
+        spectrum.handleWindowAfterAnimating();
+        QCOMPARE(wave.m_playbackFrameRequests, parkedWave);
+        QCOMPARE(spectrum.m_playbackFrameRequests, parkedSpectrum);
+    }
+}
+
+void SpectrogramPlaybackSmokeTest::scrubEasesIntoEitherEdge() {
+    TestTime time;
+    SpectrogramItem spectrum;
+    WaveformEditorItem wave;
+    time.drive(spectrum);
+    time.drive(wave);
+    prepareHighRatePlayback(spectrum, 400, 100, 8, false);
+    spectrum.setPlaying(false);
+    wave.setDurationSeconds(4.0);
+    wave.setWidth(400);
+    wave.setZoomLevel(10.0);
+    PlaybackSample sample{1.0, time.nowNs, false, 4.0, 1};
+    const double halfGlide = static_cast<double>(ViewFollow::ScrubEdge::durationNs) / 2e9;
+    const auto report = [&](bool scrubbing, double position) {
+        sample.sampledAtNs = time.nowNs;
+        sample.positionSeconds = position;
+        sample.scrubbing = scrubbing;
+        testClock(spectrum).applySample(sample, false);
+        testClock(wave).applySample(sample, false);
+    };
+    const auto frame = [&]() {
+        const double left = wave.visibleRangeForZoomLocked(10.0).first;
+        const auto view = spectrum.centeredViewLocked(sample.positionSeconds, 400, 100, 1.0, 1000.0);
+        const double spectralLeft = static_cast<double>(view.left) / 1000.0;
+        wave.m_drawnRange = {left, left + 0.4};
+        spectrum.m_drawnRange = {spectralLeft, spectralLeft + 0.4};
+        return std::pair{left, spectralLeft};
+    };
+    for (double direction : {-1.0, 1.0}) {
+        // Press inside the scrolling margin, four pixels from the edge.
+        const double press = 1.0 + direction * 0.196;
+        wave.m_drawnRange = spectrum.m_drawnRange = {0.8, 1.2};
+        report(true, press);
+        const auto first = frame();
+        QCOMPARE(first.first, 0.8);
+        QCOMPARE(first.second, 0.8);
+        // Even while output is stationary, both plots keep presenting
+        // the glide. Repeated audio reports must not restart it.
+        const auto waveRequests = wave.m_playbackFrameRequests;
+        const auto spectralRequests = spectrum.m_playbackFrameRequests;
+        wave.handleWindowFrameSwapped();
+        spectrum.handleWindowAfterAnimating();
+        QVERIFY(wave.m_playbackFrameRequests > waveRequests);
+        QVERIFY(spectrum.m_playbackFrameRequests > spectralRequests);
+        time.advance(halfGlide);
+        report(true, press);
+        const auto middle = frame();
+        time.advance(halfGlide);
+        const auto last = frame();
+        for (auto [mid, end] : {std::pair{middle.first, last.first},
+                                std::pair{middle.second, last.second}}) {
+            QVERIFY((mid - 0.8) * direction > 0.0);
+            QVERIFY((end - mid) * direction > 0.0);
+            QVERIFY(std::abs(end - ViewFollow::scrubStart(0.8, 0.4, press)) < 0.0011);
+        }
+        // Reversing into the view leaves it still. A new press can
+        // start another glide, and releasing partway freezes that frame.
+        report(true, 1.0);
+        QCOMPARE(frame(), last);
+        report(false, 1.0);
+        wave.m_drawnRange = spectrum.m_drawnRange = {0.8, 1.2};
+        report(true, press);
+        time.advance(halfGlide);
+        // Outward travel is reflected in full, even mid-glide.
+        const double moved = press + direction * 0.02;
+        report(true, moved);
+        const auto held = frame();
+        QCOMPARE(held.first, middle.first + direction * 0.02);
+        QCOMPARE(held.second, middle.second + direction * 0.02);
+        report(false, moved);
+        time.advance(1.0);
+        const auto paused = frame();
+        QCOMPARE(paused.first, held.first);
+        QCOMPARE(paused.second, held.second);
+    }
+}
+
+void SpectrogramPlaybackSmokeTest::scrubReleaseHoldsBothPlotsUntilPlaybackGlidesBack() {
+    TestTime time;
+    SpectrogramItem spectrum;
+    WaveformEditorItem wave;
+    time.drive(spectrum);
+    time.drive(wave);
+    prepareHighRatePlayback(spectrum, 400, 100, 8, false);
+    spectrum.setPlaying(false);
+    wave.setDurationSeconds(10.0);
+    wave.setWidth(400);
+    wave.setZoomLevel(25.0);
+    PlaybackSample sample{2.1, time.nowNs, false, 10.0, 1};
+    const auto report = [&]() {
+        sample.sampledAtNs = time.nowNs;
+        testClock(spectrum).applySample(sample, false);
+        testClock(wave).applySample(sample, false);
+    };
+    const auto checkView = [&](double start) {
+        const double position = spectrum.currentRenderPositionSecondsLocked(spectrum.m_now());
+        const auto view = spectrum.centeredViewLocked(position, 400, 100, 1.0, 1000.0);
+        QVERIFY(std::abs(static_cast<double>(view.left) / 1000.0 - start) <= 0.0011);
+        QVERIFY(std::abs(wave.visibleRangeForZoomLocked(25.0).first - start) <= 0.0011);
+    };
+    // Two gestures in the same view. The second leaves the playhead on
+    // the other side of the middle, with no change to the view.
+    for (double offset : {-0.18, 0.18}) {
+        wave.m_drawnRange = spectrum.m_drawnRange = {2.0, 2.4};
+        for (double position : {2.2 - offset, 2.2 + offset}) {
+            sample.scrubbing = true;
+            sample.positionSeconds = position;
+            report();
+            checkView(2.0);
+            sample.scrubbing = false;
+            report();
+            time.advance(5.0);
+            report();
+            checkView(2.0);
+            QVERIFY(!wave.detached());
+            QVERIFY(!spectrum.detached());
+        }
+        sample.advancing = true;
+        report();
+        checkView(2.0);
+        time.advance(1.0);
+        checkView(3.0 + offset * 0.5);
+        time.advance(1.0);
+        checkView(4.0 + offset);
+        sample.advancing = false;
+    }
+
+    // At deep zoom the final cue can be just past the last frame.
+    // Continue the edge scroll enough to keep the playhead visible.
+    sample.scrubbing = true;
+    sample.positionSeconds = 2.38;
+    report();
+    sample.positionSeconds = 2.41;
+    sample.scrubbing = false;
+    report();
+    const auto [start, end] = wave.visibleRangeForZoomLocked(25.0);
+    QVERIFY(start > 2.0 && start < 2.1);
+    QVERIFY(end > sample.positionSeconds);
+    checkView(start);
+
+    // Repeat-One starts a new play of the same file. It cannot inherit
+    // the previous play's parked view.
+    sample.trackToken++;
+    sample.positionSeconds = 0.0;
+    report();
+    checkView(0.0);
 }
 
 void SpectrogramPlaybackSmokeTest::spectrogramRollingGaplessContinuesWhereThePreviousTrackEnds_data() {
@@ -945,6 +1171,9 @@ void SpectrogramPlaybackSmokeTest::spectrogramRollingRepeatOneDrawsTheReplay() {
         }
         // And the pane draws it, at its right edge, as the replay's.
         node = paintSettled(item, node);
+        // Rolling history cannot start a scrub, even on the current play.
+        QVERIFY(item.scrubTimeAt(item.width() - 1) < 0);
+        QVERIFY(item.scrubTimeAt(1.0) < 0);
         const QImage shown = canvasInViewOrder(item);
         QCOMPARE(shown.width(), 320);
         const QRgb replayColor = shown.pixel(shown.width() - 1, shown.height() / 2);

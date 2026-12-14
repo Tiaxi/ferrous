@@ -56,6 +56,7 @@ class BridgeClient : public QObject {
     Q_PROPERTY(bool stopAfterCurrent READ stopAfterCurrent NOTIFY playbackChanged)
     // Where playback is; see PlaybackClock.
     Q_PROPERTY(PlaybackClock *playbackClock READ playbackClock CONSTANT)
+    Q_PROPERTY(bool scrubbing READ scrubbing NOTIFY scrubbingChanged)
     Q_PROPERTY(QString durationText READ durationText NOTIFY playbackChanged)
     Q_PROPERTY(double durationSeconds READ durationSeconds NOTIFY playbackChanged)
     // The volume asked for last, from the time it is asked for, or the
@@ -533,6 +534,10 @@ public:
     Q_INVOKABLE void next();
     Q_INVOKABLE void previous();
     Q_INVOKABLE void seek(double seconds);
+    Q_INVOKABLE bool beginScrub(double seconds, double rate);
+    Q_INVOKABLE void setScrubRate(double rate);
+    Q_INVOKABLE void endScrub();
+    bool scrubbing() const { return m_activeScrub != 0; }
     Q_INVOKABLE void setVolume(double value);
     Q_INVOKABLE void setFftSize(int value);
     Q_INVOKABLE void setSpectrogramViewMode(int value);
@@ -772,6 +777,7 @@ signals:
     // A seek landed at `seconds`, and no newer seek waits.
     void seekLanded(double seconds);
     void playbackChanged();
+    void scrubbingChanged();
     void trackIdentityChanged();
     void trackMetadataChanged();
     void snapshotChanged();
@@ -1488,6 +1494,9 @@ private:
     // m_pendingSeekSerial until the engine is done with that seek, and
     // ignores the samples from before it. The engine numbers seeks in the
     // order it receives them, which is the order they are sent.
+    quint64 m_scrubSerial{0};
+    quint64 m_requestedScrub{0};
+    quint64 m_activeScrub{0};
     bool m_pendingSeek{false};
     double m_pendingSeekTargetSeconds{0.0};
     quint64 m_pendingSeekSerial{0};

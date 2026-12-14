@@ -168,7 +168,8 @@ pub(super) fn playback_snapshot_urgency(
     previous: &PlaybackSnapshot,
     next: &PlaybackSnapshot,
 ) -> SnapshotUrgency {
-    if previous.state != next.state
+    if previous.scrub_id != next.scrub_id
+        || previous.state != next.state
         || previous.current != next.current
         || previous.current_queue_index != next.current_queue_index
         || (previous.volume - next.volume).abs() > f32::EPSILON
@@ -384,7 +385,9 @@ pub(super) fn file_ends_early(path: &std::path::Path, message: String) -> Bridge
 /// did not find.
 fn playback_error(error: &crate::playback::PlaybackError) -> BridgeError {
     let severity = match error.outcome {
-        PlaybackErrorOutcome::Skipped | PlaybackErrorOutcome::NotResumed => ErrorSeverity::Warning,
+        PlaybackErrorOutcome::Skipped
+        | PlaybackErrorOutcome::ScrubFailed
+        | PlaybackErrorOutcome::NotResumed => ErrorSeverity::Warning,
         PlaybackErrorOutcome::Stopped
         | PlaybackErrorOutcome::StoppedAfterFailures(_)
         | PlaybackErrorOutcome::EngineUnavailable
@@ -405,7 +408,11 @@ fn playback_error(error: &crate::playback::PlaybackError) -> BridgeError {
             .as_deref()
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default(),
-        message: error.message(),
+        message: if error.outcome == PlaybackErrorOutcome::ScrubFailed {
+            "[scrub-failed]".into()
+        } else {
+            error.message()
+        },
         detail: error.reason().to_string(),
         failed_to_play,
     }
@@ -477,6 +484,26 @@ fn apply_video_duration(
     }
 }
 
+fn update_scrub_view(
+    previous_playback: &PlaybackSnapshot,
+    state: &BridgeState,
+    analysis: &AnalysisEngine,
+) {
+    // A waveform scrub can run with a rolling spectrogram in standby.
+    // Leave its history alone until the engine reports the final seek.
+    if state.settings.spectrogram_display_mode == SpectrogramDisplayMode::Centered
+        && state.playback.scrub_id != 0
+        && state.analysis_track_token != 0
+    {
+        let position = state.playback.position.as_secs_f64();
+        if previous_playback.scrub_id != state.playback.scrub_id {
+            analysis.command(AnalysisCommand::SeekPosition(position));
+        } else if previous_playback.position != state.playback.position {
+            analysis.command(AnalysisCommand::PositionUpdate(position));
+        }
+    }
+}
+
 fn fire_pending_track_change(state: &mut BridgeState, analysis: &AnalysisEngine) -> bool {
     let mut fired_pending_track_change = false;
     if let Some(pending) = state.pending_waveform_track.take() {
@@ -530,6 +557,7 @@ fn process_playback_snapshot_event(
         // Queued files may have changed on disk while nothing played.
         super::sync_queue_details(state);
     }
+    update_scrub_view(&previous_playback, state, analysis);
     if next_state == PlaybackState::Stopped {
         // A stop that leaves no track, as a cleared queue makes, has no
         // track to move the spectrogram of: its analysis ends.
@@ -943,7 +971,15 @@ pub(super) fn tick_lastfm_playback_at(
         tracker.metadata_seen = true;
     }
 
-    if state.playback.state == PlaybackState::Playing {
+    // Advance by source distance, including reversals between two ticks.
+    // The engine keeps the cumulative value on release, so a coalesced
+    // last report cannot lose (or count twice) the tail of a gesture.
+    let travel = state.playback.scrub_travel;
+    let added = travel.saturating_sub(tracker.counted_scrub);
+    tracker.counted_scrub = travel;
+    tracker.listened_duration = tracker.listened_duration.saturating_add(added);
+    let playing = state.playback.state == PlaybackState::Playing;
+    if playing || !added.is_zero() {
         // Before the play can qualify below: a play that plays while
         // scrobbling is paused is never scrobbled, even after resuming.
         if state.lastfm_scrobbling_paused && tracker.scrobble == PlayScrobble::Counting {
@@ -952,11 +988,11 @@ pub(super) fn tick_lastfm_playback_at(
         if tracker.started_at_utc.is_none() {
             tracker.started_at_utc = Some(now_utc);
         }
-        advance_lastfm_listened_duration(tracker, now);
-        tracker.last_listen_tick = Some(now);
-    } else {
-        tracker.last_listen_tick = None;
     }
+    if playing || state.playback.scrub_id != 0 {
+        advance_lastfm_listened_duration(tracker, now);
+    }
+    tracker.last_listen_tick = playing.then_some(now);
     // Queue as soon as the play qualifies, so that quitting or crashing
     // later in the track cannot lose it.
     queue_lastfm_scrobble_if_ready(state, lastfm_handle, tracker);
@@ -973,7 +1009,7 @@ pub(super) fn tick_lastfm_playback_at(
         && !state.lastfm_scrobbling_paused
         && tracker.scrobble != PlayScrobble::Skipped
         && !tracker.now_playing_sent
-        && state.playback.state == PlaybackState::Playing
+        && (playing || !added.is_zero())
         && tracker.started_at_utc.is_some()
         && !tracker.artist.is_empty()
         && !tracker.track.is_empty()
@@ -2091,6 +2127,34 @@ mod tests {
 
     fn is_seek_to(command: &AnalysisCommand, seconds: f64) -> bool {
         matches!(command, AnalysisCommand::SeekPosition(position) if (position - seconds).abs() < 1e-9)
+    }
+
+    #[test]
+    fn waveform_scrubs_update_only_a_centered_spectrogram() {
+        for mode in [
+            SpectrogramDisplayMode::Rolling,
+            SpectrogramDisplayMode::Centered,
+        ] {
+            let (analysis, rx, tx, events, metadata, mut state) = playback_harness(mode);
+            let harness = (&analysis, &rx, &tx, &events, &metadata);
+            let mut sample = state.playback.clone();
+            sample.state = PlaybackState::Paused;
+            sample.scrub_id = 1;
+            sample.position = Duration::from_secs(10);
+            let start = snapshot_commands(sample.clone(), harness, &mut state);
+            sample.position = Duration::from_secs(9);
+            let moved = snapshot_commands(sample.clone(), harness, &mut state);
+            if mode == SpectrogramDisplayMode::Centered {
+                assert!(start.iter().any(|cmd| is_seek_to(cmd, 10.0)));
+                assert!(
+                    matches!(moved.as_slice(), [AnalysisCommand::PositionUpdate(p)] if (*p - 9.0).abs() < 1e-9)
+                );
+            } else {
+                assert!(start.is_empty() && moved.is_empty());
+            }
+            sample.scrub_id = 0;
+            assert!(snapshot_commands(sample, harness, &mut state).is_empty());
+        }
     }
 
     #[test]
@@ -3759,6 +3823,53 @@ mod tests {
 
     fn sent(commands: &Receiver<LastFmCommand>) -> Vec<LastFmCommand> {
         commands.try_iter().collect()
+    }
+
+    #[test]
+    fn scrub_progress_counts_each_pass_once_even_when_the_last_report_is_paused() {
+        let (handle, commands) = lastfm::test_support::command_handle();
+        let mut state = lastfm_playing_state(&p("/fixtures/scrub.flac"));
+        let mut tracker = LastFmPlaybackTracker::default();
+        let start = Instant::now();
+        state.playback.state = PlaybackState::Paused;
+        state.playback.scrub_id = 1;
+        state.playback.position = Duration::from_secs(90);
+        tick_at(&state, &handle, &mut tracker, start, 0);
+        assert!(sent(&commands).is_empty());
+        state.playback.scrub_travel = Duration::from_secs(5);
+        state.playback.position += Duration::from_secs(5);
+        assert_eq!(
+            tick_at(&state, &handle, &mut tracker, start, 25).listened_ms,
+            5000
+        );
+        assert_eq!(
+            tick_at(&state, &handle, &mut tracker, start, 35).listened_ms,
+            5000
+        );
+        state.playback.position -= Duration::from_secs(5);
+        state.playback.scrub_travel = Duration::from_secs(10);
+        state.playback.scrub_id = 0;
+        assert_eq!(
+            tick_at(&state, &handle, &mut tracker, start, 40).listened_ms,
+            10000
+        );
+        state.playback.state = PlaybackState::Playing;
+        tick_at(&state, &handle, &mut tracker, start, 45);
+        assert_eq!(
+            tick_at(&state, &handle, &mut tracker, start, 46).listened_ms,
+            11000
+        );
+        // Crossing the threshold while scrubbing qualifies exactly once.
+        state.playback.state = PlaybackState::Paused;
+        state.playback.scrub_id = 2;
+        tick_at(&state, &handle, &mut tracker, start, 46);
+        assert!(queued_scrobbles(&sent(&commands)).is_empty());
+        state.playback.scrub_travel += Duration::from_secs(109);
+        tick_at(&state, &handle, &mut tracker, start, 155);
+        assert_eq!(queued_scrobbles(&sent(&commands)).len(), 1);
+        state.playback.scrub_travel += Duration::from_secs(120);
+        tick_at(&state, &handle, &mut tracker, start, 275);
+        assert!(queued_scrobbles(&sent(&commands)).is_empty());
     }
 
     #[test]

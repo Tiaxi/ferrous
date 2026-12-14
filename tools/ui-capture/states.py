@@ -8024,6 +8024,15 @@ STATES += [
      "Follow Playhead (F) after a middle-drag of the centred spectrogram: back on the playhead"),
     ("viz-interaction", "main", "vi-rolling-zoomed", "wait 0.4 | until !followPlayheadAction.enabled | js root.uiBridge.setSpectrogramDisplayMode(0) | wait 2 | away",
      "The rolling spectrogram, still zoomed: its band on the seek bar"),
+    ("viz-interaction", "main", "vi-scrub-centered",
+     "js root.uiBridge.setSpectrogramDisplayMode(1) | ready 3 | "
+     f"press {_VS}@0.65,0.5 | dmove {_VS}@0.55,0.5 | until root.uiBridge.scrubbing",
+     "Reverse in the centered spectrogram with the origin marked across both lanes"),
+    ("viz-interaction", "main", "vi-scrub-waveform",
+     f"release {_VS}@0.55,0.5 | until !root.uiBridge.scrubbing | js viewerController.setVisualizationMode(1) | "
+     f"ready 3 | press {_VW}@0.4,0.5 | dmove {_VW}@0.5,0.5 | until root.uiBridge.scrubbing",
+     "Forward scrub from pause with the playhead moving away from the origin"),
+    ("viz-interaction", "_", "_park", f"release {_VW}@0.5,0.5 | until !root.uiBridge.scrubbing", ""),
 ]
 
 # Only the metadata scope runs these sessions. Each has a fresh library and its own generated files.

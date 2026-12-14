@@ -2111,11 +2111,10 @@ SpectrogramItem::CenteredView SpectrogramItem::centeredViewLocked(
     int canvasWidth,
     int canvasHeight,
     double canvasZoom,
-    double columnsPerSecond) const {
+    double columnsPerSecond,
+    qint64 frameNs) const {
     const double columnF = std::max(0.0, positionSeconds) * columnsPerSecond;
     const double columnPhase = std::clamp(columnF - std::floor(columnF), 0.0, 0.999);
-    const int visibleWindowCols = static_cast<int>(
-        std::ceil(static_cast<double>(canvasWidth) / canvasZoom));
     // Use maxColumnIndex (actual decoded extent) only as a right-edge clamp
     // at EOF: this makes the playhead detach from center at track end
     // without affecting the display during fill.
@@ -2123,11 +2122,20 @@ SpectrogramItem::CenteredView SpectrogramItem::centeredViewLocked(
     const qint64 maxColCount = columns.maxColCount;
     const qint64 estimateCount = std::max<qint64>(columns.end, 1);
     // Around the playhead, where the user moved it, or gliding back.
-    const SpectrogramViewFollow::Snapshot follow = followSnapshotLocked();
+    SpectrogramViewFollow::Snapshot follow = followSnapshotLocked();
+    if (m_clockState.scrubbing) {
+        const double span = canvasWidth / (canvasZoom * columnsPerSecond);
+        follow = {};
+        follow.state.mode = ViewFollow::Mode::Detached;
+        follow.anchorFraction = 0.0;
+        follow.anchorSeconds = m_scrubEdge.start(
+            m_drawnRange.first + m_gaplessPositionOffset, span, positionSeconds,
+            frameNs >= 0 ? frameNs : monotonicNs(m_now()));
+    }
     const ViewFollow::Mode followMode =
         SpectrogramViewFollow::stateAt(follow, positionSeconds).mode;
     const CenteredDisplayRange range = followedDisplayRange(follow, positionSeconds,
-        visibleWindowCols, maxColCount, estimateCount, columnsPerSecond, canvasZoom);
+        canvasWidth, maxColCount, estimateCount, columnsPerSecond, canvasZoom);
     CenteredView view;
     view.left = range.left;
     view.right = range.right;
@@ -2179,7 +2187,7 @@ SpectrogramItem::CenteredView SpectrogramItem::centeredViewLocked(
     }
 
     // A view the user moved stays still while the playhead crosses it.
-    view.scrolls = followMode != ViewFollow::Mode::Detached
+    view.scrolls = !ViewFollow::stationary(followMode)
         && centeredRangeScrolls(
             view.left, view.right, maxColCount, estimateCount, view.decodedTailLooksFinal);
     if (view.scrolls) {
@@ -2207,24 +2215,28 @@ SpectrogramItem::CenteredView SpectrogramItem::centeredViewLocked(
 SpectrogramItem::CenteredDisplayRange SpectrogramItem::followedDisplayRange(
     const SpectrogramViewFollow::Snapshot &follow,
     double positionSeconds,
-    int visibleWindowCols,
+    int canvasWidth,
     qint64 maxColCount,
     qint64 estimateCount,
     double columnsPerSecond,
     double canvasZoom) {
     const qint64 nowCol = static_cast<qint64>(
         std::floor(std::max(0.0, positionSeconds) * columnsPerSecond));
+    const double span = static_cast<double>(canvasWidth) / canvasZoom;
+    const int visibleWindowCols = static_cast<int>(std::ceil(span));
     const auto window = static_cast<double>(visibleWindowCols);
     // The column the view is centred on, as centeredDisplayRange takes it.
     qint64 centre = nowCol;
     DetachedPlacement placement;
     const ViewFollow::State state = SpectrogramViewFollow::stateAt(follow, positionSeconds);
     switch (state.mode) {
+    case ViewFollow::Mode::Parked:
     case ViewFollow::Mode::Detached: {
-        // The anchor stays at its fraction of the view's width, to the
-        // canvas pixel.
+        // Scrub release measured the fraction on the drawn pixels,
+        // including a partial column. Panning uses the whole column count.
+        const double anchorWidth = state.mode == ViewFollow::Mode::Parked ? span : window;
         placement = detachedPlacement(
-            follow.anchorSeconds * columnsPerSecond - follow.anchorFraction * window,
+            follow.anchorSeconds * columnsPerSecond - follow.anchorFraction * anchorWidth,
             canvasZoom,
             centeredLastLeft(maxColCount, estimateCount, columnsPerSecond, visibleWindowCols));
         centre = placement.left + static_cast<qint64>(visibleWindowCols / 2);
@@ -2242,7 +2254,7 @@ SpectrogramItem::CenteredDisplayRange SpectrogramItem::followedDisplayRange(
     }
     CenteredDisplayRange range = centeredDisplayRange(
         centre, visibleWindowCols, maxColCount, estimateCount, columnsPerSecond);
-    if (state.mode == ViewFollow::Mode::Detached && !placement.held
+    if (ViewFollow::stationary(state.mode) && !placement.held
         && range.left == placement.left) {
         range.placed = true;
         range.drawX = placement.drawX;
@@ -2826,6 +2838,7 @@ void SpectrogramItem::clockStateChanged() {
     bool courseCorrection = false;
     bool defaultChanged = false;
     bool successorStarts = false;
+    std::pair<double, double> drawnRange;
     {
         // A centered view waiting for a successor's start goes on waiting
         // while the clock still waits for it; anything else, such as a
@@ -2860,6 +2873,7 @@ void SpectrogramItem::clockStateChanged() {
         foldPlaybackTravelLocked(now);
         const bool held = positionHeldLocked(nowNs);
         const PlaybackClockState previous = m_clockState;
+        if (m_displayMode == 1) drawnRange = m_drawnRange;
         const double previousPosition = currentRenderPositionSecondsLocked(now);
         if (next.trackToken != previous.trackToken) {
             discardSavedPlotsLocked();
@@ -2871,6 +2885,11 @@ void SpectrogramItem::clockStateChanged() {
             m_previousTrackClockState = heldTrack ? m_positionHoldTrajectory : previous;
             m_previousTrackPositionOffset =
                 heldTrack ? m_positionHoldOffset : m_gaplessPositionOffset;
+        }
+        if (next.scrubbing != previous.scrubbing || next.trackToken != previous.trackToken) {
+            m_scrubEdge = next.scrubbing
+                ? ViewFollow::ScrubEdge::begin(next.positionAt(nowNs), drawnRange.first, drawnRange.second, nowNs)
+                : ViewFollow::ScrubEdge{};
         }
         m_clockState = next;
         if (next.trackToken != previous.trackToken
@@ -2931,10 +2950,9 @@ void SpectrogramItem::clockStateChanged() {
         // A sample that only corrects the course of playback moves nothing
         // at once: the playback frames follow it. Anything else, such as a
         // seek, a track change or a pause, shows at once.
-        courseCorrection = m_playing
-            && m_precomputedReady
-            && next.advancing()
-            && previous.advancing()
+        courseCorrection = m_precomputedReady
+            && ((m_playing && next.advancing() && previous.advancing())
+                || (next.scrubMoving() && previous.scrubMoving()))
             && next.trackToken == previous.trackToken
             && next.epoch == previous.epoch
             && next.durationSeconds == previous.durationSeconds
@@ -2955,7 +2973,7 @@ void SpectrogramItem::clockStateChanged() {
     // A seek other than the plot's own, a stop or a track change brings a
     // view the user moved back to the playhead.
     if (SpectrogramViewFollow *follow = m_viewFollow.data()) {
-        follow->clockChanged(next, monotonicNs(m_now()));
+        follow->clockChanged(next, monotonicNs(m_now()), drawnRange);
     }
 }
 
@@ -4187,10 +4205,13 @@ SpectrogramZoomPreview SpectrogramItem::zoomPreviewLocked(
         if (!target.valid) {
             return preview;
         }
-        // The pivot's column, a whole one, as the canvas places it.
-        const qint64 pivotColumn = static_cast<qint64>(
-            std::floor(pivotSeconds * target.columnsPerSecond));
-        preview.toX = static_cast<double>(pivotColumn - target.range.left) * target.canvasZoom
+        // Match the playhead drawn when the new columns arrive. A parked
+        // scrub keeps its fractional column, including at a deep zoom.
+        double pivotColumn = pivotSeconds * target.columnsPerSecond;
+        if (followStateLocked(positionSeconds).mode != ViewFollow::Mode::Parked) {
+            pivotColumn = std::floor(pivotColumn);
+        }
+        preview.toX = (pivotColumn - static_cast<double>(target.range.left)) * target.canvasZoom
             + target.range.drawX;
     }
     preview.scale = scale;
@@ -4204,8 +4225,7 @@ double SpectrogramItem::zoomPreviewPivotSecondsLocked(
         return positionSeconds;
     }
     const SpectrogramViewFollow::Snapshot follow = followSnapshotLocked();
-    return SpectrogramViewFollow::stateAt(follow, positionSeconds).mode
-            == ViewFollow::Mode::Detached
+    return ViewFollow::stationary(SpectrogramViewFollow::stateAt(follow, positionSeconds).mode)
         ? follow.anchorSeconds
         : positionSeconds;
 }
@@ -4269,7 +4289,7 @@ SpectrogramItem::ZoomTargetView SpectrogramItem::centeredZoomTargetLocked(
     // Where the view is placed, as at the zoom shown: a view the user moved
     // keeps its anchor at its fraction of the width.
     target.range = followedDisplayRange(followSnapshotLocked(), positionSeconds,
-        target.windowColumns, targetMaxColCount, targetEstimateCount, targetColumnsPerSecond,
+        width, targetMaxColCount, targetEstimateCount, targetColumnsPerSecond,
         target.canvasZoom);
     target.estimateCount = std::max<qint64>(1, targetEstimateCount);
     target.columnsPerSecond = targetColumnsPerSecond;
@@ -4601,7 +4621,7 @@ void SpectrogramItem::updateCanvasFillReadinessLocked() {
         // The column the session decodes first, which a refill waits for:
         // the playhead's, or the middle of a view the user moved.
         const qint64 focusCol =
-            followStateLocked(playheadSeconds).mode == ViewFollow::Mode::Detached
+            ViewFollow::stationary(followStateLocked(playheadSeconds).mode)
             ? (view.left + view.right) / 2
             : nowCol;
 
@@ -6397,6 +6417,7 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
         // show the plot a frame from the band (#896).
         const auto frameNow = std::exchange(m_frameNow, std::nullopt);
         renderNow = frameNow ? *frameNow : m_now();
+        m_scrubEdge.frameDrawn(monotonicNs(renderNow));
     }
     auto *node = static_cast<SpectrogramSceneNode *>(oldNode);
     QQuickWindow *currentWindow = window();
@@ -6695,15 +6716,16 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
             if (m_displayMode == 1) {
                 rollingMode = false;
                 centeredView = centeredViewLocked(
-                    clampedPositionSeconds, cw, ch, canvasZoom, columnsPerSecond);
+                    clampedPositionSeconds, cw, ch, canvasZoom, columnsPerSecond, monotonicNs(renderNow));
                 displayLeft = centeredView.left;
                 displayRight = centeredView.right;
 
                 // At its column's left, which a view the user moved draws
                 // from left of its first pixel.
                 playheadPixel = static_cast<int>(std::round(
-                    static_cast<double>(nowCol - displayLeft) * canvasZoom
-                    + (centeredView.scrolls ? 0.0 : centeredView.drawX)));
+                    (static_cast<double>(nowCol - displayLeft)
+                     + (m_clockState.scrubbing || followMode == ViewFollow::Mode::Parked ? columnPhase : 0.0))
+                        * canvasZoom + (centeredView.scrolls ? 0.0 : centeredView.drawX)));
 
             } else {
                 rollingMode = true;
@@ -7089,7 +7111,7 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
 
             // A view the user moved shows the playhead only while it is in it.
             const bool playheadOutside = playheadPixel < 0
-                || (followMode == ViewFollow::Mode::Detached && playheadPixel >= cw);
+                || (ViewFollow::stationary(followMode) && playheadPixel >= cw);
             if (frameHeld) {
                 showPlayhead = m_shownFrame.showPlayhead;
                 playheadRect = m_shownFrame.playheadRect;
@@ -7128,7 +7150,7 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
                 && !preview.active
                 && visibleCols > 0
                 && !positionHeldLocked(monotonicNs(renderNow));
-            // Gliding back, the view moves on by more than the playhead does,
+            // Gliding back, the view moves at its own speed,
             // and every frame differs from the last until it follows again.
             const bool gliding = !rollingMode && followMode == ViewFollow::Mode::Gliding;
             if (viewSettled && !gliding) {
@@ -7153,11 +7175,9 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
                 const CenteredColumns columns = centeredColumnsLocked();
                 const qint64 maxColCount = columns.maxColCount;
                 const qint64 estimateCount = std::max<qint64>(columns.end, 1);
-                const int visibleWindowCols = static_cast<int>(
-                    std::ceil(static_cast<double>(cw) / canvasZoom));
                 // Past the right of a view the user moved, it is not drawn.
                 const auto drawnPlayhead = [cw, followMode](int pixel) {
-                    return pixel < 0 || (followMode == ViewFollow::Mode::Detached && pixel >= cw)
+                    return pixel < 0 || (ViewFollow::stationary(followMode) && pixel >= cw)
                         ? -1
                         : std::clamp(pixel, 0, cw - 1);
                 };
@@ -7172,7 +7192,7 @@ QSGNode *SpectrogramItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
                 for (; column <= nowCol + kMaxIdleColumns; ++column) {
                     const double columnSeconds = static_cast<double>(column) / columnsPerSecond;
                     const CenteredDisplayRange next = followedDisplayRange(follow, columnSeconds,
-                        visibleWindowCols, maxColCount, estimateCount, columnsPerSecond,
+                        cw, maxColCount, estimateCount, columnsPerSecond,
                         canvasZoom);
                     // The view keeps the canvas's range, as above.
                     if (SpectrogramViewFollow::stateAt(follow, columnSeconds).mode != followMode
@@ -7843,6 +7863,18 @@ void SpectrogramItem::setPointerHeld(bool held) {
     if (m_crosshairEnabled) {
         update();
     }
+}
+
+double SpectrogramItem::scrubTimeAt(double x) const {
+    QMutexLocker lock(&m_stateMutex);
+    if (!std::isfinite(x) || x < 0 || x >= width() || m_centeredSuccessorStartNs != 0
+        || !m_precomputedReady || m_precomputedTrackToken != m_clockState.trackToken
+        || m_precomputedSampleRateHz <= 0 || m_precomputedHopSize <= 0) {
+        return -1.0;
+    }
+    if (m_displayMode != 1) return -1.0;
+    const auto [start, end] = m_drawnRange;
+    return end > start ? start + x / width() * (end - start) : -1.0;
 }
 
 void SpectrogramItem::mousePressEvent(QMouseEvent *event) {
@@ -11072,7 +11104,7 @@ std::pair<double, double> SpectrogramItem::nextFrameRangeLocked(
         canvasOffset = gridSubpixelOffset(displayLeft, canvasZoom);
     } else {
         centeredView = centeredViewLocked(
-            clampedPosition, canvasWidth, canvasHeight, canvasZoom, columnsPerSecond);
+            clampedPosition, canvasWidth, canvasHeight, canvasZoom, columnsPerSecond, monotonicNs(now));
         displayLeft = centeredView.left;
         displayRight = centeredView.right;
         canvasOffset = centeredView.canvasOffset;
@@ -11240,7 +11272,7 @@ void SpectrogramItem::handleWindowAfterAnimating() {
     maybeStartSeekProfileLocked(nowMs);
 #endif
     const bool precomputedActive = m_precomputedReady;
-    const bool playing = m_playing;
+    const bool playing = m_playing || scrubAnimatingLocked();
 #if defined(FERROUS_ENABLE_PROFILE_LOGS) && FERROUS_ENABLE_PROFILE_LOGS
     noteSmoothnessProfileFrameLocked(nowMs, elapsed, false, false);
     noteSeekProfileFrameLocked(nowMs, elapsed, false, false);
@@ -11270,6 +11302,9 @@ void SpectrogramItem::handleWindowAfterAnimating() {
 }
 
 qint64 SpectrogramItem::playbackFrameDelayNsLocked(qint64 nowNs) const {
+    // A scrub crosses the held view in either direction. The idle view's
+    // change time only predicts the next forward column.
+    if (scrubAnimatingLocked()) return 0;
     if (!m_idleView.valid || positionHeldLocked(nowNs)) {
         return 0;
     }
@@ -11294,7 +11329,7 @@ void SpectrogramItem::schedulePlaybackFrame(bool swapped) {
     bool keepRefreshes = false;
     {
         QMutexLocker lock(&m_stateMutex);
-        if (!m_precomputedReady || !m_playing) {
+        if (!m_precomputedReady || (!m_playing && !scrubAnimatingLocked())) {
             lock.unlock();
             cancelPlaybackFrame();
             return;
