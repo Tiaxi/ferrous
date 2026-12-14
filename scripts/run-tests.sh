@@ -197,12 +197,12 @@ if [[ ${RUN_UI} -eq 1 ]]; then
         reset_stale_cmake_cache
         # Fails on a CMake warning, as the build fails on a compiler's.
         "${SCRIPT_DIR}/cmake-configure.sh" -S "${UI_DIR}" -B "${BUILD_DIR}" -G "${GENERATOR}" \
-            -DFERROUS_ENABLE_PROFILE_LOGS=OFF
+            -DBUILD_TESTING=ON -DFERROUS_ENABLE_PROFILE_LOGS=OFF
     fi
     if [[ ${DO_BUILD} -eq 1 ]]; then
         cmake --build "${BUILD_DIR}"
     fi
-    ctest_args=(--test-dir "${BUILD_DIR}" --output-on-failure --parallel "${CTEST_JOBS}")
+    ctest_args=(--test-dir "${BUILD_DIR}" --no-tests=error --output-on-failure --parallel "${CTEST_JOBS}")
     # Output of tests that run at once is interleaved line by line.
     if [[ ${CTEST_VERBOSE} -eq 1 ]]; then
         ctest_args+=(-V)

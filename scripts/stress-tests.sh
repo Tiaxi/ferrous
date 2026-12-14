@@ -170,10 +170,12 @@ with_test_dirs() {
 if [[ ${DO_BUILD} -eq 1 ]]; then
     for suite in "${SUITES[@]}"; do
         if [[ "${suite}" == ctest ]]; then
+            # Keep the generator and profiling settings of an existing build.
+            configure_args=()
             if [[ ! -f "${BUILD_DIR}/CMakeCache.txt" ]]; then
-                cmake -S "${REPO_ROOT}/ui" -B "${BUILD_DIR}" -G "${GENERATOR}" \
-                    -DFERROUS_ENABLE_PROFILE_LOGS=OFF
+                configure_args=(-G "${GENERATOR}" -DFERROUS_ENABLE_PROFILE_LOGS=OFF)
             fi
+            cmake -S "${REPO_ROOT}/ui" -B "${BUILD_DIR}" -DBUILD_TESTING=ON "${configure_args[@]}"
             cmake --build "${BUILD_DIR}"
         else
             # shellcheck disable=SC2046
@@ -195,7 +197,7 @@ for suite in "${SUITES[@]}"; do
         if [[ "${suite}" == ctest ]]; then
             jobs="${CTEST_JOBS[$(((i - 1) % ${#CTEST_JOBS[@]}))]}"
             parallel="jobs=${jobs}"
-            command=(ctest --test-dir "${BUILD_DIR}" --output-on-failure)
+            command=(ctest --test-dir "${BUILD_DIR}" --no-tests=error --output-on-failure)
             [[ "${jobs}" == default ]] || command+=(-j "${jobs}")
         else
             threads_list=("${RUST_THREADS[@]}")

@@ -112,6 +112,7 @@ EOF
 # Warnings stay errors for developer and CI builds, but a newer distribution
 # compiler must not fail the package build.
 cmake -S ui -B ui/build -G Ninja \
+    -DBUILD_TESTING=ON \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DCMAKE_INSTALL_PREFIX=%{_prefix} \
     -DFERROUS_WARNINGS_AS_ERRORS=OFF \
@@ -137,7 +138,7 @@ XDG_CONFIG_HOME="${test_state}/config" \
 XDG_DATA_HOME="${test_state}/data" \
 XDG_CACHE_HOME="${test_state}/cache" \
 FERROUS_TEST_REQUIRE_DECODERS=1 \
-    ctest --test-dir ui/build --output-on-failure --parallel %{?_smp_build_ncpus}
+    ctest --test-dir ui/build --no-tests=error --output-on-failure --parallel %{?_smp_build_ncpus}
 rm -rf "${test_state}"
 
 %posttrans
