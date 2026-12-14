@@ -110,6 +110,26 @@
   <!-- scripts/bump-version.sh adds the new version here; the newest entry must
        match the version in Cargo.toml. -->
   <releases>
+    <release version="0.6.0" date="2026-12-14">
+      <description>
+        <p>
+          Listen to a soundtrack from a local video, mix individual instruments
+          in a multichannel recording and scrub through a passage by ear.
+        </p>
+        <ul>
+          <li>Choose an audio track from an MKV, MP4, MOV, WebM or AVI file</li>
+          <li>Play AIFF, WavPack, Monkey’s Audio, WMA, MKA, M4B and AU files</li>
+          <li>Adjust the volume of each channel and pan individual stems in standalone, unencrypted Ogg Vorbis MOGG files</li>
+          <li>Drag left or right in the waveform or a centered spectral plot to hear the music backwards or forwards</li>
+          <li>Compare two channels in Spectral Pan and Spectral Phase without losing your place when switching views</li>
+          <li>Choose an audio output for Ferrous without changing the system default</li>
+          <li>Save the queue as an M3U8 playlist</li>
+          <li>Stop after the current track, even with repeat on</li>
+          <li>Press Enter in Find in Queue to play the best match</li>
+          <li>Wait until a track ends or changes before sending its Last.fm scrobble</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.2" date="2026-12-08">
       <description>
         <p>Improvements and bug fixes across the app.</p>
