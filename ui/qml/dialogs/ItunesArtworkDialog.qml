@@ -104,8 +104,8 @@ Components.DialogWindow {
             root.currentArtworkInfo = ({})
             return
         }
-        root.uiBridge.requestImageFileDetails(infoSource)
-        root.currentArtworkInfo = root.uiBridge.cachedImageFileDetails(infoSource) || ({})
+        root.uiBridge.requestImageFileDetails(root.currentArtworkSource)
+        root.currentArtworkInfo = root.uiBridge.cachedImageFileDetails(root.currentArtworkSource) || ({})
     }
 
     function suggestionRowAt(index) {
@@ -364,7 +364,7 @@ Components.DialogWindow {
             if (!root.visible || infoSource.length <= 0 || path !== infoSource) {
                 return
             }
-            root.currentArtworkInfo = root.uiBridge.cachedImageFileDetails(infoSource) || ({})
+            root.currentArtworkInfo = root.uiBridge.cachedImageFileDetails(root.currentArtworkSource) || ({})
         }
     }
 

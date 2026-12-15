@@ -31,6 +31,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 
 #include "BinaryBridgeCodec.h"
 #include "GlobalSearchResultsModel.h"
@@ -1071,8 +1072,13 @@ private:
     void updateItunesArtworkResult(int index, const QVariantMap &row);
     void startFileBrowserNameDetection();
     void applyDetectedFileBrowserName(const QString &name);
-    void applyImageFileDetailsResult(const QString &requestedPath, QVariantMap details);
-    void cacheImageFileDetails(const QString &requestedPath, const QVariantMap &details);
+    using ImageFileKey = std::pair<QString, quint64>; // Native path and cover stamp.
+    struct ImageFileDetailsEntry {
+        quint64 generation;
+        std::optional<QVariantMap> details; // Absent while the read is pending.
+    };
+    void applyImageFileDetailsResult(const ImageFileKey &key, quint64 generation, QVariantMap details);
+    void cacheImageFileDetails(const ImageFileKey &key, const ImageFileDetailsEntry &entry);
     void scheduleBridgePoll(int delayMs);
     BridgePollRunResult drainBridgeQueues(qint64 budgetMs);
     void pollInProcessBridge();
@@ -1445,8 +1451,8 @@ private:
     // The suggestions whose previews are fetched or being fetched.
     QSet<int> m_itunesArtworkPreviewsFetched;
     std::unique_ptr<QTemporaryDir> m_itunesArtworkTempDir;
-    QHash<QString, QVariantMap> m_imageFileDetailsCache;
-    QSet<QString> m_pendingImageFileDetailsPaths;
+    QHash<ImageFileKey, ImageFileDetailsEntry> m_imageFileDetailsCache;
+    quint64 m_imageFileDetailsGeneration{0};
     QString m_diagnosticsLogPath;
     QStringList m_diagnosticsLines;
     // Logged while Diagnostics is shown, for its next diagnosticsLinesAdded.

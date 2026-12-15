@@ -8817,6 +8817,8 @@ void BridgeClientTest::asyncImageFileDetailsRequestCachesAndSignals() {
     QCOMPARE(result.value(QStringLiteral("height")).toInt(), 96);
     QCOMPARE(result.value(QStringLiteral("format")).toString(), QStringLiteral("PNG"));
     QCOMPARE(result.value(QStringLiteral("path")).toString(), QFileInfo(sourcePath).canonicalFilePath());
+    QCOMPARE(client.cachedImageFileDetails(CoverImageProvider::urlForPath(sourcePath)
+                                           + QStringLiteral("#w=600&r=3")), result);
 }
 
 void BridgeClientTest::asyncImageFileDetailsAcceptsImageProviderUrl() {
@@ -8826,13 +8828,12 @@ void BridgeClientTest::asyncImageFileDetailsAcceptsImageProviderUrl() {
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
 
-    const QString sourcePath = tempDir.filePath(QStringLiteral("front cover.png"));
+    const QString sourcePath = tempDir.filePath(QStringLiteral("front #1? %20.png"));
     QImage image(80, 60, QImage::Format_RGB32);
     image.fill(Qt::blue);
     QVERIFY(image.save(sourcePath, "PNG"));
 
-    const QString providerUrl = CoverImageProvider::urlForPath(sourcePath)
-        + QStringLiteral("#w=600&r=3");
+    const QString providerUrl = CoverImageProvider::urlForPath(sourcePath, 9);
     QSignalSpy detailsSpy(&client, SIGNAL(imageFileDetailsChanged(QString)));
 
     client.requestImageFileDetails(providerUrl);
@@ -8841,10 +8842,46 @@ void BridgeClientTest::asyncImageFileDetailsAcceptsImageProviderUrl() {
 
     const QVariantMap byLocalPath = client.cachedImageFileDetails(sourcePath);
     const QVariantMap byProviderUrl = client.cachedImageFileDetails(providerUrl);
-    QCOMPARE(byLocalPath.value(QStringLiteral("fileName")).toString(), QStringLiteral("front cover.png"));
+    QCOMPARE(byLocalPath.value(QStringLiteral("fileName")).toString(), QStringLiteral("front #1? %20.png"));
     QCOMPARE(byLocalPath.value(QStringLiteral("width")).toInt(), 80);
     QCOMPARE(byLocalPath.value(QStringLiteral("height")).toInt(), 60);
-    QCOMPARE(byProviderUrl.value(QStringLiteral("fileName")).toString(), QStringLiteral("front cover.png"));
+    QCOMPARE(byProviderUrl, byLocalPath);
+    QCOMPARE(byLocalPath.value(QStringLiteral("fileSizeBytes")).toLongLong(), QFileInfo(sourcePath).size());
+
+    // A replacement can have a smaller stamp: it identifies the file, not its age.
+    QImage replacement(240, 240, QImage::Format_RGB32);
+    replacement.fill(Qt::red);
+    QVERIFY(replacement.save(sourcePath, "PNG"));
+    const QString nextUrl = CoverImageProvider::urlForPath(sourcePath, 4);
+    QVERIFY(client.cachedImageFileDetails(nextUrl).isEmpty());
+    client.requestImageFileDetails(nextUrl);
+    QVERIFY(client.cachedImageFileDetails(nextUrl).isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(!client.cachedImageFileDetails(nextUrl).isEmpty(), 3000);
+    const QVariantMap updated = client.cachedImageFileDetails(nextUrl);
+    QCOMPARE(updated.value(QStringLiteral("width")).toInt(), 240);
+    QCOMPARE(updated.value(QStringLiteral("height")).toInt(), 240);
+    QCOMPARE(updated.value(QStringLiteral("fileSizeBytes")).toLongLong(), QFileInfo(sourcePath).size());
+    QCOMPARE(client.cachedImageFileDetails(sourcePath), updated);
+    const QString canonical = QFileInfo(sourcePath).canonicalFilePath();
+    QCOMPARE(detailsSpy.last().at(0).toString(), canonical);
+
+    // A dialog can still show the previous cover while the viewer follows
+    // playback. Revisiting its revision must leave the viewer's details alone.
+    client.requestImageFileDetails(providerUrl);
+    QCOMPARE(client.cachedImageFileDetails(nextUrl), updated);
+    QCOMPARE(client.cachedImageFileDetails(providerUrl), byLocalPath);
+
+    // Complete two pending reads in reverse order without racing workers.
+    const quint64 older = ++client.m_imageFileDetailsGeneration;
+    const quint64 newer = ++client.m_imageFileDetailsGeneration;
+    client.cacheImageFileDetails({canonical, 10}, {older, std::nullopt});
+    client.cacheImageFileDetails({sourcePath, 11}, {newer, std::nullopt});
+    client.applyImageFileDetailsResult({sourcePath, 11}, newer, updated);
+    client.applyImageFileDetailsResult({canonical, 10}, older, byLocalPath);
+    QCOMPARE(client.cachedImageFileDetails(CoverImageProvider::urlForPath(sourcePath, 11)), updated);
+    QCOMPARE(client.cachedImageFileDetails(sourcePath), updated);
+    QCOMPARE(client.cachedImageFileDetails(canonical), updated);
+    QCOMPARE(client.cachedImageFileDetails(CoverImageProvider::urlForPath(canonical, 10)), byLocalPath);
 }
 
 // The album art viewer names where its image is from: the backend's cache
