@@ -12,6 +12,7 @@ mod fft;
 pub(crate) mod format_probe;
 mod frequency_cap;
 mod output;
+mod overview_decoder;
 mod quantize;
 pub(crate) use quantize::prism_levels;
 pub(crate) mod retention;
@@ -67,12 +68,11 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{unbounded, Receiver, Sender, TryRecvError};
-use symphonia::core::audio::SampleBuffer;
 
 use cache::{usize_to_u64, WaveformSourceStamp};
 use centered_view::CenteredView;
 use decoders::{packet_first_frame, probe_audio, symphonia_track_shape};
-use fft::{ensure_sample_buffer, CutOff, OverviewProgress, WaveformAccumulator, MIN_PREVIEW_PEAKS};
+use fft::{CutOff, OverviewProgress, WaveformAccumulator, MIN_PREVIEW_PEAKS};
 #[cfg(feature = "gst")]
 use gst_waveform::decode_waveform_peaks_stream_gst;
 use session::{
@@ -80,7 +80,7 @@ use session::{
     SessionHandoff, SessionReport, SpectrogramWorkerCommand, SpectrogramWorkerHandles,
     SpectrogramWorkerStatus,
 };
-use symphonia::core::codecs::{CodecType, DecoderOptions};
+use symphonia::core::codecs::CodecType;
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::io::MediaSource;
 use track_io::{
@@ -3193,8 +3193,7 @@ where
         .ok_or_else(|| anyhow::anyhow!("no default track"))?;
     let track_id = track.id;
 
-    let mut audio_decoder =
-        symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default())?;
+    let mut decoder = overview_decoder::OverviewDecoder::new(&track.codec_params)?;
     let (sample_rate_hz, track_channels) = symphonia_track_shape(&track.codec_params);
     let codec = track.codec_params.codec;
     let expected_frames = track.codec_params.n_frames;
@@ -3204,7 +3203,6 @@ where
         .builder(sample_rate_hz, track_channels, false)
         .map(|builder| builder.expecting(track.codec_params.n_frames));
 
-    let mut sample_buf: Option<SampleBuffer<f32>> = None;
     let mut waveform = WaveformAccumulator::new(max_points, estimated_frames, sample_rate_hz);
 
     let mut decoded_any = false;
@@ -3215,8 +3213,9 @@ where
         if is_cancelled() {
             return Ok(true);
         }
-        let packet = match format.next_packet() {
-            Ok(packet) => packet,
+        let (ts, packet) = match decoder.next(format.as_mut(), track_id, is_cancelled) {
+            Ok(Some(packet)) => packet,
+            Ok(None) => return Ok(true),
             Err(SymphoniaError::IoError(err)) if err.kind() == ErrorKind::UnexpectedEof => {
                 break true;
             }
@@ -3226,11 +3225,7 @@ where
             Err(_) => break false,
         };
 
-        if packet.track_id() != track_id {
-            continue;
-        }
-
-        let decoded_audio = match audio_decoder.decode(&packet) {
+        let (spec, samples) = match packet {
             Ok(decoded_audio) => decoded_audio,
             // A damaged packet; the next one may decode.
             Err(SymphoniaError::DecodeError(_)) => continue,
@@ -3244,15 +3239,10 @@ where
             Err(_) => break false,
         };
 
-        let spec = *decoded_audio.spec();
         let channels = spec.channels.count().max(1);
-        let decoded_capacity = decoded_audio.capacity();
-        let buf = ensure_sample_buffer(&mut sample_buf, decoded_capacity, spec);
-        buf.copy_interleaved_ref(decoded_audio);
-
-        let samples = buf.samples();
+        let samples = samples.as_ref();
         decoded_any |= !samples.is_empty();
-        let first_frame = packet_first_frame(format.as_ref(), track_id, packet.ts(), spec.rate);
+        let first_frame = packet_first_frame(format.as_ref(), track_id, ts, spec.rate);
         timeline_end = timeline_end.max(first_frame + usize_to_u64(samples.len() / channels));
         if let Some(builder) = builder.as_mut() {
             builder.push(first_frame, samples, channels);

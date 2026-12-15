@@ -577,6 +577,19 @@ pub(super) fn interleave_f32(audio: &AudioBufferRef) -> Vec<f32> {
     fn interleave<S: Sample + IntoSample<f32>>(buffer: &AudioBuffer<S>) -> Vec<f32> {
         let channels = buffer.spec().channels.count();
         let mut samples = vec![0.0; buffer.frames() * channels];
+        // Write stereo pairs together in one contiguous, vectorizable pass.
+        if channels == 2 {
+            for ((pair, &left), &right) in samples
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .zip(buffer.chan(0))
+                .zip(buffer.chan(1))
+            {
+                *pair = [left.into_sample(), right.into_sample()];
+            }
+            return samples;
+        }
         for channel in 0..channels {
             for (frame, &sample) in samples.chunks_exact_mut(channels).zip(buffer.chan(channel)) {
                 frame[channel] = sample.into_sample();

@@ -347,6 +347,10 @@ struct Frame<'a> {
     lfe: Option<usize>,
     channels: [Channel; MAX_CHANNELS],
     allocation: BitAllocation,
+    /// Within one frame, successive blocks often reuse a channel's
+    /// exponents and allocation parameters. Keep its histogram until
+    /// any input to `count_pointers` changes.
+    pointers: [Option<[usize; 16]>; MAX_CHANNELS],
     cpl_in_use: bool,
     phase_flags_in_use: bool,
     cpl_bands: usize,
@@ -468,6 +472,7 @@ impl<'a> Frame<'a> {
             last_channel: full_bandwidth + usize::from(lfe_on),
             lfe,
             channels,
+            pointers: [None; MAX_CHANNELS],
             allocation: BitAllocation {
                 sample_rate_code,
                 rate_shift: bsid.max(8) - 8,
@@ -550,6 +555,7 @@ impl<'a> Frame<'a> {
         if start_subband >= end_subband {
             return Err(Unparsed::Invalid("an empty coupling range"));
         }
+        self.pointers[CPL] = None;
         self.channels[CPL].start = start_subband * 12 + 37;
         self.channels[CPL].end = end_subband * 12 + 37;
         // `cplbndstrc`: each set bit merges a subband into the band before.
@@ -634,6 +640,7 @@ impl<'a> Frame<'a> {
             if strategy == EXP_REUSE {
                 continue;
             }
+            self.pointers[channel] = None;
             let group_size = 3 << (strategy - 1);
             let state = &self.channels[channel];
             let groups = if channel == CPL {
@@ -700,6 +707,7 @@ impl<'a> Frame<'a> {
     /// `baie`, `snroffste`, `cplleake`, and `deltbaie`, with what they set.
     fn bit_allocation_parameters(&mut self, block: usize) -> Result<(), Unparsed> {
         if self.reader.flag()? {
+            self.pointers.fill(None);
             let allocation = &mut self.allocation;
             allocation.slow_decay = SLOW_DECAY[self.reader.read(2)?] >> allocation.rate_shift;
             allocation.fast_decay = FAST_DECAY[self.reader.read(2)?] >> allocation.rate_shift;
@@ -714,6 +722,7 @@ impl<'a> Frame<'a> {
             let coarse = (self.reader.number(6)? - 15) << 4;
             for channel in self.coded_channels() {
                 let fine = self.reader.number(4)?;
+                self.pointers[channel] = None;
                 self.channels[channel].offsets = Some(Offsets {
                     snr: (coarse + fine) << 2,
                     fast_gain: FAST_GAIN[self.reader.read(3)?],
@@ -725,6 +734,7 @@ impl<'a> Frame<'a> {
 
         if self.cpl_in_use {
             if self.reader.flag()? {
+                self.pointers[CPL] = None;
                 self.allocation.cpl_fast_leak = self.reader.number(3)?;
                 self.allocation.cpl_slow_leak = self.reader.number(3)?;
                 self.allocation.cpl_leak_set = true;
@@ -745,6 +755,7 @@ impl<'a> Frame<'a> {
                         "a delta bit allocation from the frame before",
                     ));
                 }
+                self.pointers[channel] = None;
                 self.channels[channel].dba_mode = Some(mode);
             }
             for channel in delta_channels {
@@ -770,13 +781,13 @@ impl<'a> Frame<'a> {
 
     /// The bits that the mantissas of this block take. Pointers 1 and 2
     /// group 3 mantissas, and 4 groups 2, across the channels of a block.
-    fn mantissa_bits(&self) -> Result<usize, Unparsed> {
+    fn mantissa_bits(&mut self) -> Result<usize, Unparsed> {
         let mut counts = [0_usize; 16];
         let mut coupling_counted = false;
         for channel in 1..=self.last_channel {
-            self.count_pointers(channel, &mut counts)?;
+            self.add_pointers(channel, &mut counts)?;
             if self.channels[channel].in_coupling && !coupling_counted {
-                self.count_pointers(CPL, &mut counts)?;
+                self.add_pointers(CPL, &mut counts)?;
                 coupling_counted = true;
             }
         }
@@ -788,6 +799,21 @@ impl<'a> Frame<'a> {
             .map(|(count, bits)| count * bits)
             .sum();
         Ok(grouped + ungrouped)
+    }
+
+    fn add_pointers(&mut self, channel: usize, total: &mut [usize; 16]) -> Result<(), Unparsed> {
+        let counts = if let Some(counts) = self.pointers[channel] {
+            counts
+        } else {
+            let mut counts = [0; 16];
+            self.count_pointers(channel, &mut counts)?;
+            self.pointers[channel] = Some(counts);
+            counts
+        };
+        for (sum, count) in total.iter_mut().zip(counts) {
+            *sum += count;
+        }
+        Ok(())
     }
 
     /// Add the bit allocation pointers of `channel`'s coefficients to
@@ -1024,6 +1050,22 @@ mod tests {
         for (layout, stream) in AC3_LAYOUTS {
             for (index, frame) in frames(stream).into_iter().enumerate() {
                 assert_eq!(words(frame), [None; 6], "{layout} frame {index}");
+            }
+        }
+    }
+
+    #[test]
+    fn reusing_pointers_finds_the_same_words_as_recomputing_each_block() {
+        for (layout, stream) in AC3_LAYOUTS {
+            for frame in frames(stream) {
+                let mut parsed = super::Frame::new(frame).unwrap();
+                parsed.lfe_without_dba = true;
+                let mut expected = super::RangeFlags::new();
+                for block in 0..6 {
+                    parsed.pointers.fill(None);
+                    parsed.block(block, &mut expected).unwrap();
+                }
+                assert_eq!(find_range_flags(frame), Ok(expected), "{layout}");
             }
         }
     }

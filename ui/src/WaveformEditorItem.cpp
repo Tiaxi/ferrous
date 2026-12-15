@@ -2208,9 +2208,10 @@ void WaveformEditorItem::updateStandbyFetch() {
 
 bool WaveformEditorItem::standbyFetchWantedLocked() const {
     if (m_sourcePath.isEmpty() || m_durationSeconds <= 0.0 || width() < 2.0) return false;
-    // Once the track's overview has begun to come, as the plot waits for
-    // it to come in at all (WaveformSurface's awaitingData).
-    if (!m_overviewComplete && m_overviewCoverageSeconds <= 0.0) return false;
+    // Wait for the overview to offer its coarse summaries before opening
+    // a second reader. A saved overview has no measured seconds in this
+    // session, so leave detail to the visible plot on a cache hit.
+    if (!m_overviewComplete || m_overviewCoverageSeconds <= 0.0) return false;
     // At the initial spectral scale the view may move. Fetch the first
     // window once, without chasing playback while the plot is hidden.
     if (m_zoomOutHandoffPending

@@ -979,6 +979,7 @@ fn run_overview_window(options: &Options) -> Result<Fields, String> {
         gapless: false,
     });
     let mut overview_done = None;
+    let mut first_peaks = None;
     let mut coverage = 0.0_f32;
     while overview_done.is_none() {
         if started.elapsed() > options.timeout {
@@ -986,6 +987,9 @@ fn run_overview_window(options: &Options) -> Result<Fields, String> {
         }
         match events.recv_timeout(Duration::from_millis(50)) {
             Ok(AnalysisEvent::Snapshot(snapshot)) => {
+                if !snapshot.waveform_peaks.is_empty() {
+                    first_peaks.get_or_insert(started.elapsed());
+                }
                 coverage = snapshot.waveform_coverage_seconds;
                 if snapshot.waveform_complete || snapshot.waveform_ends_early {
                     overview_done = Some(started.elapsed());
@@ -997,6 +1001,7 @@ fn run_overview_window(options: &Options) -> Result<Fields, String> {
     }
     // The process does nothing else meanwhile.
     let overview_cpu_ms = approx_f64(process_cpu_ticks()) * 1000.0 / clock_ticks();
+    let logical_reads = process_read_bytes();
     let rss_after_overview = proc_status_kib("VmRSS");
     // To the end of the audio the overview decoded, unless given.
     let duration = if options.duration > 0.0 {
@@ -1006,6 +1011,7 @@ fn run_overview_window(options: &Options) -> Result<Fields, String> {
     };
     let (first, len) = decode_window(&path, 0.0, duration, options.points);
     let (again, _) = decode_window(&path, 0.0, duration, options.points);
+    let detail_reads = process_read_bytes().saturating_sub(logical_reads);
     let rss_after_window = proc_status_kib("VmRSS");
     drop(engine);
     let mut fields = Fields::new();
@@ -1017,6 +1023,8 @@ fn run_overview_window(options: &Options) -> Result<Fields, String> {
     );
     field(&mut fields, "points", options.points);
     field(&mut fields, "duration_s", format!("{duration:.3}"));
+    field(&mut fields, "overview_first_ms", ms(first_peaks));
+    field(&mut fields, "overview_process_read_bytes", logical_reads);
     field(&mut fields, "overview_done_ms", ms(overview_done));
     field(&mut fields, "overview_coverage_s", format!("{coverage:.1}"));
     field(
@@ -1024,6 +1032,7 @@ fn run_overview_window(options: &Options) -> Result<Fields, String> {
         "overview_process_cpu_ms",
         format!("{overview_cpu_ms:.0}"),
     );
+    field(&mut fields, "windows_process_read_bytes", detail_reads);
     field(&mut fields, "window_ms", ms(Some(first)));
     field(&mut fields, "window_again_ms", ms(Some(again)));
     field(&mut fields, "window_bytes", len);
@@ -1031,6 +1040,17 @@ fn run_overview_window(options: &Options) -> Result<Fields, String> {
     field(&mut fields, "rss_after_window_kib", rss_after_window);
     field(&mut fields, "peak_rss_kib", proc_status_kib("VmHWM"));
     Ok(fields)
+}
+
+/// Linux logical read bytes, including reads served by the page cache.
+fn process_read_bytes() -> u64 {
+    std::fs::read_to_string("/proc/self/io")
+        .ok()
+        .and_then(|io| {
+            io.lines()
+                .find_map(|line| line.strip_prefix("rchar: ")?.parse::<u64>().ok())
+        })
+        .unwrap_or_default()
 }
 
 /// A `kB` field of `/proc/self/status`, or 0.

@@ -263,14 +263,21 @@ a per-channel query.
 
 ### Overview and coverage
 
-On a cache miss, a background job reads the source at its native rate.
-It sends a [first preview](../src/analysis/fft.rs) once it has enough peaks
+On a cache miss, a background job reads the entire source at its native
+rate. Each peak includes every sample in its interval across all channels.
+For [FLAC](../src/analysis/overview_decoder.rs), one reader sends batches
+of independent frames to at most three helpers. The job consumes the results
+in file order, including any decode errors. The file is read sequentially
+even when the decoders work in parallel.
+
+The job sends a [first preview](../src/analysis/fft.rs) once it has enough peaks
 and subsequent previews at least 240 ms apart. Each update says how much
 audio it covers.
 
 - **Complete.** [The cache](../src/analysis/cache.rs) keeps up to 256 tracks
-  in memory and prunes the database to the 4,096 most recently used entries.
-  Stopping with a track selected keeps its overview.
+  in memory and prunes the database to the 32,768 most recently used entries
+  (up to 128 MiB of peak data, plus SQLite overhead). Stopping with a track
+  selected keeps its overview.
 - **Interrupted by a read error.** Show the covered portion and try again
   on the next play. Only complete overviews are saved.
 - **File ends early.** For lossless or PCM audio with a known length,
@@ -294,8 +301,10 @@ tile at a time, so the meter can read between tiles of a long editor request.
 - **Close up.** Below 64 frames per point, use PCM. Read clipped endpoints
   from samples too, so no peak outside the requested range slips in.
 - **Zoomed out.** Use the [summary pyramid](../src/analysis/waveform_pyramid.rs).
-  Keep coarse levels separately so a whole-track query cannot evict its
-  own starting tiles. Beyond that budget, reuse fine summaries or decode again.
+  The overview uses the track length and channel count to choose the finest
+  coarse level that fits the full track in 16 MiB. Each row keeps the exact
+  extrema over 1,024 to 16,384 frames. For finer views, or tiles that still
+  do not fit, reuse fine summaries or decode the requested range.
 - **After an [overview decode](../src/analysis/waveform_prefill.rs).** Reuse
   the coarse summaries and final PCM tile only after a complete decode with
   the same decoder, rate, channel count and file identity. The identity
@@ -340,9 +349,11 @@ keeps its own scale for the return trip. Scrolling out to the whole
 waveform keeps that choice on a round trip during the same play.
 
 While the window is on screen, a hidden waveform can fetch detail at
-the initial scale for its first appearance. It does this when the overview
-alone cannot draw the channels or mix accurately. The editor keeps the
-result and releases its reader.
+the initial scale when the overview alone cannot draw the channels or mix
+accurately. It waits for the full scan to finish so it can reuse the new
+summaries. On a cache hit, the seek bar has its peaks immediately and the
+editor waits until shown to request detail. The editor keeps the result
+and releases its reader.
 
 [WindowPresence](../ui/src/WindowPresence.cpp) checks visibility, minimization
 and exposure. A previously exposed window gets two seconds of grace if it

@@ -59,8 +59,39 @@ const CRC_TABLE: [u16; 256] = {
     table
 };
 
+// Entry n advances one byte's remainder through n zero bytes. The
+// CRC is linear, so eight independent lookups replace eight dependent
+// steps in the checksum of every frame.
+const CRC_SLICES: [[u16; 256]; 8] = {
+    let mut tables = [CRC_TABLE; 8];
+    let mut n = 1;
+    while n < 8 {
+        let mut i = 0;
+        while i < 256 {
+            let prev = tables[n - 1][i];
+            tables[n][i] = (prev << 8) ^ CRC_TABLE[(prev >> 8) as usize];
+            i += 1;
+        }
+        n += 1;
+    }
+    tables
+};
+
 fn crc(data: &[u8]) -> u16 {
-    data.iter().fold(0, |crc, &byte| {
+    let (chunks, tail) = data.as_chunks::<8>();
+    let mut remainder = 0_u16;
+    for &[a, b, c, d, e, f, g, h] in chunks {
+        let [hi, lo] = remainder.to_be_bytes();
+        remainder = CRC_SLICES[7][usize::from(a ^ hi)]
+            ^ CRC_SLICES[6][usize::from(b ^ lo)]
+            ^ CRC_SLICES[5][usize::from(c)]
+            ^ CRC_SLICES[4][usize::from(d)]
+            ^ CRC_SLICES[3][usize::from(e)]
+            ^ CRC_SLICES[2][usize::from(f)]
+            ^ CRC_SLICES[1][usize::from(g)]
+            ^ CRC_SLICES[0][usize::from(h)];
+    }
+    tail.iter().fold(remainder, |crc, &byte| {
         let index = crc.to_be_bytes()[0] ^ byte;
         (crc << 8) ^ CRC_TABLE[usize::from(index)]
     })
@@ -701,6 +732,12 @@ mod tests {
     fn the_crc_matches_the_check_value_of_its_parameters() {
         // CRC-16/UMTS: polynomial 0x8005, no reflection, initial value 0.
         assert_eq!(crc(b"123456789"), 0xFEE8);
+        let mut reference = 0_u16;
+        for (i, &byte) in TEST_AC3[..AC3_FRAME_LEN].iter().enumerate() {
+            reference =
+                (reference << 8) ^ super::CRC_TABLE[usize::from(reference.to_be_bytes()[0] ^ byte)];
+            assert_eq!(crc(&TEST_AC3[..=i]), reference);
+        }
     }
 
     #[test]
