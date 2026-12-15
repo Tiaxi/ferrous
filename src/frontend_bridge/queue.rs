@@ -662,7 +662,7 @@ fn apply_reorder(state: &mut BridgeState, playback: &PlaybackEngine, order: &[us
                 state.queue_sync.record(edit, state.queue.len());
             }
         }
-        None => state.queue_sync.reset(),
+        None => state.queue_sync.record_full_reorder(&positions),
     }
     state.queue_sync.set_play_next(marked.into());
     let mut old = std::mem::take(&mut state.queue);

@@ -6265,6 +6265,56 @@ mod tests {
         assert_eq!(relay.rows()[1].length_seconds, None);
     }
 
+    #[test]
+    fn soundtrack_lengths_follow_duplicate_rows_through_moves_and_undo() {
+        use super::super::{queue::handle_queue_command, BridgeState};
+        use crate::playback::PlaybackEngine;
+
+        let (tx, _commands) = crossbeam_channel::unbounded();
+        let playback = PlaybackEngine::from_command_sender(tx);
+        let (events, _) = crossbeam_channel::unbounded();
+        let path = PathBuf::from("/clip.mkv");
+        let mut state = BridgeState {
+            queue: vec![path.clone(); 5000],
+            queue_details: Arc::new([(path, outside_track("Clip"))].into()),
+            ..Default::default()
+        };
+        state.queue_sync.audio_lengths =
+            Arc::new([(0, Duration::from_secs(3)), (1, Duration::from_secs(2))].into());
+        let mut relay = QueueRelay::default();
+        let mut check = |state: &mut BridgeState, kind, lengths: [f32; 3]| {
+            let snapshot = state.snapshot(false);
+            let section = decode_queue_section(&queue_sections(&mut relay, [&snapshot]).unwrap());
+            state.queue_sync.mark_sent(None);
+            assert_eq!(section.kind, kind);
+            for (row, seconds) in relay.rows().iter().zip(lengths) {
+                assert_eq!(row.length_seconds, Some(seconds));
+            }
+            assert!((section.total_seconds - (4998.0 * 245.0 + 5.0)).abs() < 0.001);
+            assert_eq!(section.unknown, 0);
+        };
+        check(&mut state, QUEUE_FULL, [3.0, 2.0, 245.0]);
+        // Both moves rotate the first three rows. Scattered moves further
+        // down force the second update and its undo to send the whole queue.
+        for kind in [QUEUE_DELTA, QUEUE_FULL] {
+            let mut rows = vec![1, 2];
+            if kind == QUEUE_FULL {
+                rows.extend((5..5000).step_by(2));
+            }
+            let command = BridgeQueueCommand::MoveRows {
+                rows,
+                to: RowsMove::Up,
+            };
+            assert!(handle_queue_command(
+                command, &mut state, &playback, &events
+            ));
+            check(&mut state, kind, [2.0, 245.0, 3.0]);
+            let undo = BridgeQueueCommand::Undo(state.queue_undo.state().offer_id);
+            assert!(handle_queue_command(undo, &mut state, &playback, &events));
+            check(&mut state, kind, [3.0, 2.0, 245.0]);
+        }
+    }
+
     /// A queued file whose tag lacks its title and artist shows its name
     /// and no artist, never a stand-in in English (#560).
     #[test]
