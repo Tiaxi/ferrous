@@ -1573,7 +1573,7 @@ pub(super) fn validate_queue_details(
     cancelled: &impl Fn() -> bool,
     mut load_cached: impl FnMut(&[(PathBuf, TrackFileFingerprint)]) -> HashMap<PathBuf, IndexedTrack>,
 ) -> Vec<(PathBuf, TrackFileFingerprint)> {
-    let queue_paths: HashSet<&Path> = state.queue.iter().map(PathBuf::as_path).collect();
+    let mut queue_paths: HashSet<&Path> = state.queue.iter().map(PathBuf::as_path).collect();
     let library_paths: HashSet<&Path> = state
         .library
         .tracks
@@ -1590,6 +1590,10 @@ pub(super) fn validate_queue_details(
     for path in &state.queue {
         if cancelled() {
             return Vec::new();
+        }
+        // Check each file once, in queue order so the first failure stays the same.
+        if !queue_paths.remove(path.as_path()) {
+            continue;
         }
         let fingerprint = if library_paths.contains(path.as_path())
             || !(is_supported_audio(path) || crate::video::is_video(path))
@@ -2514,10 +2518,13 @@ mod tests {
         write_stub(&track, b"not-real-audio");
 
         let mut state = BridgeState {
-            queue: vec![track.clone()],
+            queue: vec![track.clone(); 100],
             ..BridgeState::default()
         };
-        let reads = validate_now(&mut state);
+        let reads = validate_queue_details(&mut state, &|| false, |pending| {
+            assert_eq!(pending.len(), 1);
+            load_external_track_caches(pending)
+        });
         assert_eq!(
             reads.iter().map(|(path, _)| path).collect::<Vec<_>>(),
             vec![&track]

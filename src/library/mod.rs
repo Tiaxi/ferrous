@@ -29,7 +29,7 @@ pub(crate) use keyed_text::KeyedText;
 pub(crate) use publish::LibraryMirror;
 pub(crate) use publish::{AppliedChanges, LibraryChanges};
 #[cfg(test)]
-pub(crate) use scan::scan_test_hooks::{hold_read, panic_on_read};
+pub(crate) use scan::scan_test_hooks::{hold_read, panic_on_read, reads_of};
 #[cfg(test)]
 pub(crate) use scan::{index_tracks_for_test, load_external_track_caches, write_test_apple_double};
 pub(crate) use scan::{

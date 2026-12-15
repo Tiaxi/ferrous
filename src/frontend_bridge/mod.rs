@@ -10641,22 +10641,24 @@ mod tests {
 
     #[test]
     fn queue_files_whose_tags_could_not_be_read_are_logged_counted_per_batch() {
+        use std::os::unix::ffi::OsStrExt;
+
         let _guard = test_guard();
         let mut runtime = BridgeLoopRuntime::new(BridgeRuntimeOptions::default(), None);
         cut_off_workers(&mut runtime, &[]);
         let (event_tx, event_rx) = event_channel();
         let dir = crate::paths::test_root().join("queue-detail-failures");
         std::fs::create_dir_all(&dir).expect("fixture folder");
-        let paths: Vec<PathBuf> = ["a.ac3", "b.ac3"]
-            .iter()
-            .map(|name| dir.join(name))
-            .collect();
+        // Distinct native paths with the same lossy display name.
+        let paths =
+            [b"\xfe.ac3", b"\xff.ac3"].map(|name| dir.join(std::ffi::OsStr::from_bytes(name)));
         for path in &paths {
             std::fs::write(path, [0u8; 128]).expect("fixture");
             // Stands in for a tag reader that panics on the file.
             crate::library::panic_on_read(path);
         }
-        runtime.state.queue.clone_from(&paths);
+        let queue = [paths.clone(), paths.clone()].concat();
+        runtime.state.queue.clone_from(&queue);
         runtime.state.queue_detail_generation += 1;
 
         runtime.queue_validator.request(&runtime.state);
@@ -10667,6 +10669,10 @@ mod tests {
             .expect("validation result");
         runtime.handle_wake(BridgeLoopWake::QueueValidated(result), &event_tx);
 
+        assert_eq!(runtime.state.queue, queue);
+        for path in &paths {
+            assert_eq!(crate::library::reads_of(path), 1);
+        }
         // The queue shows the file names, so Recent Issues is not told.
         let errors: Vec<BridgeError> = event_rx
             .try_iter()
