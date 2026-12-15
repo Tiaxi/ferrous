@@ -3,6 +3,7 @@
 //! Keeps the embedded-cover cache in step with the cover paths that track
 //! rows store.
 
+use crate::path_key::native_path;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
@@ -267,7 +268,7 @@ fn migrate_legacy_entries(
         // available while the cache is migrated.
         let resolved = batch
             .iter()
-            .map(|(path, _)| resolve_cover(Path::new(path)))
+            .map(|(path, _)| resolve_cover(&native_path(path)))
             .collect::<Vec<_>>();
         let tx = conn
             .unchecked_transaction()

@@ -226,11 +226,11 @@ impl LibraryAliases {
     pub(super) fn library_path<'a>(
         &'a self,
         index: &LibraryPathIndex,
-        library: &Arc<LibrarySnapshot>,
-        path: &'a Path,
+        library: &'a Arc<LibrarySnapshot>,
+        path: &Path,
     ) -> Option<&'a Path> {
-        if index.contains(library, path) {
-            return Some(path);
+        if let Some(position) = index.position(library, path) {
+            return Some(&library.tracks[position].path);
         }
         self.found
             .get(path)?

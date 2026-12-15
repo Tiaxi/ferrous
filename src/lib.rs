@@ -24,6 +24,7 @@ pub mod metadata;
 mod mogg;
 mod no_replace;
 mod panic_guard;
+mod path_key;
 mod paths;
 pub mod playback;
 mod profile_logging;

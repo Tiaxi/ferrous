@@ -948,8 +948,8 @@ mod imp {
 
         fn set_property(&self, _id: usize, value: &glib::Value, pspec: &glib::ParamSpec) {
             if pspec.name() == "location" {
-                let location = value.get::<Option<String>>().ok().flatten();
-                if let Err(err) = self.set_location(location.map(PathBuf::from)) {
+                let location = value.get::<Option<PathBuf>>().ok().flatten();
+                if let Err(err) = self.set_location(location) {
                     eprintln!("[ferrous] {FACTORY_NAME}: {err}");
                 }
             }
@@ -957,10 +957,7 @@ mod imp {
 
         fn property(&self, _id: usize, pspec: &glib::ParamSpec) -> glib::Value {
             match pspec.name() {
-                "location" => lock(&self.location)
-                    .as_ref()
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .to_value(),
+                "location" => lock(&self.location).as_deref().to_value(),
                 _ => None::<String>.to_value(),
             }
         }

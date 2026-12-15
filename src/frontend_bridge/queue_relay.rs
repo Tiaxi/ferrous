@@ -28,6 +28,7 @@
 //! i32 year (`i32::MIN` for none), a u16 track number (0 for none), f32
 //! seconds (-1 for unknown) and the path (a string).
 
+use crate::path_key::path_key;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -337,7 +338,7 @@ impl QueueRelay {
     }
 
     fn row(&self, path: &Path, snapshot: &BridgeSnapshot) -> EncodedQueueTrack {
-        let path_text = path.to_string_lossy().into_owned();
+        let path_text = path_key(path).into_owned();
         let fallback_title = path.file_name().map_or_else(
             || path_text.clone(),
             |name| name.to_string_lossy().into_owned(),

@@ -5,6 +5,7 @@ mod file_tags;
 
 pub(crate) use file_tags::FileTags;
 
+use crate::path_key::path_key;
 use std::path::{Path, PathBuf};
 use std::{fs::File, io::ErrorKind};
 
@@ -198,7 +199,7 @@ pub(crate) fn load_metadata_for_path(path: &Path) -> TrackMetadata {
 
 fn load_selected_metadata(path: &Path, number: u32, token: u64) -> TrackMetadata {
     let mut metadata = TrackMetadata {
-        source_path: Some(path.to_string_lossy().to_string()),
+        source_path: Some(path_key(path).into_owned()),
         ..TrackMetadata::default()
     };
     metadata.file_fingerprint = crate::library::track_file_fingerprint(path);

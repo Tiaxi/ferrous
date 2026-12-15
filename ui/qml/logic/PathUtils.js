@@ -17,7 +17,8 @@ function urlToLocalPath(urlValue) {
     try {
         return decodeURIComponent(text.replace(/^file:\/\//, ""))
     } catch (error) {
-        return text.replace(/^file:\/\//, "")
+        // Keep byte escapes for the backend when the path is not UTF-8.
+        return text
     }
 }
 

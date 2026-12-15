@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::path_key::{native_path, path_key, path_label};
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -144,9 +145,9 @@ impl FlatTreeRow {
             track_number: 0,
             child_count: clamp_u32(child_count),
             year: 0,
-            title: format!("{artist_name} ({album_count})"),
+            title: format!("{} ({album_count})", path_label(artist_name)),
             key,
-            artist: artist_name.to_string(),
+            artist: path_label(artist_name).into_owned(),
             path: path.to_string(),
             cover_path: String::new(),
             cover_stamp: 0,
@@ -172,7 +173,7 @@ impl FlatTreeRow {
             year: album.year.unwrap_or(0),
             title: album.title.clone(),
             key,
-            artist: artist_name.to_string(),
+            artist: path_label(artist_name).into_owned(),
             path: album_path.to_string(),
             cover_path: album.cover_path.as_deref().unwrap_or_default().to_string(),
             cover_stamp: album.cover_stamp,
@@ -218,7 +219,7 @@ impl FlatTreeRow {
             year: 0,
             title: title.to_string(),
             key: track_row_key(path),
-            artist: artist_name.to_string(),
+            artist: path_label(artist_name).into_owned(),
             path: path.to_string(),
             cover_path: String::new(),
             cover_stamp: 0,
@@ -401,7 +402,7 @@ pub fn retain_valid_expanded_keys<S: BuildHasher + Default>(
 fn tree_keys(builders: &BTreeMap<String, RootNodeBuilder>) -> TreeKeys {
     let mut keys = TreeKeys::default();
     for root in builders.values() {
-        let root_path = root.root_path.to_string_lossy();
+        let root_path = path_key(&root.root_path);
         keys.insert("root", &[&root_path]);
         for artist in root.artists.values() {
             let artist_name = artist.artist_name.as_str();
@@ -489,7 +490,7 @@ impl LibraryTreeCache {
         for root_builder in sorted_roots(&self.builders) {
             let root_depth = if multi_root { 0 } else { u16::MAX };
             let artist_depth = u16::from(multi_root);
-            let root_path = root_builder.root_path.to_string_lossy().to_string();
+            let root_path = path_key(&root_builder.root_path).into_owned();
             let artist_rows = build_artist_rows_flat(
                 root_builder,
                 &root_path,
@@ -528,7 +529,7 @@ fn build_root_builders(
         .iter()
         .map(|root| {
             (
-                root.path.to_string_lossy().to_string(),
+                path_key(&root.path).into_owned(),
                 RootNodeBuilder {
                     root_path: root.path.clone(),
                     root_name: root.display_name(),
@@ -543,7 +544,7 @@ fn build_root_builders(
         let Some(root) = pick_root_for_track(roots, track) else {
             continue;
         };
-        let root_key = root.path.to_string_lossy().to_string();
+        let root_key = path_key(&root.path).into_owned();
         let Some(root_builder) = builders.get_mut(&root_key) else {
             continue;
         };
@@ -571,7 +572,7 @@ fn track_place(root: &LibraryRoot, track: &LibraryTrack) -> Option<TrackPlace> {
             let std::path::Component::Normal(name) = component else {
                 return None;
             };
-            Some(name.to_string_lossy().to_string())
+            Some(path_key(Path::new(name)).into_owned())
         })
         .collect::<Vec<_>>();
     if components.is_empty() {
@@ -600,7 +601,7 @@ pub(crate) fn track_ancestor_keys(roots: &[LibraryRoot], track: &LibraryTrack) -
     let Some(place) = track_place(root, track) else {
         return Vec::new();
     };
-    let root_path = root.path.to_string_lossy();
+    let root_path = path_key(&root.path);
     let mut keys = vec![
         root_row_key(&root_path),
         artist_row_key(&root_path, &place.artist_name),
@@ -647,7 +648,7 @@ fn insert_track_leaf(root_builder: &mut RootNodeBuilder, root: &LibraryRoot, tra
         .artists
         .entry(artist_name.clone())
         .or_insert_with(|| ArtistNodeBuilder {
-            sort_key: CollationKey::new(&artist_name),
+            sort_key: CollationKey::new(&path_label(&artist_name)),
             artist_name: artist_name.clone(),
             artist_path,
             loose_tracks: Vec::new(),
@@ -658,13 +659,16 @@ fn insert_track_leaf(root_builder: &mut RootNodeBuilder, root: &LibraryRoot, tra
         artist_entry.loose_tracks.push(leaf);
         return;
     };
-    let album_path = root.path.join(&artist_name).join(&album_folder);
     let album_entry = artist_entry
         .albums
         .entry(album_folder.clone())
         .or_insert_with(|| AlbumNodeBuilder {
             folder_name: album_folder.clone(),
-            folder_path: album_path,
+            // A loose track can have created this artist at the root.
+            folder_path: root
+                .path
+                .join(native_path(&artist_name))
+                .join(native_path(&album_folder)),
             root_tracks: Vec::new(),
             sections: BTreeMap::new(),
         });
@@ -682,12 +686,15 @@ fn artist_parts(
     components: &[String],
 ) -> (String, PathBuf) {
     if components.len() >= 2 {
-        return (components[0].clone(), root.path.join(&components[0]));
+        return (
+            components[0].clone(),
+            root.path.join(native_path(&components[0])),
+        );
     }
     let fallback = if track.artist.trim().is_empty() {
         String::from("Unknown Artist")
     } else {
-        track.artist.trim().to_string()
+        path_key(Path::new(track.artist.trim())).into_owned()
     };
     (fallback, root.path.clone())
 }
@@ -725,7 +732,7 @@ fn build_artist_rows_flat<S: BuildHasher>(
             sort_resolved_albums(&mut resolved_albums, sort_mode);
         }
 
-        let artist_path = artist.artist_path.to_string_lossy().to_string();
+        let artist_path = path_key(&artist.artist_path).into_owned();
         let child_count = artist.loose_tracks.len() + artist.albums.len();
         out.push(FlatTreeRow::artist(
             artist_depth,
@@ -779,7 +786,7 @@ fn append_album_rows<S: BuildHasher>(
     config: &AlbumRowConfig<'_, S>,
 ) {
     for album in resolved_albums {
-        let album_path = album.folder_path.to_string_lossy().to_string();
+        let album_path = path_key(&album.folder_path).into_owned();
         let album_key = album_row_key(config.root_path, config.artist_name, &album.folder_name);
         let album_play_paths = album_play_paths(&album);
         out.push(FlatTreeRow::album(
@@ -846,7 +853,7 @@ fn append_album_tracks(
     }
 
     for section in &album.sections {
-        let section_path = section.path.to_string_lossy().to_string();
+        let section_path = path_key(&section.path).into_owned();
         let section_play_paths = section
             .tracks
             .iter()
@@ -856,7 +863,7 @@ fn append_album_tracks(
         out.push(FlatTreeRow::section(
             section_depth,
             section_row_key(root_path, artist_name, &album.folder_name, &section.name),
-            (&section.name, section.year),
+            (&path_label(&section.name), section.year),
             &section_path,
             (section_cover, section.cover_stamp),
             section_play_paths,
@@ -934,6 +941,7 @@ fn resolve_album(album: &AlbumNodeBuilder) -> ResolvedAlbum {
 
     for (name, tracks) in &album.sections {
         let is_disc = super::is_main_album_disc_section(name);
+        let path = album.folder_path.join(native_path(name));
         if is_disc {
             album_tracks.extend(tracks.iter().cloned());
         }
@@ -942,10 +950,7 @@ fn resolve_album(album: &AlbumNodeBuilder) -> ResolvedAlbum {
         let (section_cover, section_cover_stamp) = if is_disc {
             (None, 0)
         } else {
-            split_cover(
-                resolve_album_cover(tracks)
-                    .or_else(|| find_image_in_dir(&album.folder_path.join(name))),
-            )
+            split_cover(resolve_album_cover(tracks).or_else(|| find_image_in_dir(&path)))
         };
         let section_year = if is_disc {
             None // disc sections don't get independent year
@@ -955,8 +960,8 @@ fn resolve_album(album: &AlbumNodeBuilder) -> ResolvedAlbum {
 
         sections.push(ResolvedSection {
             name: name.clone(),
-            name_key: CollationKey::new(name),
-            path: album.folder_path.join(name),
+            name_key: CollationKey::new(&path_label(name)),
+            path,
             cover_path: section_cover,
             cover_stamp: section_cover_stamp,
             year: section_year,
@@ -965,7 +970,7 @@ fn resolve_album(album: &AlbumNodeBuilder) -> ResolvedAlbum {
     }
     sections.sort_by(|a, b| by_name((&a.name_key, &a.name), (&b.name_key, &b.name)));
 
-    let title = resolve_album_title(&album_tracks, &album.folder_name);
+    let title = resolve_album_title(&album_tracks, &path_label(&album.folder_name));
     let year = resolve_album_year(&album_tracks);
 
     // Album cover fallback: embedded art from album tracks, then image in album dir,
@@ -1074,7 +1079,7 @@ fn order_tracks(tracks: &[TrackLeaf]) -> Vec<OrderedTrack> {
     let inputs = tracks
         .iter()
         .map(|track| TrackSortInput {
-            path: track.path.to_string_lossy(),
+            path: path_key(&track.path),
             track_no: track.track_no,
             filename_number: leading_track_number(&track.file_stem),
         })
@@ -1102,7 +1107,7 @@ struct TrackSortInput<'a> {
 impl<'a> TrackSortInput<'a> {
     fn of(track: &'a LibraryTrack) -> Self {
         Self {
-            path: track.path.to_string_lossy(),
+            path: path_key(&track.path),
             track_no: track.track_no,
             filename_number: filename_track_number(&track.path),
         }
@@ -1264,7 +1269,7 @@ fn emit_artist_paths(
     // Loose tracks (directly under the artist folder).
     let loose = order_tracks(&artist.loose_tracks);
     for track in &loose {
-        out.push(PathBuf::from(&track.path));
+        out.push(native_path(&track.path).into_owned());
     }
 
     // Resolve and sort albums identically to the tree.
@@ -1275,7 +1280,7 @@ fn emit_artist_paths(
     for album in &resolved_albums {
         // Root-level album tracks.
         for track in &album.root_tracks {
-            out.push(PathBuf::from(&track.path));
+            out.push(native_path(&track.path).into_owned());
         }
 
         // Disc sections first (alphabetical, already sorted by
@@ -1283,7 +1288,7 @@ fn emit_artist_paths(
         for section in &album.sections {
             if super::is_main_album_disc_section(&section.name) {
                 for track in &section.tracks {
-                    out.push(PathBuf::from(&track.path));
+                    out.push(native_path(&track.path).into_owned());
                 }
             }
         }
@@ -1304,7 +1309,7 @@ fn emit_artist_paths(
         });
         for section in non_disc {
             for track in &section.tracks {
-                out.push(PathBuf::from(&track.path));
+                out.push(native_path(&track.path).into_owned());
             }
         }
     }
@@ -1346,7 +1351,7 @@ fn emit_selected_artist_paths(
     for root_builder in builders.values() {
         for artist in root_builder.artists.values() {
             let matches = if artist_selector_is_key {
-                let root_path = root_builder.root_path.to_string_lossy();
+                let root_path = path_key(&root_builder.root_path);
                 tree_key_is(
                     artist_selector,
                     "artist",
@@ -1778,6 +1783,7 @@ mod tests {
                 .iter()
                 .find(|row| row.row_type == ROW_TYPE_ALBUM)
                 .expect("the album row");
+            assert_eq!(album.path, "/music/A/Album");
             let track_at = |path: &str| {
                 library
                     .tracks
@@ -2089,6 +2095,50 @@ mod tests {
             collect_artist_paths_tree_order(&library, &key, LibrarySortMode::Year),
             [PathBuf::from("/music|archive/Artist/Album/01.flac")]
         );
+    }
+
+    #[test]
+    fn native_paths_in_lookalike_folders_have_separate_album_actions() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let mut raw = track("/music/A/�/01.flac", "", None, None, "One");
+        let unicode = raw.clone();
+        raw.path = PathBuf::from(std::ffi::OsStr::from_bytes(b"/music/A/\xff/01.flac"));
+        let library = LibrarySnapshot {
+            roots: vec![root("/music")],
+            tracks: crate::library::shared_tracks(vec![raw, unicode]),
+            ..LibrarySnapshot::default()
+        };
+        let rows = build_library_tree_flat_rows::<std::collections::hash_map::RandomState>(
+            &library,
+            LibrarySortMode::Year,
+            None,
+        );
+        for track in &library.tracks {
+            let context = crate::frontend_bridge::search::derive_tree_path_context(
+                &track.path,
+                &library.roots,
+                "",
+            )
+            .unwrap();
+            assert_eq!(context.album_folder.as_deref(), Some("�"));
+            let key = context.album_key.unwrap();
+            let album = rows.iter().find(|row| row.key == key).unwrap();
+            assert_eq!(
+                native_path(&album.path).as_ref(),
+                track.path.parent().unwrap()
+            );
+            assert_eq!(album.title, "�");
+            assert_eq!(album.play_paths, [path_key(&track.path)]);
+            assert_eq!(
+                crate::frontend_bridge::commands::collect_album_paths_for_queue(
+                    &library,
+                    &context.artist_key,
+                    &key
+                ),
+                std::slice::from_ref(&track.path)
+            );
+        }
     }
 
     #[test]

@@ -85,6 +85,13 @@ fn a_scan_of_changed_paths_adds_and_removes_only_their_tracks() {
     for name in ["a/1.mp3", "a/2.mp3", "a b/3.mp3", "b/4.mp3"] {
         write(&root.join(name));
     }
+    // A folder's changed paths include its byte-encoded descendants.
+    use std::os::unix::ffi::OsStrExt;
+    write(
+        &root
+            .join("a")
+            .join(std::ffi::OsStr::from_bytes(b"song\xff.mp3")),
+    );
     let (conn, mut library, rx, tx) = scanned(&root);
     // Changes the scan is not told about stay as they are.
     fs::remove_file(root.join("b/4.mp3")).expect("remove");

@@ -10,6 +10,7 @@
 //! from the files and from the library's database, and never on the UI or
 //! bridge thread.
 
+use crate::path_key::{native_path, path_key};
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
@@ -274,7 +275,7 @@ pub(crate) fn load(
     if let [PropertiesItem::Track { path }] = request.items.as_slice() {
         let library = open_library();
         let conn = library.as_ref().ok();
-        let mut track = load_track(Path::new(path), conn, cancelled)?;
+        let mut track = load_track(&native_path(path), conn, cancelled)?;
         if let Err(error) = library {
             track.library_error = Some(error);
         }
@@ -306,7 +307,7 @@ pub(crate) fn load_track(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<TrackProperties, Cancelled> {
     let mut track = TrackProperties {
-        path: path.to_string_lossy().into_owned(),
+        path: path_key(path).into_owned(),
         file_name: path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -537,12 +538,12 @@ fn library_summary_of(
         return Ok(Some(summary));
     }
     linked_summary(path, cancelled, |name| {
-        // The library keeps paths as text, so it holds no file whose name
-        // is not.
-        name.to_str().map_or_else(
-            || Ok(Vec::new()),
-            |name| Ok(crate::library::load_track_summaries_named(conn, name)?),
-        )
+        let encoded = crate::path_key::encoded_name(name);
+        let mut rows = crate::library::load_track_summaries_named(conn, &encoded)?;
+        if let Some(text) = name.to_str().filter(|text| *text != encoded) {
+            rows.extend(crate::library::load_track_summaries_named(conn, text)?);
+        }
+        Ok(rows)
     })
 }
 
@@ -783,7 +784,7 @@ fn load_set(
         let PropertiesItem::Track { path } = item else {
             continue;
         };
-        let path = PathBuf::from(path);
+        let path = native_path(path).into_owned();
         if gathered.seen.contains(&path) {
             continue;
         }
@@ -817,10 +818,10 @@ fn load_set(
     set.roots = roots_with_times
         .into_iter()
         .filter(|(root, _)| {
-            whole_library || row_keys.contains(root_row_key(&root.path.to_string_lossy()).as_str())
+            whole_library || row_keys.contains(root_row_key(&path_key(&root.path)).as_str())
         })
         .map(|(root, last_scanned_at)| RootScan {
-            path: root.path.to_string_lossy().into_owned(),
+            path: path_key(&root.path).into_owned(),
             name: root.name,
             last_scanned_at,
         })
@@ -909,7 +910,7 @@ fn note_unreadable(set: &mut SetProperties, path: &Path, failure: ReadFailure) {
     set.unreadable_count += 1;
     if set.unreadable.len() < LISTED_LIMIT {
         set.unreadable.push(UnreadableFile {
-            path: path.to_string_lossy().into_owned(),
+            path: path_key(path).into_owned(),
             failure,
         });
     }

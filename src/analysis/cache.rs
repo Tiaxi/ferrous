@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::path_key::path_key;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -161,7 +162,7 @@ pub(super) fn load_waveform_from_db(
     path: &Path,
     stamp: WaveformSourceStamp,
 ) -> Option<Vec<f32>> {
-    let path = path.to_string_lossy().to_string();
+    let key = path_key(path);
     let row: (i64, i64, Vec<u8>, Option<FileId>) = conn
         .query_row(
             r"
@@ -174,7 +175,7 @@ pub(super) fn load_waveform_from_db(
               AND complete=1
             ",
             params![
-                path,
+                key,
                 u64_to_i64(stamp.size_bytes),
                 u64_to_i64(stamp.modified_secs),
                 i64::from(stamp.modified_nanos),
@@ -189,11 +190,11 @@ pub(super) fn load_waveform_from_db(
             },
         )
         .ok()?;
-    if !is_current_format(row.0, Path::new(&path)) {
+    if !is_current_format(row.0, path) {
         return None;
     }
     if identity_changed(row.3, stamp.file_id)
-        && (shares_size_and_time(conn, &path, stamp) || !library_has_file_id(conn, &path, stamp))
+        && (shares_size_and_time(conn, &key, stamp) || !library_has_file_id(conn, &key, stamp))
     {
         return None;
     }
@@ -203,9 +204,9 @@ pub(super) fn load_waveform_from_db(
     }
     let peaks = decode_peaks_blob(&row.2, peak_count)?;
     if stamp.file_id.is_some() && row.3 != stamp.file_id {
-        adopt_file_id(conn, &path, stamp.file_id);
+        adopt_file_id(conn, &key, stamp.file_id);
     }
-    touch_waveform_in_db(conn, Path::new(&path));
+    touch_waveform_in_db(conn, path);
     Some(peaks)
 }
 
@@ -266,7 +267,7 @@ fn adopt_file_id(conn: &Connection, path: &str, file_id: Option<FileId>) {
 pub(super) fn touch_waveform_in_db(conn: &Connection, path: &Path) {
     let _ = conn.execute(
         "UPDATE waveform_cache SET updated_at = ?2 WHERE path = ?1 AND updated_at < ?2",
-        params![path.to_string_lossy().to_string(), unix_ts_i64()],
+        params![path_key(path), unix_ts_i64()],
     );
 }
 
@@ -326,7 +327,7 @@ pub(super) fn persist_waveform_to_db(
             file_inode=excluded.file_inode
         ",
         params![
-            path.to_string_lossy().to_string(),
+            path_key(path),
             u64_to_i64(stamp.size_bytes),
             u64_to_i64(stamp.modified_secs),
             i64::from(stamp.modified_nanos),
@@ -347,7 +348,7 @@ pub(super) fn persist_waveform_to_db(
 fn delete_waveform_from_db(conn: &Connection, path: &Path) {
     let _ = conn.execute(
         "DELETE FROM waveform_cache WHERE path = ?1",
-        params![path.to_string_lossy().to_string()],
+        params![path_key(path)],
     );
 }
 

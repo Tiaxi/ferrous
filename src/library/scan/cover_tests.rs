@@ -86,7 +86,7 @@ impl Worker {
             .conn
             .query_row(
                 "SELECT cover_path, cover_stamp FROM tracks WHERE path = ?1",
-                params![path.to_string_lossy()],
+                params![path_key(path)],
                 |row| Ok((row.get::<_, String>(0)?, stamp_from_column(row.get(1)?))),
             )
             .expect("track row");
@@ -219,10 +219,12 @@ fn replacing_the_cover_image_at_the_same_name_gives_it_a_new_stamp() {
 #[test]
 fn a_folder_that_loses_its_images_shows_the_embedded_picture() {
     let root = test_root("embedded");
-    let track = root.join("Album/song.wav");
-    fs::create_dir_all(track.parent().expect("parent")).expect("folder");
+    use std::os::unix::ffi::OsStrExt;
+    let album = root.join(std::ffi::OsStr::from_bytes(b"Album\xff"));
+    let track = album.join("song.wav");
+    fs::create_dir_all(&album).expect("folder");
     write_wav_with_picture(&track, &encoded_picture(7, image::ImageFormat::Png));
-    let image = root.join("Album/cover.jpg");
+    let image = album.join("cover.jpg");
     write(&image, b"not-real-jpg");
     let mut worker = Worker::scanned(&root);
     assert_eq!(

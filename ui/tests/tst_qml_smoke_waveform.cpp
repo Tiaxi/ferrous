@@ -5,6 +5,8 @@
 
 #include <gst/gst.h>
 
+#include <cstdio>
+
 #include <Kirigami/Platform/Units>
 
 // The waveform, the level meter, and the waveform editor's detail, cache,
@@ -25,6 +27,7 @@ private slots:
     void gstreamerStoppedTrackPlaysAgainWithItsOverview_data();
     void gstreamerStoppedTrackPlaysAgainWithItsOverview();
     void gstreamerTrackChangesKeepTheTransportsTrack();
+    void nativePathsPlayAndEditSeparateFiles();
     void modeSwitchKeepsTheSpectrogramUntilTheWaveformHasItsPicture_data();
     void modeSwitchKeepsTheSpectrogramUntilTheWaveformHasItsPicture();
     void modeSwitchSettlesOnAnOverviewThatEndsEmpty_data();
@@ -4833,6 +4836,57 @@ bool writeToneFlac(const QString &path, int seconds) {
     gst_element_set_state(pipeline, GST_STATE_NULL);
     gst_object_unref(pipeline);
     return written;
+}
+
+void WaveformSmokeTest::nativePathsPlayAndEditSeparateFiles() {
+    QVERIFY(gst_init_check(nullptr, nullptr, nullptr));
+    const QByteArray sink = qgetenv("FERROUS_GST_OUTPUT_SINK");
+    qputenv("FERROUS_GST_OUTPUT_SINK", "fakeaudiosink");
+    const auto restoreSink = qScopeGuard([&sink]() { qputenv("FERROUS_GST_OUTPUT_SINK", sink); });
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString root = QFileInfo(dir.path()).canonicalFilePath();
+    const QString temp = root + QStringLiteral("/first.flac");
+    const QString unicode = root + QStringLiteral("/song\uFFFD.flac");
+    const QByteArray raw = QFile::encodeName(root) + "/song\xff.flac";
+    QVERIFY(writeToneFlac(temp, 4));
+    QVERIFY(writeToneFlac(unicode, 7));
+    QCOMPARE(std::rename(QFile::encodeName(temp).constData(), raw.constData()), 0);
+    const auto removeRaw = qScopeGuard([&]() { std::remove(raw.constData()); });
+
+    BridgeClient bridge;
+    bridge.addLibraryRoot(root, {});
+    QTRY_COMPARE(bridge.libraryTrackCount(), 2);
+    bridge.appendAllLibraryTracks();
+    QTRY_COMPARE(bridge.queueLength(), 2);
+    QStringList paths{bridge.queuePathAt(0), bridge.queuePathAt(1)};
+    QCOMPARE(paths.removeAll(unicode), 1);
+    paths.append(unicode);
+
+    TagEditorController editor(&bridge);
+    QVERIFY(editor.openForPaths(paths));
+    QTRY_VERIFY(!editor.loading());
+    QCOMPARE(editor.loadedPaths(), paths);
+    const QStringList titles{QStringLiteral("First"), QStringLiteral("Second")};
+    for (int i = 0; i < 2; ++i) {
+        editor.setCell(i, QStringLiteral("title"), titles[i]);
+    }
+    QSignalSpy saved(&editor, &TagEditorController::saveFinished);
+    QVERIFY(editor.save());
+    QTRY_COMPARE(saved.size(), 1);
+    QVERIFY2(saved.first().first().toBool(), qPrintable(editor.statusDetails()));
+
+    // The title identifies the edit, the duration identifies the original audio.
+    for (int i = 0; i < 2; ++i) {
+        bridge.playTrack(paths[i]);
+        QTRY_COMPARE(bridge.currentTrackPath(), paths[i]);
+        QTRY_COMPARE(bridge.playbackState(), QStringLiteral("Playing"));
+        QTRY_COMPARE(bridge.currentTrackLibraryPath(), paths[i]);
+        QTRY_COMPARE(bridge.currentTrackTitle(), titles[i]);
+        QTRY_COMPARE(qRound(bridge.durationSeconds()), i == 0 ? 4 : 7);
+    }
+    bridge.stop();
 }
 
 // Against the GStreamer backend, whose about-to-finish the mock has not:

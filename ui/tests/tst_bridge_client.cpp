@@ -75,6 +75,7 @@
 
 #include "../src/FerrousBridgeFfi.h"
 #include "../src/Localization.h"
+#include "../src/TrackPath.h"
 #include "../src/QmlTypes.h"
 #include "../src/BinaryBridgeCodec.h"
 #include <QtEndian>
@@ -1493,17 +1494,26 @@ QStringList tagEditorColumn(const TagEditorController &editor, const QString &fi
 
 void BridgeClientTest::tagEditorAutoNumberRestartsInEachFolder() {
     TagEditorController editor(nullptr);
-    QVERIFY(loadTagEditorRows(editor, tagEditorRows(5, 3)));
+    auto rows = tagEditorRows(7, 3);
+    auto raw = rows[5].toObject();
+    raw.insert(QStringLiteral("directory"), QStringLiteral("file:///fixture/Album%FF"));
+    rows[5] = raw;
+    auto unicode = rows[6].toObject();
+    unicode.insert(QStringLiteral("directory"), QStringLiteral("/fixture/Album\uFFFD"));
+    rows[6] = unicode;
+    QVERIFY(loadTagEditorRows(editor, rows));
+    QCOMPARE(editor.m_tableModel.data(editor.m_tableModel.index(5), TagEditorTableModel::DirectoryRole).toString(),
+             QStringLiteral("/fixture/Album\uFFFD"));
     QCOMPARE(editor.m_tableModel.fieldValue(3, QStringLiteral("directory")),
              QStringLiteral("/fixture/Album 1"));
 
     editor.autoNumber(1, 1, false, false, true, false);
     QCOMPARE(tagEditorColumn(editor, QStringLiteral("trackNo")),
              (QStringList{QStringLiteral("1"), QStringLiteral("2"), QStringLiteral("3"),
-                          QStringLiteral("1"), QStringLiteral("2")}));
+                          QStringLiteral("1"), QStringLiteral("2"), QStringLiteral("1"), QStringLiteral("1")}));
 
     editor.autoNumber(1, 1, false, false, false, false);
-    QCOMPARE(tagEditorColumn(editor, QStringLiteral("trackNo")).last(), QStringLiteral("5"));
+    QCOMPARE(tagEditorColumn(editor, QStringLiteral("trackNo")).last(), QStringLiteral("7"));
     // The folder is shown, not edited.
     editor.setCell(0, QStringLiteral("directory"), QStringLiteral("/elsewhere"));
     QCOMPARE(editor.m_tableModel.fieldValue(0, QStringLiteral("directory")),
@@ -10599,6 +10609,11 @@ void BridgeClientTest::mprisOpenUriOpensOnlyLocalFiles() {
              QStringLiteral("/music/A Song.flac"));
     QCOMPARE(MprisController::localPathForOpenUri(QStringLiteral("  file:///music/album/  ")),
              QStringLiteral("/music/album/"));
+    const auto key = TrackPath::fromBytes("/music/song\xff.flac");
+    QCOMPARE(key, QStringLiteral("file:///music/song%FF.flac"));
+    QCOMPARE(MprisController::localPathForOpenUri(TrackPath::fileUrl(key)), key);
+    QCOMPARE(MprisController::localPathForOpenUri(QStringLiteral("file:///music/song%25FF.flac")),
+             QStringLiteral("/music/song%FF.flac"));
     QVERIFY(MprisController::localPathForOpenUri(QStringLiteral("https://example.com/a.mp3")).isEmpty());
     QVERIFY(MprisController::localPathForOpenUri(QStringLiteral("/music/plain-path.flac")).isEmpty());
     QVERIFY(MprisController::localPathForOpenUri(QStringLiteral("file:")).isEmpty());

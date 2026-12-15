@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use crate::analysis::{SpectrogramOutputRoute, SpectrogramStops};
+use crate::path_key::{native_path, path_key};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1114,9 +1115,9 @@ impl BridgeState {
     /// The path the library holds the track `metadata` describes under, if
     /// it has the track; see [`BridgeSnapshot::now_playing_library_path`].
     fn now_playing_library_path(&self) -> Option<&Path> {
-        let path = Path::new(self.metadata.source_path.as_deref()?);
+        let path = native_path(self.metadata.source_path.as_deref()?);
         self.library_aliases
-            .library_path(&self.library_index, &self.library, path)
+            .library_path(&self.library_index, &self.library, &path)
     }
 
     /// See [`BridgeSnapshot::now_playing_tree_keys`]: a lookup in the
@@ -1139,8 +1140,12 @@ impl BridgeState {
     /// them in this library.
     fn paths_to_find_in_library(&self) -> Vec<PathBuf> {
         let mut paths = Vec::new();
-        let playing = self.metadata.source_path.as_deref().map(Path::new);
-        for path in playing.into_iter().chain(self.pending_reveal.as_deref()) {
+        let playing = self.metadata.source_path.as_deref().map(native_path);
+        for path in playing
+            .as_deref()
+            .into_iter()
+            .chain(self.pending_reveal.as_deref())
+        {
             if !self.library_index.contains(&self.library, path)
                 && !self.library_aliases.is_settled(&self.library, path)
                 && !paths.iter().any(|known: &PathBuf| known == path)
@@ -1189,7 +1194,7 @@ impl BridgeState {
             library_reveal_generation: self.library_reveal_generation,
             now_playing_library_path: self
                 .now_playing_library_path()
-                .map(|path| path.to_string_lossy().into_owned())
+                .map(|path| path_key(path).into_owned())
                 .unwrap_or_default(),
             now_playing_tree_keys: self.now_playing_tree_keys(),
             pre_built_tree_bytes: if include_tree {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::path_key::{into_path, path_key};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -447,8 +448,8 @@ fn track_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LibraryTrack> {
     Ok(LibraryTrack {
         search_tags: serde_json::from_str(&row.get::<_, Option<String>>(10)?.unwrap_or_default())
             .unwrap_or_default(),
-        path: PathBuf::from(row.get::<_, String>(0)?),
-        root_path: PathBuf::from(row.get::<_, String>(1)?),
+        path: into_path(row.get(0)?),
+        root_path: into_path(row.get(1)?),
         title: row.get::<_, String>(2)?,
         artist: row.get::<_, String>(3)?,
         album: row.get::<_, String>(4)?,
@@ -491,8 +492,17 @@ pub(super) fn load_snapshot(conn: &Connection, snapshot: &mut super::LibrarySnap
          root_path COLLATE BINARY, path COLLATE BINARY"
     )) {
         if let Ok(rows) = stmt.query_map([], track_from_row) {
+            let mut encoded = false;
             for row in rows.flatten() {
+                encoded |= row.path.to_str().is_none();
                 snapshot.tracks.push(std::sync::Arc::new(row));
+            }
+            // Encoded keys sort differently from native bytes. Incremental
+            // changes merge into this order, so both must agree.
+            if encoded {
+                snapshot
+                    .tracks
+                    .sort_unstable_by(|a, b| super::publish::track_order(a, b));
             }
         }
     }
@@ -511,7 +521,7 @@ pub(super) fn load_tracks(
     let mut tracks = Vec::new();
     for path in paths {
         if let Some(track) = stmt
-            .query_row(params![path.to_string_lossy()], track_from_row)
+            .query_row(params![path_key(path)], track_from_row)
             .optional()
             .map_err(|error| format!("could not read '{}': {error}", path.display()))?
         {
@@ -527,7 +537,7 @@ pub(super) fn load_roots(conn: &Connection) -> Vec<super::LibraryRoot> {
     {
         if let Ok(rows) = stmt.query_map([], |row| {
             Ok(super::LibraryRoot {
-                path: PathBuf::from(row.get::<_, String>(0)?),
+                path: into_path(row.get(0)?),
                 name: normalize_root_name(&row.get::<_, String>(1)?),
             })
         }) {
@@ -544,7 +554,7 @@ pub(super) fn load_roots(conn: &Connection) -> Vec<super::LibraryRoot> {
 pub(super) fn mark_root_scanned(conn: &Connection, root: &Path, at: i64) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE roots SET last_scanned_at = ?2 WHERE path = ?1",
-        params![root.to_string_lossy(), at],
+        params![path_key(root), at],
     )
     .map(drop)
 }
@@ -566,8 +576,8 @@ const TRACK_SUMMARY_COLUMNS: &str = "path, root_path, artist, year, duration_sec
 
 fn track_summary_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrackSummary> {
     Ok(TrackSummary {
-        path: PathBuf::from(row.get::<_, String>(0)?),
-        root_path: PathBuf::from(row.get::<_, String>(1)?),
+        path: into_path(row.get(0)?),
+        root_path: into_path(row.get(1)?),
         artist: row.get(2)?,
         year: row
             .get::<_, Option<i64>>(3)?
@@ -595,7 +605,7 @@ pub(super) fn load_track_summary(
     conn.prepare_cached(&format!(
         "SELECT {TRACK_SUMMARY_COLUMNS} FROM tracks WHERE path = ?1"
     ))?
-    .query_row(params![path.to_string_lossy()], track_summary_from_row)
+    .query_row(params![path_key(path)], track_summary_from_row)
     .optional()
 }
 
@@ -634,7 +644,7 @@ pub(super) fn load_roots_with_scan_times(
         .query_map([], |row| {
             Ok((
                 super::LibraryRoot {
-                    path: PathBuf::from(row.get::<_, String>(0)?),
+                    path: into_path(row.get(0)?),
                     name: normalize_root_name(&row.get::<_, String>(1)?),
                 },
                 row.get::<_, Option<i64>>(2)?,
