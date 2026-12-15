@@ -610,7 +610,7 @@ if(BUILD_TESTING)
     # commands.
     foreach(_script_test IN ITEMS
             build-slot bump-version check-fixed-waits check-test-time-budget ci-ui-test-parts
-            cmake-configure collect-release-assets extract-messages install-rpm run-ui-cleanup
+            cmake-configure collect-release-assets extract-messages install-rpm run-tests run-ui-cleanup
             stress-tests)
         add_test(NAME ferrous_script_${_script_test}
             COMMAND "${FERROUS_BASH}" "${FERROUS_ROOT_DIR}/scripts/tests/${_script_test}-test.sh"
