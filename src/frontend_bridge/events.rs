@@ -996,10 +996,13 @@ pub(super) fn tick_lastfm_playback_at(
             tracker.started_at_utc = Some(now_utc);
         }
     }
-    if playing || state.playback.scrub_id != 0 {
+    // Playing can stay requested while a seek or buffering holds the
+    // clock. Count wall time only between two advancing ticks.
+    let advancing = playing && state.playback.position_advancing;
+    if advancing {
         advance_lastfm_listened_duration(tracker, now);
     }
-    tracker.last_listen_tick = playing.then_some(now);
+    tracker.last_listen_tick = advancing.then_some(now);
     // Queue as soon as the play qualifies, so that quitting or crashing
     // later in the track cannot lose it.
     queue_lastfm_scrobble_if_ready(state, lastfm_handle, tracker);
@@ -2481,6 +2484,7 @@ mod tests {
         state.lastfm.auth_state = lastfm::AuthState::Connected;
         state.playback.current = Some(track_path.to_path_buf());
         state.playback.state = PlaybackState::Playing;
+        state.playback.position_advancing = true;
         state.playback.duration = Duration::from_secs(240);
         state.metadata.source_path = Some(track_path.to_string_lossy().into_owned());
         state.metadata.artist = "Artist".to_string();
@@ -2590,38 +2594,33 @@ mod tests {
 
         let mut tracker = LastFmPlaybackTracker::default();
         let start = Instant::now();
-        tick_lastfm_playback_at(&state, &lastfm_handle, &mut tracker, start, 1_700_000_000);
+        tick_at(&state, &lastfm_handle, &mut tracker, start, 0);
         assert_eq!(tracker.listened_duration, Duration::ZERO);
 
         // Seeking past the threshold is not listening.
         state.playback.position = Duration::from_secs(180);
-        tick_lastfm_playback_at(
-            &state,
-            &lastfm_handle,
-            &mut tracker,
-            start + Duration::from_secs(1),
-            1_700_000_001,
-        );
-        assert!(tracker.listened_duration < Duration::from_secs(2));
-        tick_lastfm_playback_at(
-            &state,
-            &lastfm_handle,
-            &mut tracker,
-            start + Duration::from_secs(119),
-            1_700_000_119,
-        );
-        assert!(!tracker.scrobble_queued());
-        assert!(queued_scrobbles(&commands.try_iter().collect::<Vec<_>>()).is_empty());
+        tick_at(&state, &lastfm_handle, &mut tracker, start, 1);
+        assert_eq!(tracker.listened_duration, Duration::from_secs(1));
+        tick_at(&state, &lastfm_handle, &mut tracker, start, 119);
 
-        tick_lastfm_playback_at(
-            &state,
-            &lastfm_handle,
-            &mut tracker,
-            start + Duration::from_secs(120),
-            1_700_000_120,
-        );
+        // Playing stays requested through a pending seek, and can still
+        // be buffering once the seek lands.
+        state.playback.position_advancing = false;
+        state.playback.seek_serial = 1;
+        let held = tick_at(&state, &lastfm_handle, &mut tracker, start, 121);
+        assert_eq!(held.listened_ms, 119_000);
+        state.playback.seek_landed_serial = 1;
+        let buffering = tick_at(&state, &lastfm_handle, &mut tracker, start, 123);
+        assert_eq!(buffering.listened_ms, 119_000);
+
+        state.playback.position_advancing = true;
+        let resumed = tick_at(&state, &lastfm_handle, &mut tracker, start, 124);
+        assert_eq!(resumed.listened_ms, 119_000);
+        assert!(queued_scrobbles(&sent(&commands)).is_empty());
+        tick_at(&state, &lastfm_handle, &mut tracker, start, 125);
         assert!(tracker.scrobble_queued());
-        let queued = queued_scrobbles(&commands.try_iter().collect::<Vec<_>>());
+        tick_at(&state, &lastfm_handle, &mut tracker, start, 126);
+        let queued = queued_scrobbles(&sent(&commands));
         assert_eq!(queued.len(), 1);
         assert_eq!(queued[0].artist, "Artist");
         assert_eq!(queued[0].track, "Track");
@@ -3872,6 +3871,7 @@ mod tests {
         let mut tracker = LastFmPlaybackTracker::default();
         let start = Instant::now();
         state.playback.state = PlaybackState::Paused;
+        state.playback.position_advancing = false;
         state.playback.scrub_id = 1;
         state.playback.position = Duration::from_secs(90);
         tick_at(&state, &handle, &mut tracker, start, 0);
@@ -3894,6 +3894,7 @@ mod tests {
             10000
         );
         state.playback.state = PlaybackState::Playing;
+        state.playback.position_advancing = true;
         tick_at(&state, &handle, &mut tracker, start, 45);
         assert_eq!(
             tick_at(&state, &handle, &mut tracker, start, 46).listened_ms,
@@ -3901,8 +3902,10 @@ mod tests {
         );
         // Crossing the threshold while scrubbing qualifies exactly once.
         state.playback.state = PlaybackState::Paused;
+        state.playback.position_advancing = false;
         state.playback.scrub_id = 2;
-        tick_at(&state, &handle, &mut tracker, start, 46);
+        let scrub = tick_at(&state, &handle, &mut tracker, start, 50);
+        assert_eq!(scrub.listened_ms, 11_000);
         assert!(queued_scrobbles(&sent(&commands)).is_empty());
         state.playback.scrub_travel += Duration::from_secs(109);
         tick_at(&state, &handle, &mut tracker, start, 155);
