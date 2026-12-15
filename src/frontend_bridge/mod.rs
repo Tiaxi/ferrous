@@ -5265,6 +5265,7 @@ mod tests {
         runtime.state.lastfm.build_configured = true;
         runtime.state.playback.current = Some(track.clone());
         runtime.state.playback.state = PlaybackState::Playing;
+        runtime.state.playback.position_advancing = true;
         // A 40 s track qualifies after 20 s of listening.
         runtime.state.playback.duration = Duration::from_secs(40);
         runtime.state.metadata.source_path = Some(track.to_string_lossy().into_owned());
@@ -5764,6 +5765,7 @@ mod tests {
         runtime.state.playback.current = Some(old_path.clone());
         runtime.state.playback.current_queue_index = Some(0);
         runtime.state.playback.state = PlaybackState::Playing;
+        runtime.state.playback.position_advancing = true;
         // A 600 s track qualifies after 240 s of listening.
         runtime.state.playback.duration = Duration::from_secs(600);
         runtime.state.metadata.source_path = Some(old_path.to_string_lossy().into_owned());
@@ -9160,7 +9162,7 @@ mod tests {
                 }),
             );
             while !(runtime.state.playback.current.as_ref() == Some(&long)
-                && runtime.state.playback.state == PlaybackState::Playing
+                && runtime.state.playback.position_advancing
                 && runtime.state.playback.duration >= Duration::from_secs(60))
             {
                 wake(&mut runtime, "the long track did not play");
