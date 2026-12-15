@@ -289,6 +289,8 @@ struct AlbumMembership {
     album_key: String,
     artist_key: String,
     in_main_album: bool,
+    /// For cover candidates, the disc name or an empty key for the album folder.
+    cover_section: Option<String>,
 }
 
 /// One track as the search index has it. The index is kept for every
@@ -387,7 +389,7 @@ struct AlbumInventoryAcc {
     main_track_count: u32,
     main_total_length: f32,
     has_main_duration: bool,
-    cover_track: Option<Arc<LibraryTrack>>,
+    cover: Option<(String, Arc<LibraryTrack>)>,
 }
 
 #[derive(Debug)]
@@ -996,8 +998,8 @@ fn finalize_search_rows(
             let stats = album_hit_stats.get(&album_key)?;
             let inventory = prepared.album_inventory.get(&album_key);
             let (cover_path, cover_stamp) = inventory
-                .and_then(|album| album.cover_track.as_ref())
-                .map(|track| (track.cover_path.trim().to_owned(), track.cover_stamp))
+                .and_then(|album| album.cover.as_ref())
+                .map(|(_, track)| (track.cover_path.trim().to_owned(), track.cover_stamp))
                 .unwrap_or_default();
             Some(BridgeSearchResultRow {
                 match_detail: stats.match_detail.clone(),
@@ -1165,18 +1167,18 @@ fn prepare_search_library_with(
                     *count = count.saturating_add(1);
                     AlbumInventoryAcc::default()
                 });
-            if album.in_main_album {
-                // Match the tree's order among covers carried by main tracks:
-                // album folder first, then disc folders by key, retaining
-                // library order within each folder.
-                if !track.cover_path.trim().is_empty()
-                    && inventory
-                        .cover_track
-                        .as_ref()
-                        .is_none_or(|current| track.path.parent() < current.path.parent())
+            // The tree takes album-folder covers first, then discs in key
+            // order. Keep the first covered track within each whole disc.
+            if let Some(section) = &album.cover_section {
+                if inventory
+                    .cover
+                    .as_ref()
+                    .is_none_or(|(current, _)| section < current)
                 {
-                    inventory.cover_track = Some(Arc::clone(track));
+                    inventory.cover = Some((section.clone(), Arc::clone(track)));
                 }
+            }
+            if album.in_main_album {
                 inventory.main_track_count = inventory.main_track_count.saturating_add(1);
                 if let Some(duration) = track.duration_secs {
                     if duration.is_finite() && duration >= 0.0 {
@@ -1244,10 +1246,22 @@ fn prepare_search_track(
         .and_then(|context| {
             let in_main_album =
                 context.is_main_level_album_track || context.is_disc_section_album_track;
+            // The tree includes nested disc tracks in the cover choice,
+            // even when they are outside the search album's queue.
+            let cover_section = if track.cover_path.trim().is_empty() {
+                None
+            } else if context.is_main_level_album_track {
+                Some(String::new())
+            } else {
+                context
+                    .section_name
+                    .filter(|name| is_main_album_disc_section(name))
+            };
             context.album_key.map(|album_key| AlbumMembership {
                 album_key,
                 artist_key: context.artist_key,
                 in_main_album,
+                cover_section,
             })
         });
 
@@ -2384,7 +2398,20 @@ mod tests {
             album_cover(vec![second.clone(), first, direct.clone()]),
             (direct.cover_path, 33)
         );
+        // The tree groups all descendants of CD1 together. The first
+        // covered track in library order wins, regardless of subfolder.
+        let live = artwork_track("Live", "CD1/Live/01", 55);
+        let other = artwork_track("Other", "CD1/Archive/01", 66);
+        let expected = (live.cover_path.clone(), live.cover_stamp);
+        assert_eq!(
+            album_cover(vec![second.clone(), live.clone(), other]),
+            expected
+        );
         second.cover_path.clear();
+        assert_eq!(
+            album_cover(vec![bonus.clone(), second.clone(), live]),
+            expected
+        );
         let rows = fixture_search("artist:Artist", vec![bonus, second], 20);
         let empty = rows
             .iter()
