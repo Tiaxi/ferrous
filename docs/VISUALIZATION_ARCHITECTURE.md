@@ -350,10 +350,9 @@ waveform keeps that choice on a round trip during the same play.
 
 While the window is on screen, a hidden waveform can fetch detail at
 the initial scale when the overview alone cannot draw the channels or mix
-accurately. It waits for the full scan to finish so it can reuse the new
-summaries. On a cache hit, the seek bar has its peaks immediately and the
-editor waits until shown to request detail. The editor keeps the result
-and releases its reader.
+accurately. It waits for a complete overview so it can reuse the new
+summaries. On a cache hit or if the file ends early, the editor requests
+detail only when shown. It keeps the result and releases its reader.
 
 [WindowPresence](../ui/src/WindowPresence.cpp) checks visibility, minimization
 and exposure. A previously exposed window gets two seconds of grace if it
