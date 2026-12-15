@@ -13,9 +13,9 @@ use lofty::prelude::Accessor;
 use lofty::tag::Tag;
 
 use crate::file_edit_lock;
-use crate::folder_cover::{find_folder_cover, find_named_cover};
+use crate::folder_cover::{has_cover_name, FolderImages};
 use crate::raw_audio::{is_raw_surround_file, read_appended_apev2_text_metadata};
-use crate::safe_save::{check_rewritable, create_file, replace_file};
+use crate::safe_save::{check_rewritable, create_file_with, replace_file_with, FileRevision};
 use crate::tag_write::{save_tag, seeded_tag};
 use crate::vorbis_comment_scan::skipped_comments;
 
@@ -26,55 +26,77 @@ pub struct NormalizedArtwork {
     pub mime_type: MimeType,
 }
 
-/// A track file's size and modification time, to tell whether it is still
-/// the file that was seen earlier.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TrackFileIdentity {
-    pub len: u64,
-    /// Milliseconds since the Unix epoch.
-    pub modified_ms: i64,
+/// Only an image with a recognised name can be overwritten.
+#[derive(Debug)]
+enum FolderCover {
+    Named(PathBuf, FileRevision),
+    Other,
 }
 
-impl TrackFileIdentity {
-    /// The identity of the file at `path` now.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the file cannot be read.
-    pub fn of(path: &Path) -> std::io::Result<Self> {
-        let metadata = fs::metadata(path)?;
-        let modified = metadata.modified()?;
-        let modified_ms = match modified.duration_since(std::time::UNIX_EPOCH) {
-            Ok(after) => i64::try_from(after.as_millis()).unwrap_or(i64::MAX),
-            Err(before) => i64::try_from(before.duration().as_millis()).map_or(i64::MIN, |ms| -ms),
-        };
-        Ok(Self {
-            len: metadata.len(),
-            modified_ms,
-        })
+fn folder_cover(track: &Path) -> Result<Option<FolderCover>> {
+    let dir = track
+        .parent()
+        .context("track path has no parent directory")?;
+    let Some(path) = FolderImages::read(dir)?.into_cover() else {
+        return Ok(None);
+    };
+    if !has_cover_name(&path) {
+        return Ok(Some(FolderCover::Other));
+    }
+    let revision = FileRevision::read(&path).map_err(|error| anyhow!(error.to_string()))?;
+    Ok(Some(FolderCover::Named(path, revision)))
+}
+
+fn track_revision(track: &Path) -> Result<FileRevision> {
+    FileRevision::read(track).map_err(|_| {
+        anyhow!(
+            "{} was moved, renamed or deleted after the artwork search, so nothing \
+             was changed; play it and search again to apply artwork to it",
+            file_label(track)
+        )
+    })
+}
+
+/// Bind the search to the track and to the destination the user confirmed.
+fn target_token(track: FileRevision, cover: Option<&FolderCover>) -> String {
+    let token = track.token();
+    match cover {
+        None => token,
+        Some(FolderCover::Other) => format!("{token}/new"),
+        Some(FolderCover::Named(path, revision)) => {
+            format!("{token}/{}/{}", revision.token(), file_label(path))
+        }
     }
 }
 
-/// Check that `track_path` is still the file `expected` describes.
+/// Capture the opaque revision on a worker when the search starts.
 ///
 /// # Errors
 ///
-/// Returns an error for the user when the file is gone, or is another file
-/// or a changed one.
-pub fn check_track_unchanged(track_path: &Path, expected: TrackFileIdentity) -> Result<()> {
-    match TrackFileIdentity::of(track_path) {
-        Ok(identity) if identity == expected => Ok(()),
-        Ok(_) => bail!(
-            "{} changed after the artwork search, so nothing was changed; \
+/// Returns an error if the track or its cover choice cannot be read.
+pub fn artwork_revision(track: &Path) -> Result<String> {
+    let revision = {
+        let _edit = file_edit_lock::lock(track);
+        track_revision(track)?
+    };
+    Ok(target_token(revision, folder_cover(track)?.as_ref()))
+}
+
+fn check_artwork_target(track: &Path, expected: &str) -> Result<Option<FolderCover>> {
+    // Stat the track last, but report a moved track even if the whole
+    // folder moved and the directory read failed too.
+    let cover = folder_cover(track);
+    let revision = track_revision(track)?;
+    let cover = cover?;
+    let token = target_token(revision, cover.as_ref());
+    if token != expected {
+        bail!(
+            "{} or its cover changed after the artwork search, so nothing was changed; \
              search again to apply artwork to it",
-            file_label(track_path)
-        ),
-        Err(_) => bail!(
-            "{} was moved, renamed or deleted after the artwork search, so nothing \
-             was changed; play it and search again to apply artwork to it",
-            file_label(track_path)
-        ),
+            file_label(track)
+        );
     }
+    Ok(cover)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,7 +167,7 @@ pub fn normalize_artwork_bytes(bytes: &[u8]) -> Result<NormalizedArtwork> {
     })
 }
 
-/// Apply the provided artwork file to the current track context.
+/// Apply artwork only to the target captured by [`artwork_revision`].
 ///
 /// When the track's folder shows an image as its cover, the artwork goes
 /// to a folder image: the one with a recognised cover name, or a new
@@ -162,16 +184,16 @@ pub fn normalize_artwork_bytes(bytes: &[u8]) -> Result<NormalizedArtwork> {
 pub fn apply_artwork_to_track(
     track_path: &Path,
     artwork_path: &Path,
+    expected: &str,
 ) -> Result<ApplyArtworkOutcome> {
+    let cover = check_artwork_target(track_path, expected)?;
     let normalized = normalize_artwork_file(artwork_path)?;
-    let dir = track_path
-        .parent()
-        .ok_or_else(|| anyhow!("track path has no parent directory"))?;
-    if find_folder_cover(dir).is_none() {
-        return rewrite_embedded_artwork(track_path, &normalized);
-    }
+    let Some(cover) = cover else {
+        let members = album_members(track_path)?;
+        return rewrite_embedded_artwork(track_path, expected, members, &normalized);
+    };
     let affected_track_paths = sibling_supported_audio_files(track_path)?;
-    let cover_path = write_folder_cover(dir, &normalized)?;
+    let cover_path = write_folder_cover(track_path, expected, cover, &normalized)?;
     Ok(ApplyArtworkOutcome {
         affected_track_paths,
         cover_path_override: Some(cover_path),
@@ -212,20 +234,27 @@ fn encode_dynamic_image(image: &DynamicImage, format: ImageFormat) -> Result<Vec
     }
 }
 
-/// Write `artwork` as the cover image of `dir` and return its path.
-///
-/// Only an image with a recognised cover name is replaced, in its own
-/// format, so no file is renamed or removed. Without one, a new
-/// `cover.<ext>` is created; other images, such as `back.jpg`, stay as they
-/// are and rank below it.
-fn write_folder_cover(dir: &Path, artwork: &NormalizedArtwork) -> Result<PathBuf> {
-    if let Some(existing) = find_named_cover(dir) {
-        let bytes = encode_for_path(artwork, &existing)?;
-        replace_file(&existing, &bytes).map_err(anyhow::Error::msg)?;
-        return Ok(existing);
+/// Recheck the search target after encoding and flushing the new cover,
+/// just before the rename. Never overwrite an unrecognised image.
+fn write_folder_cover(
+    track: &Path,
+    expected: &str,
+    cover: FolderCover,
+    artwork: &NormalizedArtwork,
+) -> Result<PathBuf> {
+    let before_rename = || {
+        check_artwork_target(track, expected)
+            .map(|_| ())
+            .map_err(std::io::Error::other)
+    };
+    if let FolderCover::Named(path, revision) = cover {
+        let bytes = encode_for_path(artwork, &path)?;
+        replace_file_with(&path, &bytes, Some(revision), before_rename)
+            .map_err(anyhow::Error::msg)?;
+        return Ok(path);
     }
-    let path = dir.join(format!("cover.{}", artwork.extension));
-    create_file(&path, &artwork.bytes).map_err(anyhow::Error::msg)?;
+    let path = track.with_file_name(format!("cover.{}", artwork.extension));
+    create_file_with(&path, &artwork.bytes, before_rename).map_err(anyhow::Error::msg)?;
     Ok(path)
 }
 
@@ -243,18 +272,9 @@ fn encode_for_path(artwork: &NormalizedArtwork, path: &Path) -> Result<Vec<u8>> 
     encode_dynamic_image(&decoded, format)
 }
 
-/// Embed `artwork` into every track in the current track's folder that has
-/// its album tag, whatever each track's artist, so compilations are updated
-/// as a whole.
-///
-/// Every track is checked first and nothing is written unless all of them
-/// can take the artwork, and unless the album of every track in the folder
-/// is known. A track that still fails while being written is reported in the
-/// outcome, and the remaining tracks are written.
-fn rewrite_embedded_artwork(
-    current_track_path: &Path,
-    artwork: &NormalizedArtwork,
-) -> Result<ApplyArtworkOutcome> {
+/// Keep the revision from before the album read, so a replacement never
+/// inherits the previous file's membership, even while waiting to write.
+fn album_members(current_track_path: &Path) -> Result<Vec<(PathBuf, FileRevision)>> {
     crate::tag_write::check_editable_format(current_track_path).map_err(anyhow::Error::msg)?;
     let album_key = normalize_match_key(&track_album(current_track_path).map_err(|error| {
         anyhow!(
@@ -273,8 +293,13 @@ fn rewrite_embedded_artwork(
     let mut members = Vec::new();
     let mut unreadable = Vec::new();
     for candidate in siblings {
-        match track_album(&candidate) {
-            Ok(album) if normalize_match_key(&album) == album_key => members.push(candidate),
+        let album = FileRevision::read(&candidate)
+            .map_err(String::from)
+            .and_then(|revision| track_album(&candidate).map(|album| (revision, album)));
+        match album {
+            Ok((revision, album)) if normalize_match_key(&album) == album_key => {
+                members.push((candidate, revision));
+            }
             Ok(_) => {}
             Err(error) => unreadable.push((candidate, error)),
         }
@@ -289,9 +314,20 @@ fn rewrite_embedded_artwork(
         );
     }
 
+    Ok(members)
+}
+
+/// Preflight the entire album before writing any track. After writing
+/// starts, report individual failures and continue with the other tracks.
+fn rewrite_embedded_artwork(
+    track: &Path,
+    expected: &str,
+    members: Vec<(PathBuf, FileRevision)>,
+    artwork: &NormalizedArtwork,
+) -> Result<ApplyArtworkOutcome> {
     let unwritable = members
         .iter()
-        .filter_map(|path| {
+        .filter_map(|(path, _)| {
             check_embedded_artwork_writable(path, artwork)
                 .err()
                 .map(|error| (path.clone(), error))
@@ -306,23 +342,30 @@ fn rewrite_embedded_artwork(
         );
     }
 
-    Ok(write_each_track(members, |path| {
-        rewrite_embedded_artwork_for_file(path, artwork)
-    }))
+    for (path, revision) in &members {
+        if FileRevision::read(path).ok().as_ref() != Some(revision) {
+            bail!(
+                "{} changed while checking the album, so none were changed",
+                file_label(path)
+            );
+        }
+    }
+    check_artwork_target(track, expected)?;
+    Ok(write_each_track(members, artwork))
 }
 
-/// Write every track with `write`, continuing past failures.
+/// Continue past failures after the first write has started.
 fn write_each_track(
-    tracks: Vec<PathBuf>,
-    write: impl Fn(&Path) -> Result<(), String>,
+    tracks: Vec<(PathBuf, FileRevision)>,
+    artwork: &NormalizedArtwork,
 ) -> ApplyArtworkOutcome {
     let mut outcome = ApplyArtworkOutcome {
         affected_track_paths: Vec::new(),
         cover_path_override: None,
         failed_tracks: Vec::new(),
     };
-    for path in tracks {
-        match write(&path) {
+    for (path, revision) in tracks {
+        match rewrite_embedded_artwork_for_file(&path, artwork, revision) {
             Ok(()) => outcome.affected_track_paths.push(path),
             Err(error) => outcome.failed_tracks.push((path, error)),
         }
@@ -344,9 +387,9 @@ fn check_embedded_artwork_writable(path: &Path, artwork: &NormalizedArtwork) -> 
 fn rewrite_embedded_artwork_for_file(
     path: &Path,
     artwork: &NormalizedArtwork,
+    original: FileRevision,
 ) -> Result<(), String> {
     let edit = file_edit_lock::lock(path);
-    let original = crate::safe_save::FileRevision::read(path)?;
     let (file_type, tag) = edited_artwork_tag(path, artwork)?;
     #[cfg(test)]
     edit.checkpoint();
@@ -472,9 +515,14 @@ fn file_label(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::folder_cover::find_folder_cover;
     use crate::tag_write::write_test_flac;
     use image::{ImageBuffer, Rgb, Rgba};
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn apply_artwork_to_track(track: &Path, artwork: &Path) -> Result<ApplyArtworkOutcome> {
+        super::apply_artwork_to_track(track, artwork, &artwork_revision(track)?)
+    }
 
     fn test_dir(name: &str) -> PathBuf {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
@@ -580,19 +628,101 @@ mod tests {
         fs::remove_dir_all(root).expect("remove test dir");
     }
 
+    fn blue_artwork() -> NormalizedArtwork {
+        normalize_artwork_bytes(&encoded_image([0, 0, 255], ImageFormat::Png)).expect("artwork")
+    }
+
+    fn replace_album(track: &Path) -> Vec<u8> {
+        let other = track.with_extension("tmp");
+        let original = fs::metadata(track).expect("metadata");
+        write_test_flac(&other, &[("ALBUM", "Other")]);
+        let replacement = fs::read(&other).expect("replacement");
+        assert_eq!(original.len(), replacement.len() as u64);
+        fs::File::open(&other)
+            .expect("open")
+            .set_modified(original.modified().expect("modified"))
+            .expect("restore mtime");
+        fs::rename(other, track).expect("replace");
+        replacement
+    }
+
+    #[test]
+    fn artwork_refuses_an_equal_size_replacement_after_search() {
+        let root = test_dir("replacement-after-search");
+        let album = root.join("Album");
+        fs::create_dir(&album).expect("album");
+        let track = album.join("01.flac");
+        let sibling = album.join("02.flac");
+        write_test_flac(&track, &[("ALBUM", "First")]);
+        write_test_flac(&sibling, &[("ALBUM", "Other")]);
+        let (artwork, _) = artwork_file(&root, ImageFormat::Png);
+        let identity = artwork_revision(&track).expect("search");
+        let replacement = replace_album(&track);
+        let applied = super::apply_artwork_to_track(&track, &artwork, &identity);
+        assert!(applied.is_err(), "{applied:?}");
+        assert_eq!(fs::read(&track).expect("track"), replacement);
+        assert!(front_cover(&sibling).is_none());
+        fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
+    fn artwork_preflight_refuses_a_replaced_album_member_before_any_write() {
+        let root = test_dir("replacement-during-preflight");
+        let track = root.join("01.flac");
+        let sibling = root.join("02.flac");
+        for path in [&track, &sibling] {
+            write_test_flac(path, &[("ALBUM", "First")]);
+        }
+        let expected = artwork_revision(&track).expect("search");
+        let members = album_members(&track).expect("members");
+        let replacement = replace_album(&sibling);
+        let error = rewrite_embedded_artwork(&track, &expected, members, &blue_artwork())
+            .expect_err("stale member");
+        assert!(error.to_string().contains("02.flac changed"), "{error}");
+        assert!(front_cover(&track).is_none());
+        assert_eq!(fs::read(&sibling).expect("track"), replacement);
+        fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
+    fn artwork_rechecks_the_track_before_committing_a_folder_cover() {
+        for name in ["Cover.JPG", "back.jpg"] {
+            let root = test_dir("replacement-before-cover");
+            let track = root.join("01.flac");
+            write_test_flac(&track, &[("ALBUM", "First")]);
+            let image = root.join(name);
+            fs::write(&image, b"old cover").expect("cover");
+            let expected = artwork_revision(&track).expect("search");
+            let cover = check_artwork_target(&track, &expected)
+                .expect("apply")
+                .expect("cover");
+            let replacement = replace_album(&track);
+            let error = write_folder_cover(&track, &expected, cover, &blue_artwork())
+                .expect_err("stale track");
+            assert!(
+                error
+                    .to_string()
+                    .starts_with("01.flac or its cover changed"),
+                "{error}"
+            );
+            assert_eq!(fs::read(&track).expect("track"), replacement);
+            assert_eq!(fs::read(&image).expect("image"), b"old cover");
+            assert_eq!(dir_entries(&root), ["01.flac", name]);
+            fs::remove_dir_all(root).expect("cleanup");
+        }
+    }
+
     #[test]
     fn a_track_moved_or_changed_since_the_search_is_refused() {
         let root = test_dir("moved-track");
-        let track = root.join("01.flac");
+        let album = root.join("Album");
+        fs::create_dir(&album).expect("album");
+        let track = album.join("01.flac");
         write_test_flac(&track, &[("ALBUM", "Album")]);
-        let identity = TrackFileIdentity::of(&track).expect("identity");
-        check_track_unchanged(&track, identity).expect("the same file");
-
-        let changed = TrackFileIdentity {
-            len: identity.len + 1,
-            ..identity
-        };
-        let error = check_track_unchanged(&track, changed).expect_err("another file");
+        let identity = artwork_revision(&track).expect("identity");
+        check_artwork_target(&track, &identity).expect("the same file");
+        fs::write(&track, b"changed").expect("change track");
+        let error = check_artwork_target(&track, &identity).expect_err("another file");
         assert!(
             error
                 .to_string()
@@ -600,12 +730,16 @@ mod tests {
             "{error}"
         );
 
-        fs::rename(&track, root.join("02.flac")).expect("rename track");
-        let error = check_track_unchanged(&track, identity).expect_err("moved file");
-        assert!(
-            error.to_string().contains("moved, renamed or deleted"),
-            "{error}"
-        );
+        for path in [&track, &album] {
+            let moved = root.join("moved");
+            fs::rename(path, &moved).expect("rename");
+            let error = check_artwork_target(&track, &identity).expect_err("moved file");
+            assert!(
+                error.to_string().contains("moved, renamed or deleted"),
+                "{error}"
+            );
+            fs::rename(&moved, path).expect("restore");
+        }
         fs::remove_dir_all(root).expect("remove test dir");
     }
 
@@ -1034,28 +1168,30 @@ mod tests {
 
     #[test]
     fn tracks_that_fail_while_written_are_reported_and_the_rest_are_written() {
-        let tracks = ["01.flac", "02.flac", "03.flac"].map(|name| Path::new("/music").join(name));
-
-        let outcome = write_each_track(tracks.to_vec(), |path| {
-            if path.ends_with("02.flac") {
-                Err("disk full".to_string())
-            } else {
-                Ok(())
-            }
-        });
-
+        let root = test_dir("replacement-during-write");
+        let tracks = ["01.flac", "02.flac", "03.flac"].map(|name| root.join(name));
+        for track in &tracks {
+            write_test_flac(track, &[("ALBUM", "First")]);
+        }
+        let members = album_members(&tracks[0]).expect("members");
+        let artwork = blue_artwork();
+        // Even after the batch check, a later track can change before its turn.
+        let replacement = replace_album(&tracks[1]);
+        let outcome = write_each_track(members, &artwork);
         assert_eq!(
             outcome.affected_track_paths,
             [tracks[0].clone(), tracks[2].clone()]
         );
-        assert_eq!(
-            outcome.failed_tracks,
-            [(tracks[1].clone(), "disk full".to_string())]
+        assert_eq!(fs::read(&tracks[1]).expect("track"), replacement);
+        let summary = outcome.failure_summary().expect("failed track");
+        assert!(
+            summary.starts_with(
+                "album art was applied to 2 of 3 album tracks; not updated: 02.flac ("
+            ),
+            "{summary}"
         );
-        assert_eq!(
-            outcome.failure_summary().as_deref(),
-            Some("album art was applied to 2 of 3 album tracks; not updated: 02.flac (disk full)")
-        );
+        assert!(summary.contains("changed"), "{summary}");
+        fs::remove_dir_all(root).expect("cleanup");
     }
 
     #[test]
@@ -1141,8 +1277,10 @@ mod tests {
             .expect("encode png");
         let artwork = normalize_artwork_bytes(&cursor.into_inner()).expect("normalize");
 
-        rewrite_embedded_artwork_for_file(&flac, &artwork).expect("write FLAC artwork");
-        rewrite_embedded_artwork_for_file(&mp3, &artwork).expect("write MP3 artwork");
+        for path in [&flac, &mp3] {
+            let revision = FileRevision::read(path).expect("revision");
+            rewrite_embedded_artwork_for_file(path, &artwork, revision).expect("write artwork");
+        }
 
         let mut file = fs::File::open(&flac).expect("open FLAC");
         let parsed =

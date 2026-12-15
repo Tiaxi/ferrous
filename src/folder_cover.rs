@@ -18,16 +18,9 @@ const COVER_STEMS: [&str; 3] = ["cover", "folder", "front"];
 const IMAGE_EXTENSIONS: [&str; 3] = ["jpg", "jpeg", "png"];
 
 /// The folder image shown as the cover of tracks in `dir`.
+#[cfg(test)]
 pub(crate) fn find_folder_cover(dir: &Path) -> Option<PathBuf> {
     FolderImages::read(dir).ok()?.into_cover()
-}
-
-/// The image in `dir` that holds its cover under a recognised name, such as
-/// `Cover.JPG`, if there is one. Other images, such as `back.jpg`, are never
-/// returned.
-pub(crate) fn find_named_cover(dir: &Path) -> Option<PathBuf> {
-    let first = FolderImages::read(dir).ok()?.into_cover()?;
-    has_cover_name(&first).then_some(first)
 }
 
 /// Whether `path` names an image that holds a folder's cover under a
@@ -238,7 +231,6 @@ mod tests {
         let dir = test_dir("case", &["a.jpg", "back.jpg", "Cover.JPG", "track.flac"]);
 
         assert_eq!(find_folder_cover(&dir), Some(dir.join("Cover.JPG")));
-        assert_eq!(find_named_cover(&dir), Some(dir.join("Cover.JPG")));
         fs::remove_dir_all(dir).expect("remove test dir");
     }
 
@@ -296,7 +288,6 @@ mod tests {
         let dir = test_dir("others", &["booklet01.jpg", "Back.png", "notes.txt"]);
 
         assert_eq!(find_folder_cover(&dir), Some(dir.join("Back.png")));
-        assert_eq!(find_named_cover(&dir), None);
         fs::remove_dir_all(dir).expect("remove test dir");
     }
 

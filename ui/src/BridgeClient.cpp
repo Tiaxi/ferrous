@@ -4539,7 +4539,7 @@ void BridgeClient::searchCurrentTrackArtworkSuggestions() {
     cancelItunesArtworkRequests();
     m_itunesArtworkGeneration++;
     m_itunesArtworkPreviews->reset(m_itunesArtworkGeneration);
-    captureItunesArtworkTargetIdentity(m_itunesArtworkGeneration);
+    captureItunesArtworkRevision(m_itunesArtworkGeneration);
     m_itunesArtworkCandidates.clear();
     m_itunesArtworkResults.clear();
     m_itunesArtworkErrorText.clear();
@@ -4964,55 +4964,55 @@ void BridgeClient::applyItunesArtworkSuggestion(int index) {
         prepareItunesArtworkSuggestion(index);
         return;
     }
-    // The backend writes nothing unless the track is still the file the
-    // search found, which it compares with this.
-    const QVariant identity = m_itunesArtworkTarget.value(QStringLiteral("identity"));
-    if (!identity.isValid() || identity.toMap().isEmpty()) {
+    const QVariant revision = m_itunesArtworkTarget.value(QStringLiteral("revision"));
+    if (revision.toString().isEmpty()) {
         reportError(BinaryBridgeCodec::ErrorCategoryLibrary,
-                    identity.isValid()
-                        ? i18nc("@info", "The album art was not applied: the track was not "
-                                         "found when the artwork search started.")
+                    revision.isValid()
+                        ? i18nc("@info", "The album art was not applied because the track or "
+                                         "its cover couldn’t be checked. Search again.")
                         : i18nc("@info", "The album art was not applied: the track is still "
                                          "being checked. Try again in a moment."),
                     trackPath);
         return;
     }
-    const QVariantMap file = identity.toMap();
 
     // The new cover reaches the views with a new path or cover stamp from
     // the backend, which reloads it.
     sendBinaryCommand(BinaryBridgeCodec::encodeCommandApplyAlbumArt(
-        trackPath,
-        normalizedPath,
-        file.value(QStringLiteral("size")).toULongLong(),
-        file.value(QStringLiteral("modifiedMs")).toLongLong()));
+        trackPath, normalizedPath, revision.toString()));
 }
 
-void BridgeClient::captureItunesArtworkTargetIdentity(quint64 generation) {
+void BridgeClient::captureItunesArtworkRevision(quint64 generation) {
     const QString trackPath =
         normalizeLocalPathArg(m_itunesArtworkTarget.value(QStringLiteral("trackPath")).toString());
     if (trackPath.isEmpty()) {
         return;
     }
-    // Off the UI thread, since the file may be on a slow or stalled mount; a
-    // thread left behind by a stalled stat ends with the process.
+    // A stalled mount must not block the UI, the bridge or shutdown.
     QPointer<BridgeClient> self(this);
     std::thread([self, trackPath, generation]() {
-        const QFileInfo info(trackPath);
-        QVariantMap identity;
-        if (info.exists()) {
-            identity = QVariantMap{
-                {QStringLiteral("size"), static_cast<quint64>(info.size())},
-                {QStringLiteral("modifiedMs"),
-                 info.fileTime(QFileDevice::FileModificationTime).toMSecsSinceEpoch()},
-            };
+        const QByteArray path = trackPath.toUtf8();
+        std::size_t len = 0;
+        auto *raw = ferrous_ffi_artwork_revision(
+            reinterpret_cast<const std::uint8_t *>(path.constData()),
+            static_cast<std::size_t>(path.size()), &len);
+        QString revision;
+        if (raw != nullptr) {
+            revision = QString::fromUtf8(reinterpret_cast<const char *>(raw), static_cast<qsizetype>(len));
+            ferrous_ffi_tag_editor_free_buffer(raw, len);
         }
-        QMetaObject::invokeMethod(qApp, [self, generation, identity]() {
-            if (self != nullptr && self->m_itunesArtworkGeneration == generation) {
-                self->m_itunesArtworkTarget.insert(QStringLiteral("identity"), identity);
+        QMetaObject::invokeMethod(qApp, [self, generation, revision]() {
+            if (self != nullptr) {
+                self->setItunesArtworkRevision(generation, revision);
             }
         });
     }).detach();
+}
+
+void BridgeClient::setItunesArtworkRevision(quint64 generation, const QString &revision) {
+    if (m_itunesArtworkGeneration == generation) {
+        m_itunesArtworkTarget.insert(QStringLiteral("revision"), revision);
+    }
 }
 
 void BridgeClient::openInFileBrowser(const QString &path) {

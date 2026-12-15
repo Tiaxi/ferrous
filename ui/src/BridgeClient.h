@@ -1034,10 +1034,10 @@ private:
         const BinaryBridgeCodec::QueueColumnWidths &widths, quint32 generation);
     void applyBackendKeyboardShortcuts(
         const BinaryBridgeCodec::KeyboardShortcuts &shortcuts, quint32 generation);
-    // Read the size and modification time of the artwork target's track,
-    // for the search of `generation`, into its "identity": empty if the file
-    // is not there.
-    void captureItunesArtworkTargetIdentity(quint64 generation);
+    // Capture Rust's opaque track and cover revision for this search.
+    // A missing value is pending, an empty one means the check failed.
+    void captureItunesArtworkRevision(quint64 generation);
+    void setItunesArtworkRevision(quint64 generation, const QString &revision);
     // Ask for the whole queue, once, after a section the rows cannot take.
     void requestQueueResync();
     void cancelItunesArtworkRequests();

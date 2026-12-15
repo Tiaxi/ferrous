@@ -82,9 +82,11 @@ fn run_apply_album_art_worker(
     while let Ok(request) = req_rx.recv() {
         // A track moved, deleted or replaced since the search is not the
         // one the user chose artwork for, so nothing is written.
-        let applied =
-            crate::artwork::check_track_unchanged(&request.track_path, request.track_identity)
-                .and_then(|()| apply_artwork_to_track(&request.track_path, &request.artwork_path));
+        let applied = apply_artwork_to_track(
+            &request.track_path,
+            &request.artwork_path,
+            &request.artwork_revision,
+        );
         let event = match applied {
             Ok(outcome) => {
                 let failure_summary = outcome.failure_summary();
