@@ -5516,6 +5516,9 @@ void BridgeClientTest::saveQueueAsPlaylistRoundTripsWithoutChangingTheQueue() {
     bridge.setShuffleEnabled(true);
     bridge.togglePlayNext({2});
     QTRY_VERIFY(bridge.selectedQueueIndex() == 1 && bridge.shuffleEnabled() && bridge.playNextCount() == 1);
+    // Reading the three two-second tracks advances the queue revision.
+    // Wait for their durations before taking the baseline for the save.
+    QTRY_COMPARE(bridge.queueDurationText(), QStringLiteral("0:06"));
     const double undo = bridge.queueUndoId();
     const auto revision = bridge.m_queueRevision;
     bridge.saveQueueAsPlaylist(playlist);
