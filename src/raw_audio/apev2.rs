@@ -9,6 +9,7 @@ use std::path::Path;
 
 use super::is_raw_surround_file;
 use crate::edit_failure::{EditFailure, EditStep};
+use crate::safe_save::{rewrite_if_unchanged, FileRevision};
 
 const APE_PREAMBLE: &[u8; 8] = b"APETAGEX";
 const APE_TAG_HEADER_BYTES: usize = 32;
@@ -531,11 +532,12 @@ impl ApeValue<'_> {
 /// binary items and unknown keys, are kept byte for byte. An edited item
 /// keeps the key spelling and read-only flag of the item it replaces. A tag
 /// whose items do not exactly fill its declared size is not rewritten. The
-/// file is replaced through [`crate::safe_save::rewrite_via_temp_copy`].
+/// file is replaced through [`rewrite_if_unchanged`].
 pub(crate) fn edit_appended_apev2_text_items(
     path: &Path,
     edits: &[(ApeTextField, ApeValue<'_>)],
-) -> Result<(), EditFailure> {
+    original: FileRevision,
+) -> Result<FileRevision, EditFailure> {
     if !is_raw_surround_file(path) {
         return Err(format!(
             "APEv2 write is only supported for AC3/DTS files: {}",
@@ -543,7 +545,7 @@ pub(crate) fn edit_appended_apev2_text_items(
         )
         .into());
     }
-    crate::safe_save::rewrite_via_temp_copy(path, |file| {
+    rewrite_if_unchanged(path, original, |file| {
         apply_apev2_text_edits(file, edits).map_err(|failure| {
             failure.map_message(|err| {
                 format!(
@@ -734,12 +736,19 @@ fn build_ape_block(size_field: u32, item_count: u32, flag_byte: u8) -> [u8; 32] 
 #[cfg(test)]
 mod tests {
     use super::{
-        build_test_apev2_tag, edit_appended_apev2_text_items, parse_ape_number_pair,
-        parse_ape_track_number, parse_ape_year, read_appended_apev2_text_metadata,
-        write_test_apev2_file, ApeTextField, ApeValue,
+        build_test_apev2_tag, parse_ape_number_pair, parse_ape_track_number, parse_ape_year,
+        read_appended_apev2_text_metadata, write_test_apev2_file, ApeTextField, ApeValue,
     };
     use crate::raw_audio::test_path;
     use std::path::Path;
+
+    fn edit_appended_apev2_text_items(
+        path: &Path,
+        edits: &[(ApeTextField, ApeValue<'_>)],
+    ) -> Result<(), super::EditFailure> {
+        super::edit_appended_apev2_text_items(path, edits, super::FileRevision::read(path)?)
+            .map(|_| ())
+    }
 
     #[test]
     fn parse_ape_track_supports_number_pairs() {

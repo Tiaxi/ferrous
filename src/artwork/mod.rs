@@ -351,6 +351,7 @@ fn rewrite_embedded_artwork_for_file(
     #[cfg(test)]
     edit.checkpoint();
     let saved = save_tag(path, file_type, &tag, original)
+        .map(|_| ())
         .map_err(|err| format!("failed to update artwork: {err}"));
     drop(edit);
     saved

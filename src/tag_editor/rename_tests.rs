@@ -322,6 +322,11 @@ fn a_failed_database_update_puts_swapped_files_back() {
         assert!(!result.ok, "{result:?}");
         let error = result.error.as_deref().unwrap_or_default();
         assert!(error.contains("injected failure"), "{error}");
+        let restored = super::tests::load_one(Path::new(&result.path));
+        assert_eq!(
+            result.source_revision.as_ref(),
+            Some(&restored.file_revision)
+        );
         assert!(
             error.ends_with("the file keeps its original name"),
             "{error}"

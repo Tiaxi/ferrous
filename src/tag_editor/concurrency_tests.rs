@@ -17,6 +17,7 @@ use lofty::prelude::Accessor;
 use super::tests::{assert_saved, dir_entries, edited, load_one, save_json, test_dir};
 use super::{parse_rename_request, rename_rows};
 use crate::artwork::{apply_artwork_to_track, normalize_artwork_file};
+use crate::edit_failure::FailureCause;
 use crate::file_edit_lock::test_hooks::{pause_first_edit, Event};
 use crate::library::index_tracks_for_test;
 use crate::tag_write::write_test_mp3_with_id3v23;
@@ -78,6 +79,39 @@ fn apply_artwork_in_background(
 ) -> thread::JoinHandle<crate::artwork::ApplyArtworkOutcome> {
     let (track, artwork) = (track.to_path_buf(), artwork.to_path_buf());
     thread::spawn(move || apply_artwork_to_track(&track, &artwork).expect("apply artwork"))
+}
+
+#[test]
+fn replacing_a_file_after_load_refuses_the_pending_edit() {
+    let dir = test_dir("replacement-after-load");
+    for name in ["song.flac", "song.ac3", "song.dts"] {
+        let track = dir.join(name);
+        let other = dir.join(format!("other-{name}"));
+        let write = |path: &Path, title: &str| {
+            if name.ends_with(".flac") {
+                crate::tag_write::write_test_flac(path, &[("TITLE", title)]);
+            } else {
+                crate::raw_audio::write_test_apev2_file(path, &[("Title", title)], true);
+            }
+        };
+        write(&track, "Old");
+        let mut edits = title_edits(std::slice::from_ref(&track), "New");
+        edits[0]["trackNo"] = "1".into();
+        write(&other, "Two");
+        let replacement = fs::read(&other).expect("replacement");
+        fs::rename(&other, &track).expect("replace");
+
+        let request =
+            parse_rename_request(&serde_json::to_vec(&edits).expect("encode")).expect("rename");
+        let preview = super::preview_rename_rows(&request);
+        assert_eq!(preview.results[0].cause, Some(FailureCause::FileChanged));
+        let saved = save_json(&edits);
+        assert!(saved.successful_paths.is_empty(), "{:?}", saved.results);
+        assert!(!saved.results[0].ok);
+        assert_eq!(saved.results[0].cause, Some(FailureCause::FileChanged));
+        assert_eq!(fs::read(&track).expect("preserved"), replacement);
+    }
+    fs::remove_dir_all(dir).expect("cleanup");
 }
 
 #[test]
@@ -156,8 +190,14 @@ fn a_tag_save_waits_for_artwork_apply_and_keeps_its_cover() {
         Event::Waiting,
         "the tag save read the file during artwork apply"
     );
+    let path = track.clone();
+    let reload = thread::spawn(move || title_edits(&[path], "New"));
+    assert_eq!(
+        observer.next_event(),
+        Event::Waiting,
+        "load read the old tags"
+    );
     observer.resume();
-    assert_eq!(observer.next_event(), Event::Checkpoint);
 
     let outcome = apply.join().expect("apply");
     assert!(
@@ -165,7 +205,13 @@ fn a_tag_save_waits_for_artwork_apply_and_keeps_its_cover() {
         "{:?}",
         outcome.failed_tracks
     );
-    assert_saved(&save.join().expect("save"));
+    let saved = save.join().expect("save");
+    assert_eq!(saved.results[0].cause, Some(FailureCause::FileChanged));
+    assert_eq!(
+        title_and_cover(&track),
+        ("Old".to_string(), Some(cover.clone()))
+    );
+    assert_saved(&save_json(&reload.join().expect("reload")));
     assert_eq!(title_and_cover(&track), ("New".to_string(), Some(cover)));
     fs::remove_dir_all(dir).expect("remove test dir");
 }
@@ -175,13 +221,15 @@ fn album_artwork_and_a_batch_save_hold_one_file_at_a_time() {
     let dir = test_dir("album-and-batch");
     let tracks = album_tracks(&dir, &["a.mp3", "b.mp3"]);
     let (artwork, cover) = artwork(&dir);
-    let edits = title_edits(&tracks, "New");
+    let mut edits = title_edits(&tracks, "New");
     let observer = pause_first_edit(&tracks[1]);
 
     // Artwork apply writes a.mp3, then pauses in b.mp3. The batch saves
     // a.mp3, which artwork apply no longer holds, and waits for b.mp3.
     let apply = apply_artwork_in_background(&tracks[0], &artwork);
     assert_eq!(observer.next_event(), Event::Checkpoint);
+    // Reload just the first file. The second still has its old revision.
+    edits[0] = title_edits(&tracks[..1], "New").remove(0);
     let save = thread::spawn(move || save_json(&edits));
     assert_eq!(observer.next_event(), Event::Waiting);
     observer.resume();
@@ -192,7 +240,10 @@ fn album_artwork_and_a_batch_save_hold_one_file_at_a_time() {
         "{:?}",
         outcome.failed_tracks
     );
-    assert_saved(&save.join().expect("save"));
+    let saved = save.join().expect("save");
+    assert!(saved.results[0].ok);
+    assert_eq!(saved.results[1].cause, Some(FailureCause::FileChanged));
+    assert_saved(&save_json(&title_edits(&tracks[1..], "New")));
     for track in &tracks {
         assert_eq!(
             title_and_cover(track),

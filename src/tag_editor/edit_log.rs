@@ -146,6 +146,7 @@ mod tests {
 
     fn saved(path: &str, ok: bool) -> SaveResultRow {
         SaveResultRow {
+            file_revision: None,
             path: path.to_string(),
             ok,
             error: (!ok).then(|| "the file is read-only".to_string()),

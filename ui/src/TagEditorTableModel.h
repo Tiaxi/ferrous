@@ -11,6 +11,7 @@
 
 struct TagEditorRowState {
     QString path;
+    QString fileRevision;
     QString fileName;
     QString directory;
     QString formatKind;
@@ -106,11 +107,13 @@ public:
     // Request names of the fields that differ from their loaded values.
     static QStringList changedFields(const TagEditorRowState &row);
     void clearErrors();
-    void applySaveResults(const QHash<QString, QString> &errorsByPath, const QSet<QString> &successPaths);
+    void applySaveResults(const QHash<QString, QString> &errorsByPath,
+                          const QHash<QString, QString> &savedRevisions);
     // Moves renamed rows to their new paths and marks the rows that failed,
     // in place, so the view keeps its rows and position.
     void applyRenameResults(const QHash<QString, QString> &newPathsByPath,
-                            const QHash<QString, QString> &errorsByPath);
+                            const QHash<QString, QString> &errorsByPath,
+                            const QHash<QString, QString> &revisions = {});
 
 signals:
     void rowsChanged();
