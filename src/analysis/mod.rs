@@ -227,6 +227,7 @@ pub enum AnalysisCommand {
         track_token: u64,
         update: WaveformUpdate,
     },
+    WaveformWorkerStopped,
     /// Prepare staged spectrogram data for a likely gapless successor.
     /// Sent from about-to-finish (~2 s before track end, same-format only).
     /// The analysis runtime checks format compatibility and spawns an
@@ -486,6 +487,12 @@ struct WaveformDecodeJob {
     decode: bool,
 }
 
+enum WaveformWorkerState {
+    Idle,
+    Decoding(u64),
+    Lost,
+}
+
 // The bools in this struct are independent flags with distinct semantics;
 // collapsing them into enums or a bitset would reduce clarity without benefit.
 #[allow(clippy::struct_excessive_bools)]
@@ -493,6 +500,7 @@ struct AnalysisRuntimeState {
     snapshot: AnalysisSnapshot,
     pending_channels: Vec<AnalysisSpectrogramChannel>,
     waveform_dirty: bool,
+    waveform_worker: WaveformWorkerState,
     last_emit: std::time::Instant,
     fft_size: usize,
     /// Whether sessions send only the bins up to the frequency cap.
@@ -842,6 +850,7 @@ impl AnalysisRuntimeState {
             },
             pending_channels: Vec::new(),
             waveform_dirty: false,
+            waveform_worker: WaveformWorkerState::Idle,
             last_emit: std::time::Instant::now(),
             fft_size: 8192,
             frequency_cap: false,
@@ -1105,6 +1114,7 @@ impl AnalysisRuntimeState {
                 track_token,
                 update,
             } => self.handle_waveform_progress(track_token, update, ctx.event_tx),
+            AnalysisCommand::WaveformWorkerStopped => self.waveform_worker_stopped(ctx.event_tx),
             AnalysisCommand::PrepareGaplessContinuation { path } => {
                 self.handle_prepare_gapless_continuation(path, ctx);
             }
@@ -1827,27 +1837,69 @@ impl AnalysisRuntimeState {
                 self.restart_changed_format(false, ctx);
             }
         }
+        let decode = peaks.is_none();
         if let Some(peaks) = peaks {
             self.snapshot.waveform_peaks = peaks;
             self.snapshot.waveform_coverage_seconds = 0.0;
             self.snapshot.waveform_complete = true;
             self.waveform_dirty = true;
             self.emit_snapshot(ctx.event_tx, true);
-            // The decode worker drops what it built for the last track.
-            let _ = ctx.waveform_job_tx.send(WaveformDecodeJob {
-                audio_track: self.audio_track,
-                track_token,
-                path,
-                decode: false,
-            });
+        }
+        // Even a saved overview lets the worker drop the previous track's detail.
+        self.submit_waveform(track_token, path, decode, ctx);
+    }
+
+    fn submit_waveform(
+        &mut self,
+        track_token: u64,
+        path: PathBuf,
+        decode: bool,
+        ctx: &AnalysisContext<'_>,
+    ) {
+        if matches!(self.waveform_worker, WaveformWorkerState::Lost) {
+            if decode {
+                self.publish_empty_overview(ctx.event_tx);
+            }
             return;
         }
-        let _ = ctx.waveform_job_tx.send(WaveformDecodeJob {
+        self.waveform_worker = if decode {
+            WaveformWorkerState::Decoding(track_token)
+        } else {
+            WaveformWorkerState::Idle
+        };
+        let job = WaveformDecodeJob {
             audio_track: self.audio_track,
             track_token,
             path,
-            decode: true,
-        });
+            decode,
+        };
+        if ctx.waveform_job_tx.send(job).is_err() {
+            self.waveform_worker_stopped(ctx.event_tx);
+        }
+    }
+
+    fn waveform_worker_stopped(&mut self, event_tx: &dyn AnalysisEventOutput) {
+        use WaveformWorkerState::{Decoding, Lost};
+
+        let previous = std::mem::replace(&mut self.waveform_worker, Lost);
+        if matches!(previous, Lost) {
+            return;
+        }
+        let message = "New waveforms are unavailable because the waveform worker stopped. \
+                       Restart Ferrous to use them again.";
+        if event_tx
+            .send(AnalysisEvent::WorkerFailed(message.to_string()))
+            .is_err()
+        {
+            eprintln!("[ferrous] [analysis] error: {message}");
+        }
+        // A preview already lets the plot show the audio decoded so far,
+        // just as for a truncated decode. Only an empty plot still waits.
+        if matches!(previous, Decoding(token) if token == self.active_track_token)
+            && self.snapshot.waveform_peaks.is_empty()
+        {
+            self.publish_empty_overview(event_tx);
+        }
     }
 
     /// The file helper has stopped: tracks play on without saved
@@ -1874,12 +1926,7 @@ impl AnalysisRuntimeState {
             self.active_track_path.clone(),
         ) {
             if track_token == self.active_track_token {
-                let _ = ctx.waveform_job_tx.send(WaveformDecodeJob {
-                    audio_track: self.audio_track,
-                    track_token,
-                    path,
-                    decode: true,
-                });
+                self.submit_waveform(track_token, path, true, ctx);
             }
         }
     }
@@ -2677,8 +2724,12 @@ impl AnalysisRuntimeState {
         if track_token != self.active_track_token {
             return;
         }
+        if done {
+            self.waveform_worker = WaveformWorkerState::Idle;
+        }
         if peaks.is_empty() {
             if done {
+                log_empty_overview(self.active_track_path.as_deref());
                 self.publish_empty_overview(event_tx);
             }
             return;
@@ -2716,7 +2767,6 @@ impl AnalysisRuntimeState {
     /// the plot waits for it no more (#776). It is not saved, and the next
     /// play decodes the file again.
     fn publish_empty_overview(&mut self, event_tx: &dyn AnalysisEventOutput) {
-        log_empty_overview(self.active_track_path.as_deref());
         self.snapshot.waveform_peaks.clear();
         self.snapshot.waveform_coverage_seconds = 0.0;
         self.snapshot.waveform_complete = true;
@@ -2774,12 +2824,23 @@ impl AnalysisRuntimeState {
     }
 }
 
+/// Report exit (including a failed spawn or unwind) behind all progress on
+/// the same channel, so a last update cannot arrive after the failure.
+struct WaveformUpdates(Sender<AnalysisCommand>);
+
+impl Drop for WaveformUpdates {
+    fn drop(&mut self) {
+        let _ = self.0.send(AnalysisCommand::WaveformWorkerStopped);
+    }
+}
+
 fn spawn_waveform_decode_worker(
     waveform_job_rx: Receiver<WaveformDecodeJob>,
     waveform_tx: Sender<AnalysisCommand>,
     waveform_decode_active_token: Arc<AtomicU64>,
     closed: Arc<AtomicBool>,
 ) -> Option<JoinableThread> {
+    let updates = WaveformUpdates(waveform_tx);
     crate::worker_thread::spawn_worker("ferrous-waveform-decode", move || {
         crate::worker_thread::lower_current_thread_priority();
         while let Ok(mut job) = waveform_job_rx.recv() {
@@ -2803,7 +2864,7 @@ fn spawn_waveform_decode_worker(
                 job.audio_track,
                 &superseded,
                 |update| {
-                    let _ = waveform_tx.send(AnalysisCommand::WaveformProgress {
+                    let _ = updates.0.send(AnalysisCommand::WaveformProgress {
                         track_token,
                         update,
                     });
@@ -8986,6 +9047,7 @@ mod tests {
         let ctx = channels.ctx();
         let mut state = AnalysisRuntimeState::new();
         state.handle_track_change(path.to_path_buf(), true, false, 4, &ctx);
+        state.handle_track_loaded(4, None, None, None, &ctx);
         state.track_io_requests.try_iter().for_each(drop);
         channels.event_rx.try_iter().for_each(drop);
 
@@ -9014,6 +9076,11 @@ mod tests {
         assert!(!snapshot.waveform_complete);
         assert_eq!(snapshot.waveform_peaks.len(), MIN_PREVIEW_PEAKS);
         assert!((snapshot.waveform_coverage_seconds - 0.5).abs() < f32::EPSILON);
+
+        // An exit after a preview neither erases it nor stretches it over the track.
+        state.waveform_worker_stopped(ctx.event_tx);
+        assert_eq!(state.snapshot.waveform_peaks, snapshot.waveform_peaks);
+        assert!(!state.snapshot.waveform_complete);
     }
 
     #[test]
@@ -9124,6 +9191,74 @@ mod tests {
             "{commands:?}"
         );
         assert_eq!(state.spectrogram_position_offset, 0.0);
+    }
+
+    #[test]
+    fn lost_waveform_worker_finishes_uncached_loads_once_and_keeps_saved_peaks() {
+        let channels = TestChannels::new();
+        let (jobs, receiver) = unbounded();
+        drop(receiver);
+        let ctx = AnalysisContext {
+            waveform_job_tx: &jobs,
+            ..channels.ctx()
+        };
+        let mut state = AnalysisRuntimeState::new();
+        let path = PathBuf::from("/music/a.flac");
+        for token in [4, 5] {
+            state.handle_track_change(path.clone(), true, false, token, &ctx);
+            state.handle_track_loaded(token, None, None, None, &ctx);
+        }
+        state.handle_track_change(path, true, false, 6, &ctx);
+        state.handle_track_loaded(6, None, None, Some(vec![0.5; 8]), &ctx);
+
+        let mut failures = 0;
+        let mut overviews = Vec::new();
+        for event in channels.event_rx.try_iter() {
+            match event {
+                AnalysisEvent::WorkerFailed(_) => failures += 1,
+                AnalysisEvent::Snapshot(s) if s.waveform_complete => {
+                    overviews.push((s.track_token, s.waveform_peaks));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(failures, 1, "completed overviews: {overviews:?}");
+        assert_eq!(overviews, [(4, vec![]), (5, vec![]), (6, vec![0.5; 8])]);
+    }
+
+    #[test]
+    fn lost_waveform_worker_ends_only_the_decode_still_pending() {
+        let channels = TestChannels::new();
+        let ctx = channels.ctx();
+        let path = PathBuf::from("/music/a.flac");
+        for next_track in [false, true] {
+            let mut state = AnalysisRuntimeState::new();
+            state.handle_track_change(path.clone(), true, false, 4, &ctx);
+            state.handle_track_loaded(4, None, None, None, &ctx);
+            assert!(channels.waveform_job_rx.try_recv().unwrap().decode);
+            // The worker has taken the job and exits before sending any peaks.
+            let (tx, rx) = unbounded();
+            drop(WaveformUpdates(tx));
+            if next_track {
+                // A replay starts before the analysis thread learns of the exit.
+                state.handle_track_change(path.clone(), true, false, 5, &ctx);
+            }
+            channels.event_rx.try_iter().for_each(drop);
+            state.handle_command(rx.try_recv().unwrap(), &ctx);
+            let events: Vec<_> = channels.event_rx.try_iter().collect();
+            if next_track {
+                assert!(matches!(
+                    events.as_slice(),
+                    [AnalysisEvent::WorkerFailed(_)]
+                ));
+                state.handle_track_loaded(5, None, None, Some(vec![0.7; 8]), &ctx);
+                assert_eq!(state.snapshot.waveform_peaks, vec![0.7; 8]);
+            } else {
+                assert!(matches!(events.as_slice(), [
+                    AnalysisEvent::WorkerFailed(_), AnalysisEvent::Snapshot(s)
+                ] if s.track_token == 4 && s.waveform_complete && s.waveform_peaks.is_empty()));
+            }
+        }
     }
 
     #[test]
