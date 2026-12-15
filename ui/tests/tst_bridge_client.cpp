@@ -278,6 +278,8 @@ private slots:
     void spectrogramColumnsOfAClearedTrackAreDropped();
     void tagJobsKeepUiResponsiveAndDiscardClosedLoads();
     void tagEditorAsyncFileRoundTrip();
+    void tagEditorLoadsAlbumDiscs_data();
+    void tagEditorLoadsAlbumDiscs();
     void tagEditorKeepsConflictsAndSavesTheOtherFileAgain();
     void tagEditorRenamesThroughTheBridgeGate();
     void tagEditorRenameReachesTheBridgeQueue();
@@ -1131,6 +1133,50 @@ void BridgeClientTest::tagJobsKeepUiResponsiveAndDiscardClosedLoads() {
 static bool writeTrack(const QString &path, const QByteArray &bytes) {
     QSaveFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+}
+
+void BridgeClientTest::tagEditorLoadsAlbumDiscs_data() {
+    QTest::addColumn<bool>("mixed");
+    QTest::newRow("disc-only") << false;
+    QTest::newRow("mixed") << true;
+}
+
+void BridgeClientTest::tagEditorLoadsAlbumDiscs() {
+    QFETCH(bool, mixed);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString root = QFileInfo(dir.path()).canonicalFilePath();
+    const QString album = root + QStringLiteral("/Artist/Album/");
+    QStringList main{album + QStringLiteral("CD 1/01.flac"), album + QStringLiteral("CD 2/01.flac")};
+    if (mixed) {
+        main.append(album + QStringLiteral("Intro.flac"));
+        main.append(album + QStringLiteral("CD 2/Extra/03.flac"));
+    }
+    const QString bonus = album + QStringLiteral("Bonus/01.flac");
+    for (const QString &path : main + QStringList{bonus}) {
+        QVERIFY(QDir().mkpath(QFileInfo(path).path()));
+        QVERIFY(writeTrack(path, flacWithComments({QStringLiteral("TITLE=Song")})));
+    }
+    BridgeClient bridge;
+    bridge.addLibraryRoot(root, {});
+    QTRY_COMPARE(bridge.libraryTrackCount(), main.size() + 1);
+    TagEditorController editor(&bridge);
+    for (const bool section : {false, true}) {
+        const QString type = section ? QStringLiteral("section") : QStringLiteral("album");
+        const QString key = section ? QStringLiteral("section|%1|Artist|Album|Bonus").arg(root)
+                                    : QStringLiteral("album|%1|Artist|Album").arg(root);
+        QStringList expected = section ? QStringList{bonus} : main;
+        const QVariantMap selection{{QStringLiteral("rowType"), type}, {QStringLiteral("key"), key}};
+        QVERIFY(editor.openSelection({selection}));
+        QTRY_VERIFY(!editor.loading());
+        QVERIFY2(editor.isOpen(), qPrintable(editor.statusDetails()));
+        QCOMPARE(editor.m_tableModel.rowCount(), expected.size());
+        QStringList loaded = editor.loadedPaths();
+        loaded.sort();
+        expected.sort();
+        QCOMPARE(loaded, expected);
+        editor.close();
+    }
 }
 
 void BridgeClientTest::tagEditorKeepsConflictsAndSavesTheOtherFileAgain() {

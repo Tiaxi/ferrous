@@ -14,10 +14,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::edit_failure::{EditFailure, EditStep, FailureCause};
 use crate::file_edit_lock;
-use crate::frontend_bridge::library_tree::{album_row_key, section_row_key};
+use crate::frontend_bridge::library_tree::tag_selection_paths;
 use crate::library::{
     read_library_snapshot_from_db, rename_indexed_metadata_paths, FailedRename,
-    FileAfterFailedRename, LibraryRoot, LibrarySnapshot, TrackRefresh,
+    FileAfterFailedRename, LibrarySnapshot, TrackRefresh,
 };
 use crate::panic_guard;
 use crate::raw_audio::{
@@ -294,13 +294,6 @@ pub(crate) struct RenameResponse {
     pub(crate) error: Option<String>,
 }
 
-#[derive(Debug, Clone)]
-struct LibraryPathContext {
-    album_key: Option<String>,
-    section_key: Option<String>,
-    is_main_level_album_track: bool,
-}
-
 fn file_name_for_path(path: &Path) -> String {
     path.file_name()
         .map(|value| value.to_string_lossy().into_owned())
@@ -481,69 +474,6 @@ fn load_raw_row(path: &Path) -> Result<TagEditorRow, String> {
     Ok(row)
 }
 
-fn pick_root_for_path<'a>(roots: &'a [LibraryRoot], path: &Path) -> Option<&'a LibraryRoot> {
-    roots
-        .iter()
-        .filter(|root| path.starts_with(&root.path))
-        .max_by_key(|root| root.path.components().count())
-}
-
-fn derive_library_path_context(
-    path: &Path,
-    roots: &[LibraryRoot],
-    fallback_artist: &str,
-) -> Option<LibraryPathContext> {
-    let root = pick_root_for_path(roots, path)?;
-    let rel = path.strip_prefix(&root.path).ok()?;
-    let components = rel
-        .components()
-        .filter_map(|component| {
-            let std::path::Component::Normal(name) = component else {
-                return None;
-            };
-            Some(path_key(Path::new(name)).into_owned())
-        })
-        .collect::<Vec<_>>();
-
-    if components.is_empty() {
-        return None;
-    }
-
-    let artist_name = if components.len() >= 2 {
-        components[0].clone()
-    } else if fallback_artist.trim().is_empty() {
-        "Unknown Artist".to_string()
-    } else {
-        fallback_artist.trim().to_string()
-    };
-    if components.len() <= 2 {
-        return Some(LibraryPathContext {
-            album_key: None,
-            section_key: None,
-            is_main_level_album_track: false,
-        });
-    }
-
-    let root_key = path_key(&root.path);
-    let album_folder = components[1].clone();
-    let section_key = if components.len() >= 4 {
-        Some(section_row_key(
-            &root_key,
-            &artist_name,
-            &album_folder,
-            &components[2],
-        ))
-    } else {
-        None
-    };
-
-    Some(LibraryPathContext {
-        album_key: Some(album_row_key(&root_key, &artist_name, &album_folder)),
-        section_key,
-        is_main_level_album_track: components.len() == 3,
-    })
-}
-
 fn resolve_library_selection_paths(
     library: &LibrarySnapshot,
     selection: &SelectionEntry,
@@ -557,40 +487,11 @@ fn resolve_library_selection_paths(
             .map(|key| native_path(key).into_owned())
             .into_iter()
             .collect(),
-        "section" => {
-            let key = selection.key.as_deref().unwrap_or_default();
-            if key.is_empty() {
-                return Vec::new();
-            }
-            library
-                .tracks
-                .iter()
-                .filter(|track| {
-                    derive_library_path_context(&track.path, &library.roots, &track.artist)
-                        .as_ref()
-                        .and_then(|ctx| ctx.section_key.as_deref())
-                        .is_some_and(|section_key| section_key == key)
-                })
-                .map(|track| track.path.clone())
-                .collect()
-        }
-        "album" => {
-            let key = selection.key.as_deref().unwrap_or_default();
-            if key.is_empty() {
-                return Vec::new();
-            }
-            library
-                .tracks
-                .iter()
-                .filter(|track| {
-                    derive_library_path_context(&track.path, &library.roots, &track.artist)
-                        .is_some_and(|ctx| {
-                            ctx.album_key.as_deref() == Some(key) && ctx.is_main_level_album_track
-                        })
-                })
-                .map(|track| track.path.clone())
-                .collect()
-        }
+        "album" | "section" => selection
+            .key
+            .as_deref()
+            .filter(|key| !key.is_empty())
+            .map_or_else(Vec::new, |key| tag_selection_paths(library, row_type, key)),
         _ => selection
             .path
             .as_deref()
@@ -1407,8 +1308,11 @@ mod tests {
     };
 
     #[test]
-    fn album_and_section_keys_with_a_separator_select_their_tracks() {
-        let root = PathBuf::from("/music|archive");
+    fn album_keys_include_discs_and_keep_bonus_sections_separate() {
+        use crate::frontend_bridge::library_tree::{album_row_key, section_row_key};
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = PathBuf::from(std::ffi::OsStr::from_bytes(b"/music|archive\xff"));
         let track = |path: &str| crate::library::LibraryTrack {
             path: root.join(path),
             root_path: root.clone(),
@@ -1421,8 +1325,14 @@ mod tests {
             }],
             tracks: crate::library::shared_tracks(vec![
                 track("A|B/C/01.flac"),
-                track("A/B|C/01.flac"),
+                track("A|B/C/CD 1/01.flac"),
+                track("A|B/C/CD 2/01.flac"),
+                track("A|B/C/CD 2/Extra/03.flac"),
                 track("A|B/C/Bonus/02.flac"),
+                track("A|B/C/Bonus/Live/03.flac"),
+                track("A/B|C/Disc-01/01.flac"),
+                track("A/B|C/Disc-02/01.flac"),
+                track("A/B|C/Bonus/02.flac"),
             ]),
             ..LibrarySnapshot::default()
         };
@@ -1434,20 +1344,38 @@ mod tests {
             name: None,
             track_path: None,
         };
-        let root_key = root.to_string_lossy();
+        let root_key = path_key(&root);
         assert_eq!(
             resolve_library_selection_paths(
                 &library,
                 &selection("album", album_row_key(&root_key, "A|B", "C"))
             ),
-            [root.join("A|B/C/01.flac")]
+            [
+                root.join("A|B/C/01.flac"),
+                root.join("A|B/C/CD 1/01.flac"),
+                root.join("A|B/C/CD 2/01.flac"),
+                root.join("A|B/C/CD 2/Extra/03.flac"),
+            ]
+        );
+        assert_eq!(
+            resolve_library_selection_paths(
+                &library,
+                &selection("album", album_row_key(&root_key, "A", "B|C"))
+            ),
+            [
+                root.join("A/B|C/Disc-01/01.flac"),
+                root.join("A/B|C/Disc-02/01.flac")
+            ]
         );
         assert_eq!(
             resolve_library_selection_paths(
                 &library,
                 &selection("section", section_row_key(&root_key, "A|B", "C", "Bonus"))
             ),
-            [root.join("A|B/C/Bonus/02.flac")]
+            [
+                root.join("A|B/C/Bonus/02.flac"),
+                root.join("A|B/C/Bonus/Live/03.flac")
+            ]
         );
     }
 
