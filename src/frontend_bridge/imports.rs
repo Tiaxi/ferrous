@@ -614,6 +614,17 @@ impl ImportWorker {
             return Vec::new();
         };
         self.conditional_replacements.remove(&result.id);
+        // A missing selection has no queue edit to order. Report it even
+        // when an earlier import is still waiting for the filesystem.
+        if !result.replaces
+            && matches!(&result.output, ImportOutput::Ready(change) if change.command.is_none())
+        {
+            self.pending.remove(index);
+            let mut ready = self.take_ready();
+            ready.push(result.into_change());
+            self.forget_renames_if_idle();
+            return ready;
+        }
         let replaces = result.replaces;
         let id = result.id;
         self.pending[index].change = Some(result.into_change());
@@ -1081,7 +1092,7 @@ mod tests {
 
     #[test]
     fn renames_reach_changes_waiting_behind_an_import() {
-        let (mut worker, _jobs) = manual_worker();
+        let (mut worker, jobs) = manual_worker();
         worker
             .submit(QueueRequest::Import {
                 paths: vec![p("/slow.m3u")],
@@ -1094,17 +1105,40 @@ mod tests {
                 p("/album/other.flac"),
             ])))
             .expect("queued");
-        rename_on_disk(&worker, &[("/album/old.flac", "/album/new.flac")]);
+        // A collected selection can also arrive before a rename finishes.
+        // Its change waits behind the same import and follows the same map.
+        submit_import(&mut worker, &["/album/old.flac", "/album/other.flac"]);
+        let _slow = jobs.try_recv().unwrap();
+        let indexed = jobs.try_recv().unwrap();
+        let gate = worker.gate();
+        let rename = gate.begin_rename();
+        gate.send_indexed(indexed, &|| false);
+        assert!(deliver(&mut worker).is_empty());
+        assert!(worker.pending.back().unwrap().change.is_some());
+        rename.finish(
+            renames(&[("/album/old.flac", "/album/new.flac")]),
+            RenamedDetails::default(),
+        );
         assert!(deliver(&mut worker).is_empty(), "waits for the slow import");
-        let waiting = worker
-            .pending
-            .back()
-            .and_then(|pending| pending.change.clone());
-        assert!(matches!(
-            waiting.and_then(|change| change.command),
-            Some(BridgeQueueCommand::Append(tracks))
-                if tracks == vec![p("/album/new.flac"), p("/album/other.flac")]
-        ));
+        for pending in worker.pending.iter().skip(1) {
+            assert!(matches!(
+                pending.change.as_ref().and_then(|change| change.command.as_ref()),
+                Some(BridgeQueueCommand::Append(tracks))
+                    if tracks == &[p("/album/new.flac"), p("/album/other.flac")]
+            ));
+        }
+    }
+
+    #[test]
+    fn cancelling_while_following_a_rename_drops_the_indexed_result() {
+        let (mut worker, jobs) = manual_worker();
+        submit_import(&mut worker, &["/old.flac"]);
+        let job = jobs.try_recv().unwrap();
+        rename_on_disk(&worker, &[("/old.flac", "/new.flac")]);
+        assert!(deliver(&mut worker).is_empty());
+        let started = std::cell::Cell::new(false);
+        worker.gate.send_indexed(job, &|| started.replace(true));
+        assert!(worker.results.is_empty());
     }
 
     #[test]

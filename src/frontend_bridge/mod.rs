@@ -6390,24 +6390,40 @@ mod tests {
     #[test]
     fn an_empty_library_replacement_preserves_earlier_and_later_appends() {
         let _guard = test_guard();
-        let (mut runtime, engine, events, mut album) = queue_order_runtime();
-        runtime.handle_command(append_album(), &events);
-        runtime.handle_command(
-            BridgeCommand::Library(BridgeLibraryCommand::ReplaceArtistByKey {
-                artist: "Missing".into(),
-            }),
-            &events,
-        );
+        let (mut runtime, engine, _, _) = queue_order_runtime();
+        let (events, errors) = unbounded();
+        let (dir, first) = import_fixture("empty-replacement");
         let last = p("/library/last.flac");
-        runtime.handle_command(
-            BridgeCommand::Queue(BridgeQueueCommand::Append(vec![last.clone()])),
-            &events,
+        runtime.imports.gate().rename(|| {
+            runtime.handle_command(
+                BridgeCommand::Library(BridgeLibraryCommand::AddTrack(first.clone())),
+                &events,
+            );
+            runtime.handle_command(
+                BridgeCommand::Library(BridgeLibraryCommand::ReplaceArtistByKey {
+                    artist: "Missing".into(),
+                }),
+                &events,
+            );
+            runtime.handle_command(
+                BridgeCommand::Queue(BridgeQueueCommand::Append(vec![last.clone()])),
+                &events,
+            );
+            // The import waits for the rename. Its queue position matters,
+            // but the stale selection can be reported immediately.
+            apply_next_import_result(&mut runtime, &events);
+            assert_eq!(error_messages(&errors), [commands::GONE_SELECTION_MESSAGE]);
+            assert!(runtime.state.queue.is_empty());
+            ((), PathRenames::default())
+        });
+        apply_next_import_result(&mut runtime, &events);
+        assert_eq!(
+            queued_tracks(&engine),
+            [vec![first.clone()], vec![last.clone()]]
         );
-        apply_next_import_result(&mut runtime, &events);
-        apply_next_import_result(&mut runtime, &events);
-        assert_eq!(queued_tracks(&engine), [album.clone(), vec![last.clone()]]);
-        album.push(last);
-        assert_eq!(runtime.state.queue, album);
+        assert_eq!(runtime.state.queue, [first, last]);
+        assert!(error_messages(&errors).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

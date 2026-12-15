@@ -1096,7 +1096,7 @@ pub(super) fn collect_album_paths_until(
 }
 
 /// The matched tracks of one album of the tree; see
-/// [`collect_album_paths_for_queue`].
+/// [`collect_album_paths_until`].
 struct AlbumMatch<'a> {
     root_key: &'a str,
     artist_name: Cow<'a, str>,
