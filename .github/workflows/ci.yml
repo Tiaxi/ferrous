@@ -402,15 +402,6 @@ jobs:
           path: ~/.cache/sccache
           key: v0-sccache-ui-fedora-44-Debug-${{ github.run_id }}-${{ github.run_attempt }}
 
-      - name: Isolate test user directories
-        run: |
-          mkdir -p "$RUNNER_TEMP/xdg/config" "$RUNNER_TEMP/xdg/data" "$RUNNER_TEMP/xdg/cache"
-          {
-            echo "XDG_CONFIG_HOME=$RUNNER_TEMP/xdg/config"
-            echo "XDG_DATA_HOME=$RUNNER_TEMP/xdg/data"
-            echo "XDG_CACHE_HOME=$RUNNER_TEMP/xdg/cache"
-          } >> "$GITHUB_ENV"
-
       # The part's tests, by the latest times of each, which also order
       # the part's run: the longest first, so that it does not end waiting
       # on one. Part 2 also runs the native platform's tests after CTest.
@@ -424,6 +415,22 @@ jobs:
             "${{ matrix.part }}" 2 ui-test-reports/tests.txt \
             ui/build/Testing/Temporary/CTestCostData.txt 2=ci_native_ui_tests
 
+      # Root can write through the read-only modes in the tag editor tests.
+      - &ui-test-user
+        name: Create an unprivileged UI test user
+        run: |
+          useradd --create-home tester
+          mkdir -p "$RUNNER_TEMP/xdg/config" "$RUNNER_TEMP/xdg/data" "$RUNNER_TEMP/xdg/cache"
+          chown -R tester: ui/build "$RUNNER_TEMP/xdg"
+          if [[ -d ui-test-reports ]]; then
+            chown -R tester: ui-test-reports
+          fi
+          {
+            echo "XDG_CONFIG_HOME=$RUNNER_TEMP/xdg/config"
+            echo "XDG_DATA_HOME=$RUNNER_TEMP/xdg/data"
+            echo "XDG_CACHE_HOME=$RUNNER_TEMP/xdg/cache"
+          } >> "$GITHUB_ENV"
+
       # As many at a time as the runner has CPUs; each test program has
       # directories of its own. scripts/run-tests.sh takes half the CPUs, to
       # leave room for other work on a desktop; a runner has none. Each test
@@ -432,6 +439,7 @@ jobs:
       - name: Run UI tests
         run: >-
           FERROUS_TEST_JUNIT_DIR="$GITHUB_WORKSPACE/ui-test-reports/qtest"
+          setpriv --reuid=tester --regid=tester --init-groups env HOME=/home/tester
           ctest --test-dir ui/build --output-on-failure --parallel "$(nproc)" --no-tests=error
           --tests-from-file "$GITHUB_WORKSPACE/ui-test-reports/tests.txt"
           --output-junit "$GITHUB_WORKSPACE/ui-test-reports/ctest.xml"
@@ -517,6 +525,11 @@ jobs:
       - name: Check the test time budget
         if: ${{ hashFiles('ui-test-reports/*/qtest/*.xml') != '' }}
         run: ./scripts/check-test-time-budget.sh --warn ui/tests/time-budget.txt ui-test-reports/*/qtest/*.xml
+
+      # CTest can pass even when QTest skips every permission check. Run
+      # this even without reports, so missing rows fail the job too.
+      - name: Check that the tag editor permission tests ran
+        run: python3 scripts/check-permission-tests.py ui-test-reports
 
   # The release's build type, RelWithDebInfo without the profiling
   # instrumentation, so that its compiler and CMake warnings fail the run as
@@ -616,18 +629,12 @@ jobs:
           path: ~/.cache/sccache
           key: v0-sccache-ui-fedora-44-RelWithDebInfo-${{ github.run_id }}-${{ github.run_attempt }}
 
-      - name: Isolate test user directories
-        run: |
-          mkdir -p "$RUNNER_TEMP/xdg/config" "$RUNNER_TEMP/xdg/data" "$RUNNER_TEMP/xdg/cache"
-          {
-            echo "XDG_CONFIG_HOME=$RUNNER_TEMP/xdg/config"
-            echo "XDG_DATA_HOME=$RUNNER_TEMP/xdg/data"
-            echo "XDG_CACHE_HOME=$RUNNER_TEMP/xdg/cache"
-          } >> "$GITHUB_ENV"
+      - *ui-test-user
 
       # By name, with their shards if they get any; fails if none matches.
       - name: Run the tests that the profiling instrumentation changes
         run: >-
+          setpriv --reuid=tester --regid=tester --init-groups env HOME=/home/tester
           ctest --test-dir ui/build --output-on-failure --parallel "$(nproc)" --no-tests=error
           -R '^ferrous_(bridge_client_tests|qml_smoke_spectrogram)'
 

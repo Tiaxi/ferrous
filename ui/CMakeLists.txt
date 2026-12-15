@@ -595,9 +595,11 @@ if(BUILD_TESTING)
         COMMAND "${FERROUS_BASH}" "${FERROUS_ROOT_DIR}/scripts/check-release-version.sh"
             "v${FERROUS_APP_VERSION}"
     )
-    add_test(NAME ferrous_script_release-notes
-        COMMAND "${FERROUS_PYTHON}" "${FERROUS_ROOT_DIR}/scripts/tests/release-notes-test.py"
-    )
+    foreach(_script_test IN ITEMS check-permission-tests release-notes)
+        add_test(NAME ferrous_script_${_script_test}
+            COMMAND "${FERROUS_PYTHON}" "${FERROUS_ROOT_DIR}/scripts/tests/${_script_test}-test.py"
+        )
+    endforeach()
     # Configuring and the scripts read the same [package] version.
     add_test(NAME ferrous_cargo_package_version
         COMMAND "${CMAKE_COMMAND}"

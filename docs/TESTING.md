@@ -211,8 +211,11 @@ CI’s UI jobs and the RPM require the playback test decoders.
 **Test distribution.** [The splitter](../scripts/ci-ui-test-parts.sh) uses past
 CTest durations to balance the Debug jobs. Within a sharded suite,
 [TestShard.h](../ui/tests/TestShard.h) distributes test functions and data rows.
-`<name>_shards_run_every_test` checks coverage. The time-budget job reads the
-QTest reports and saves timings for later runs.
+`<name>_shards_run_every_test` checks coverage. Both UI builds run CTest as an
+unprivileged user so read-only files and folders exercise permission errors.
+The time-budget job saves timings for later runs and [checks the combined
+Debug QTest reports](../scripts/check-permission-tests.py) for all six tag
+editor permission cases. A skipped or missing row fails the job.
 
 ### CI images
 
