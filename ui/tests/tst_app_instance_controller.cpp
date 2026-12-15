@@ -2,7 +2,12 @@
 
 #include <QCloseEvent>
 #include <QDBusAbstractAdaptor>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
+#include <QScopeGuard>
+#include <QTemporaryDir>
 #include <QWindow>
 #include <QtTest/QtTest>
 
@@ -12,6 +17,8 @@
 #include "TestSessionIsolation.h"
 
 #include <memory>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
 
@@ -101,22 +108,51 @@ void AppInstanceControllerTest::sanitizeOpenTargetsDropsBlankEntries() {
 }
 
 void AppInstanceControllerTest::initializeBuffersStartupTargetsUntilHandlerIsBound() {
+    // Neither the launch directory nor the filename need be UTF-8.
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QByteArray base = QFile::encodeName(QDir(root.path()).canonicalPath());
+    QVERIFY(!base.isEmpty());
+    const QByteArray dir = base + "/music\xff";
+    QVERIFY(::mkdir(dir.constData(), 0700) == 0);
+    const auto restore = qScopeGuard([&dir, cwd = QDir::currentPath()] {
+        QDir::setCurrent(cwd);
+        ::rmdir(dir.constData());
+    });
+    QVERIFY(::chdir(dir.constData()) == 0);
+
     auto transport = std::make_unique<FakeTransport>();
     FakeTransport *transportPtr = transport.get();
     AppInstanceController controller(std::move(transport));
 
     QCOMPARE(
-        controller.initialize(QStringList{QStringLiteral("file:///tmp/song.flac")}),
+        controller.initialize({"file:///tmp/song.flac", "song.flac", "song\xfe.flac"}),
         AppInstanceController::StartupResult::ContinuePrimary);
     QCOMPARE(transportPtr->startPrimaryCalls, 1);
     QVERIFY(transportPtr->primaryObject == &controller);
 
     QStringList dispatched;
     controller.setOpenHandler([&dispatched](const QStringList &paths) { dispatched = paths; });
-    QCOMPARE(dispatched, QStringList{QStringLiteral("file:///tmp/song.flac")});
+    const QString prefix = QStringLiteral("file://") + QString::fromLatin1(base.toPercentEncoding("/"));
+    QCOMPARE(dispatched, (QStringList{
+        QStringLiteral("file:///tmp/song.flac"),
+        prefix + QStringLiteral("/music%FF/song.flac"),
+        prefix + QStringLiteral("/music%FF/song%FE.flac"),
+    }));
 }
 
 void AppInstanceControllerTest::initializeForwardsToExistingPrimary() {
+    QTemporaryDir primary;
+    QTemporaryDir launcher;
+    QVERIFY(primary.isValid() && launcher.isValid());
+    const QString name = QStringLiteral("song.flac");
+    for (const auto *dir : {&primary, &launcher}) {
+        QFile track(dir->filePath(name));
+        QVERIFY(track.open(QIODevice::WriteOnly));
+    }
+    const auto restore = qScopeGuard([cwd = QDir::currentPath()] { QDir::setCurrent(cwd); });
+    QVERIFY(QDir::setCurrent(launcher.path()));
+
     auto transport = std::make_unique<FakeTransport>();
     FakeTransport *transportPtr = transport.get();
     transportPtr->startPrimaryResult = false;
@@ -125,12 +161,21 @@ void AppInstanceControllerTest::initializeForwardsToExistingPrimary() {
     AppInstanceController controller(std::move(transport));
 
     QCOMPARE(
-        controller.initialize(QStringList{QStringLiteral("/tmp/song.flac")}),
+        controller.initialize({"song.flac", "mix:live.flac", "/tmp/song.flac",
+                               "file:///tmp/song%20one.flac", "https://example.org/song.flac", "   "}),
         AppInstanceController::StartupResult::ExitAfterForward);
     QCOMPARE(transportPtr->startPrimaryCalls, 1);
     QCOMPARE(transportPtr->remoteExistsCalls, 1);
     QCOMPARE(transportPtr->forwardCalls, 1);
-    QCOMPARE(transportPtr->forwardedPaths, QStringList{QStringLiteral("/tmp/song.flac")});
+    QVERIFY(QDir::setCurrent(primary.path()));
+    const QDir source(QDir(launcher.path()).canonicalPath());
+    QCOMPARE(QFileInfo(transportPtr->forwardedPaths.value(0)).canonicalFilePath(), source.filePath(name));
+    QCOMPARE(transportPtr->forwardedPaths.mid(1), (QStringList{
+        source.filePath(QStringLiteral("mix:live.flac")),
+        QStringLiteral("/tmp/song.flac"),
+        QStringLiteral("file:///tmp/song%20one.flac"),
+        QStringLiteral("https://example.org/song.flac"),
+    }));
 }
 
 void AppInstanceControllerTest::initializeErrorsWhenForwardToPrimaryFails() {
@@ -144,7 +189,7 @@ void AppInstanceControllerTest::initializeErrorsWhenForwardToPrimaryFails() {
 
     QString errorMessage;
     QCOMPARE(
-        controller.initialize(QStringList{QStringLiteral("/tmp/song.flac")}, &errorMessage),
+        controller.initialize({"/tmp/song.flac"}, &errorMessage),
         AppInstanceController::StartupResult::ExitWithError);
     QCOMPARE(errorMessage, QStringLiteral("handoff failed"));
 }
@@ -169,7 +214,7 @@ void AppInstanceControllerTest::initializeForwardsActivationTokenToPrimary() {
 
     QCOMPARE(
         controller.initialize(
-            QStringList{QStringLiteral("/tmp/song.flac")},
+            {"/tmp/song.flac"},
             nullptr,
             QStringLiteral("token-123")),
         AppInstanceController::StartupResult::ExitAfterForward);

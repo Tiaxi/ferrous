@@ -13,7 +13,6 @@
 
 #include <cstdio>
 #include <cstdlib>
-#include <filesystem>
 #include <memory>
 
 #if defined(Q_OS_UNIX)
@@ -21,7 +20,6 @@
 #endif
 
 #include "BridgeClient.h"
-#include "TrackPath.h"
 #include "AppIcon.h"
 #include "AboutComponents.h"
 #include "AppInstanceController.h"
@@ -105,19 +103,9 @@ int main(int argc, char *argv[]) {
     QString instanceError;
     // QApplication has removed Qt's own options. Read the remaining
     // arguments before QString conversion can merge distinct file names.
-    QStringList targets;
+    QByteArrayList targets;
     for (int i = 1; i < argc; ++i) {
-        QByteArray bytes(argv[i]);
-        if (!bytes.isValidUtf8() && !bytes.startsWith('/')) {
-            std::error_code error;
-            const auto absolute = std::filesystem::absolute(bytes.constData(), error);
-            if (error) {
-                std::fprintf(stderr, "%s\n", error.message().c_str());
-                return 1;
-            }
-            bytes = QByteArray::fromStdString(absolute.native());
-        }
-        targets.append(TrackPath::fromBytes(bytes));
+        targets.append(argv[i]);
     }
     switch (instanceController.initialize(
         targets,
