@@ -381,7 +381,7 @@ mod tests {
 
     fn session(path: &str) -> SessionSnapshot {
         SessionSnapshot {
-            queue: vec![path.into()],
+            queue: [path.into()].into(),
             ..SessionSnapshot::default()
         }
     }
@@ -414,10 +414,7 @@ mod tests {
         let text = std::fs::read_to_string(super::super::config::session_path().unwrap())
             .expect("the session");
         let saved = super::super::config::parse_session_text(&text).expect("parse");
-        assert_eq!(
-            saved.queue,
-            vec![std::path::PathBuf::from("/music/19.flac")]
-        );
+        assert_eq!(*saved.queue, [std::path::PathBuf::from("/music/19.flac")]);
         let mut loaded = BridgeSettings::default();
         super::super::config::load_settings_into(&mut loaded).expect("load settings");
         assert!((loaded.volume - 0.25).abs() < 1e-4);
@@ -482,8 +479,8 @@ mod tests {
             .expect("the session");
         let saved = super::super::config::parse_session_text(&text).expect("parse");
         assert_eq!(
-            saved.queue,
-            vec![std::path::PathBuf::from("/music/newest.flac")]
+            *saved.queue,
+            [std::path::PathBuf::from("/music/newest.flac")]
         );
         let mut loaded = BridgeSettings::default();
         super::super::config::load_settings_into(&mut loaded).expect("load settings");

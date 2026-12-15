@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::json;
@@ -22,7 +23,7 @@ use super::{
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct SessionSnapshot {
-    pub(super) queue: Vec<PathBuf>,
+    pub(super) queue: Arc<[PathBuf]>,
     pub(super) selected_queue_index: Option<usize>,
     pub(super) current_queue_index: Option<usize>,
     pub(super) current_path: Option<PathBuf>,
@@ -34,7 +35,7 @@ pub(super) struct SessionSnapshot {
     pub(super) shuffle_enabled: bool,
     /// The rows of `queue` marked to play next, in the order they play.
     /// They name rows, not paths, since the queue can hold a file twice.
-    pub(super) play_next: Vec<usize>,
+    pub(super) play_next: Arc<[usize]>,
     /// Where the current track was paused or playing.
     pub(super) position: Option<SavedPosition>,
     /// Keys this build does not know, saved as they were.
@@ -91,7 +92,7 @@ pub(super) fn session_snapshot_for_state(state: &BridgeState) -> SessionSnapshot
     let mut library_expanded_keys = state.expanded_keys.iter().cloned().collect::<Vec<_>>();
     library_expanded_keys.sort_unstable();
     SessionSnapshot {
-        queue: state.queue.clone(),
+        queue: state.queue_sync.session_paths(&state.queue),
         selected_queue_index: state.selected_queue_index,
         current_queue_index,
         library_expanded_keys,
@@ -100,7 +101,7 @@ pub(super) fn session_snapshot_for_state(state: &BridgeState) -> SessionSnapshot
         library_view_anchor_offset: state.library_view_anchor_offset,
         repeat_mode: state.playback.repeat_mode,
         shuffle_enabled: state.playback.shuffle_enabled,
-        play_next: state.queue_sync.play_next().to_vec(),
+        play_next: state.queue_sync.play_next(),
         position: current_path.as_ref().and_then(|_| saved_position(state)),
         unknown_keys: state.session_unknown_keys.clone(),
         current_path,
@@ -125,6 +126,12 @@ fn saved_position(state: &BridgeState) -> Option<SavedPosition> {
 /// a stop, or a track change it is saved with the next periodic save, and
 /// quitting saves it too.
 pub(super) const PLAYING_POSITION_SAVE_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Comparing two Arcs of a slice can visit every row even when they share
+/// storage. Only compare contents after an edit, which may have been undone.
+fn rows_changed<T: PartialEq>(saved: &Arc<[T]>, next: &Arc<[T]>) -> bool {
+    !Arc::ptr_eq(saved, next) && saved != next
+}
 
 /// Whether `next` has to be saved over `saved`, the session saved last.
 /// While a track plays, its position changes all the time, so a change of
@@ -159,7 +166,7 @@ pub(super) fn session_save_due(
         position: _,
         unknown_keys,
     } = next;
-    saved.queue != *queue
+    rows_changed(&saved.queue, queue)
         || saved.selected_queue_index != *selected_queue_index
         || saved.current_queue_index != *current_queue_index
         || saved.current_path != *current_path
@@ -169,7 +176,7 @@ pub(super) fn session_save_due(
         || saved.library_view_anchor_offset.to_bits() != library_view_anchor_offset.to_bits()
         || saved.repeat_mode != *repeat_mode
         || saved.shuffle_enabled != *shuffle_enabled
-        || saved.play_next != *play_next
+        || rows_changed(&saved.play_next, play_next)
         || saved.unknown_keys != *unknown_keys
 }
 
@@ -192,7 +199,7 @@ pub(super) fn apply_session_restore(
     let Some(session) = session else {
         return;
     };
-    state.queue.clone_from(&session.queue);
+    state.queue = session.queue.to_vec();
     state.queue_sync.reset();
     state.queue_undo.forget();
     let restored_current_index = resolve_session_current_index(
@@ -364,7 +371,7 @@ pub(super) fn parse_session_text(text: &str) -> Option<SessionSnapshot> {
             )
         });
     Some(SessionSnapshot {
-        queue,
+        queue: queue.into(),
         selected_queue_index,
         current_queue_index,
         current_path,
@@ -474,7 +481,7 @@ pub(super) fn format_session_text(session: &SessionSnapshot) -> String {
         "shuffle": session.shuffle_enabled,
     });
     if !session.play_next.is_empty() {
-        payload["play_next"] = json!(&session.play_next);
+        payload["play_next"] = json!(session.play_next.as_ref());
     }
     if let Some(saved) = session.position {
         payload["playback_position"] = json!({
@@ -1578,7 +1585,7 @@ mod tests {
     #[test]
     fn session_roundtrip_text_format() {
         let session = SessionSnapshot {
-            queue: vec![p("/a.flac"), p("/b.flac")],
+            queue: [p("/a.flac"), p("/b.flac")].into(),
             selected_queue_index: Some(1),
             current_queue_index: Some(0),
             current_path: Some(p("/a.flac")),
@@ -1591,7 +1598,7 @@ mod tests {
             library_view_anchor_offset: 7.5,
             repeat_mode: RepeatMode::One,
             shuffle_enabled: true,
-            play_next: vec![1, 0],
+            play_next: [1, 0].into(),
             position: Some(SavedPosition {
                 position: Duration::from_millis(83_250),
                 duration: Some(Duration::from_millis(241_000)),
@@ -1642,7 +1649,7 @@ mod tests {
             b"/music/Bj\xf6rk/01 \xe9t\xe9.flac".to_vec(),
         ));
         let session = SessionSnapshot {
-            queue: vec![p("/a.flac"), raw.clone(), p("/b.flac")],
+            queue: [p("/a.flac"), raw.clone(), p("/b.flac")].into(),
             selected_queue_index: Some(1),
             current_queue_index: Some(1),
             current_path: Some(raw.clone()),
@@ -1666,7 +1673,7 @@ mod tests {
 
         // A session without the bytes reads as before.
         let utf8 = SessionSnapshot {
-            queue: vec![p("/a.flac")],
+            queue: [p("/a.flac")].into(),
             current_path: Some(p("/a.flac")),
             ..SessionSnapshot::default()
         };
@@ -1807,7 +1814,7 @@ mod tests {
     #[test]
     fn the_position_alone_of_a_playing_track_is_saved_every_interval() {
         let saved = SessionSnapshot {
-            queue: vec![p("/a.flac")],
+            queue: [p("/a.flac")].into(),
             current_queue_index: Some(0),
             current_path: Some(p("/a.flac")),
             position: at(10_000),
@@ -1815,6 +1822,8 @@ mod tests {
         };
         let later = SessionSnapshot {
             position: at(12_000),
+            // An edit undone before the check leaves the same paths.
+            queue: [p("/a.flac")].into(),
             ..saved.clone()
         };
         let soon = Duration::from_secs(2);
@@ -1850,7 +1859,7 @@ mod tests {
                 ..later.clone()
             },
             SessionSnapshot {
-                queue: vec![p("/a.flac"), p("/b.flac")],
+                queue: [p("/a.flac"), p("/b.flac")].into(),
                 ..later.clone()
             },
         ] {
@@ -1873,6 +1882,32 @@ mod tests {
             },
             ..BridgeState::default()
         }
+    }
+
+    #[test]
+    fn a_position_only_save_check_allocates_independently_of_queue_length() {
+        use crate::test_alloc::{allocated_bytes, allocations};
+
+        let measure = |rows| {
+            let mut state = state_at(Duration::from_secs(5), PlaybackState::Playing);
+            state.queue.resize(rows, p("/other.flac"));
+            state.queue_sync.set_play_next((0..rows).collect());
+            let saved = session_snapshot_for_state(&state);
+            // A refresh changes the details displayed, but no paths or marks.
+            state.refresh_queue_rows();
+            state.playback.position += Duration::from_secs(2);
+            let count = allocations();
+            let bytes = allocated_bytes();
+            let next = session_snapshot_for_state(&state);
+            assert!(!session_save_due(
+                Some(&saved),
+                &next,
+                true,
+                Duration::from_secs(2)
+            ));
+            (allocations() - count, allocated_bytes() - bytes)
+        };
+        assert_eq!(measure(2), measure(100_000));
     }
 
     #[test]
@@ -1911,7 +1946,7 @@ mod tests {
     #[test]
     fn a_restored_session_sets_repeat_and_shuffle_and_cues_the_track_without_playing() {
         let session = SessionSnapshot {
-            queue: vec![p("/a.flac"), p("/b.flac")],
+            queue: [p("/a.flac"), p("/b.flac")].into(),
             current_queue_index: Some(1),
             current_path: Some(p("/b.flac")),
             repeat_mode: RepeatMode::All,
@@ -1931,7 +1966,7 @@ mod tests {
                     PlaybackCommand::SetShuffle(true),
                     PlaybackCommand::LoadQueueAt { paths, current: 1 },
                     PlaybackCommand::Cue { position, expected },
-                ] if *paths == session.queue
+                ] if paths.as_slice() == session.queue.as_ref()
                     && *position == Duration::from_millis(61_500)
                     && *expected == stamp()
             ),
@@ -1965,14 +2000,14 @@ mod tests {
         state.queue.clone_from(&queue);
         state.queue_sync.set_play_next(vec![2, 1].into());
         let saved = session_snapshot_for_state(&state);
-        assert_eq!(saved.play_next, vec![2, 1]);
+        assert_eq!(*saved.play_next, [2, 1]);
         let text = format_session_text(&saved);
         assert!(text.contains("\"play_next\""), "{text}");
         let parsed = parse_session_text(&text).expect("parse session text");
-        assert_eq!(parsed.play_next, vec![2, 1]);
+        assert_eq!(*parsed.play_next, [2, 1]);
         // A change of the marks alone is saved.
         let unmarked = SessionSnapshot {
-            play_next: Vec::new(),
+            play_next: Arc::default(),
             ..saved.clone()
         };
         assert!(session_save_due(
@@ -1987,10 +2022,10 @@ mod tests {
         // The current row is set before the marks, which may include it, and
         // rows past the queue are left out.
         let session = SessionSnapshot {
-            queue,
+            queue: queue.into(),
             current_queue_index: Some(1),
             current_path: Some(p("/b.flac")),
-            play_next: vec![1, 7, 2, 1],
+            play_next: [1, 7, 2, 1].into(),
             ..SessionSnapshot::default()
         };
         let (state, commands) = restore_commands(&session);
@@ -2010,7 +2045,7 @@ mod tests {
         assert_eq!(*state.queue_sync.play_next(), [1, 2]);
         // None saved: no command.
         let (_, commands) = restore_commands(&SessionSnapshot {
-            play_next: vec![9],
+            play_next: [9].into(),
             ..session
         });
         assert!(!commands
@@ -2022,7 +2057,7 @@ mod tests {
     fn a_position_saved_for_another_track_is_not_restored() {
         // The saved row holds another file than the position was saved for.
         let session = SessionSnapshot {
-            queue: vec![p("/a.flac"), p("/b.flac")],
+            queue: [p("/a.flac"), p("/b.flac")].into(),
             current_queue_index: Some(0),
             current_path: Some(p("/b.flac")),
             position: at(61_500),
