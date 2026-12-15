@@ -85,15 +85,10 @@ struct SearchResultLimits {
 
 type SearchGroupMap = HashMap<String, (f32, String, String)>;
 
-/// A cover path and its stamp; see
-/// [`crate::library::LibraryTrack::cover_stamp`].
-type SearchCover = (String, u64);
-
 struct SearchRowBuckets {
     track_count: u32,
     /// The best track rows, best first.
     track_rows: Vec<BridgeSearchResultRow>,
-    album_cover_paths: HashMap<String, SearchCover>,
     artist_groups: SearchGroupMap,
     album_groups: SearchGroupMap,
     album_hit_stats: HashMap<String, HitAlbumAcc>,
@@ -103,7 +98,6 @@ struct SearchRowAccumulator {
     track_count: u32,
     roots: Vec<LibraryRoot>,
     roots_by_path: HashMap<PathBuf, PreparedSearchRoot>,
-    album_cover_paths: HashMap<String, SearchCover>,
     artist_groups: SearchGroupMap,
     album_groups: SearchGroupMap,
     album_hit_stats: HashMap<String, HitAlbumAcc>,
@@ -116,7 +110,6 @@ impl SearchRowAccumulator {
             track_count: 0,
             roots_by_path: roots_by_path_for_search(&roots),
             roots,
-            album_cover_paths: HashMap::new(),
             artist_groups: HashMap::new(),
             album_groups: HashMap::new(),
             album_hit_stats: HashMap::new(),
@@ -132,7 +125,6 @@ impl SearchRowAccumulator {
     ) -> Option<RankedSearchRow> {
         let context = derive_hit_context(hit, &self.roots, &self.roots_by_path)?;
 
-        let hit_path_string = path_key(&hit.path).into_owned();
         let hit_artist = if hit.artist.trim().is_empty() {
             context.artist_name.clone()
         } else {
@@ -146,7 +138,6 @@ impl SearchRowAccumulator {
         } else {
             hit.album.trim().to_string()
         };
-        let album_key = context.album_key.clone();
         let artist_fields = KeyedText::from_pairs(vec![
             ("artist", normalize_for_search(&context.artist_name)),
             ("root", normalize_for_search(&context.root_label)),
@@ -168,33 +159,11 @@ impl SearchRowAccumulator {
             }
         }
         self.push_album(hit, &context, &hit_artist, &hit_album, query, fields);
-        let hit_cover = || (hit.cover_path.clone(), hit.cover_stamp);
-        let row_cover = if let Some(album_key_value) = album_key.clone() {
-            if !hit.cover_path.is_empty() {
-                self.album_cover_paths
-                    .entry(album_key_value.clone())
-                    .or_insert_with(hit_cover);
-            }
-            self.album_cover_paths
-                .get(&album_key_value)
-                .cloned()
-                .unwrap_or_else(hit_cover)
-        } else {
-            hit_cover()
-        };
         if !query.allows_type("track") {
             return None;
         }
         self.track_count = self.track_count.saturating_add(1);
-        let row = build_track_search_result_row(
-            hit,
-            &context,
-            &hit_artist,
-            &hit_album,
-            album_key,
-            hit_path_string,
-            row_cover,
-        );
+        let row = build_track_search_result_row(hit, &context, &hit_artist, &hit_album);
         let album_place = if title_matches(query, fields) {
             None
         } else {
@@ -278,7 +247,6 @@ impl SearchRowAccumulator {
         SearchRowBuckets {
             track_count: self.track_count,
             track_rows: self.track_rows,
-            album_cover_paths: self.album_cover_paths,
             artist_groups: self.artist_groups,
             album_groups: self.album_groups,
             album_hit_stats: self.album_hit_stats,
@@ -321,6 +289,8 @@ struct AlbumMembership {
     album_key: String,
     artist_key: String,
     in_main_album: bool,
+    /// For cover candidates, the disc name or an empty key for the album folder.
+    cover_section: Option<String>,
 }
 
 /// One track as the search index has it. The index is kept for every
@@ -419,6 +389,7 @@ struct AlbumInventoryAcc {
     main_track_count: u32,
     main_total_length: f32,
     has_main_duration: bool,
+    cover: Option<(String, Arc<LibraryTrack>)>,
 }
 
 #[derive(Debug)]
@@ -888,9 +859,6 @@ fn build_track_search_result_row(
     context: &TreePathContext,
     hit_artist: &str,
     hit_album: &str,
-    album_key: Option<String>,
-    hit_path_string: String,
-    (cover_path, cover_stamp): SearchCover,
 ) -> BridgeSearchResultRow {
     BridgeSearchResultRow {
         match_detail: String::new(),
@@ -911,13 +879,13 @@ fn build_track_search_result_row(
         album: hit_album.to_string(),
         root_label: context.root_label.clone(),
         genre: hit.genre.trim().to_string(),
-        cover_path,
-        cover_stamp,
+        cover_path: hit.cover_path.clone(),
+        cover_stamp: hit.cover_stamp,
         artist_key: context.artist_key.clone(),
-        album_key: album_key.unwrap_or_default(),
+        album_key: context.album_key.clone().unwrap_or_default(),
         section_key: context.section_key.clone().unwrap_or_default(),
         track_key: context.track_key.clone(),
-        track_path: hit_path_string,
+        track_path: path_key(&hit.path).into_owned(),
     }
 }
 
@@ -988,7 +956,6 @@ fn choose_most_common_genre(counts: &HashMap<String, usize>) -> String {
 fn finalize_search_rows(
     prepared: &PreparedSearchLibrary,
     limits: &SearchResultLimits,
-    album_cover_paths: &HashMap<String, SearchCover>,
     artist_groups: SearchGroupMap,
     album_groups: SearchGroupMap,
     album_hit_stats: &HashMap<String, HitAlbumAcc>,
@@ -1030,9 +997,9 @@ fn finalize_search_rows(
         .filter_map(|(album_key, (score, fallback_title, root_label))| {
             let stats = album_hit_stats.get(&album_key)?;
             let inventory = prepared.album_inventory.get(&album_key);
-            let (cover_path, cover_stamp) = album_cover_paths
-                .get(&album_key)
-                .cloned()
+            let (cover_path, cover_stamp) = inventory
+                .and_then(|album| album.cover.as_ref())
+                .map(|(_, track)| (track.cover_path.trim().to_owned(), track.cover_stamp))
                 .unwrap_or_default();
             Some(BridgeSearchResultRow {
                 match_detail: stats.match_detail.clone(),
@@ -1200,6 +1167,17 @@ fn prepare_search_library_with(
                     *count = count.saturating_add(1);
                     AlbumInventoryAcc::default()
                 });
+            // The tree takes album-folder covers first, then discs in key
+            // order. Keep the first covered track within each whole disc.
+            if let Some(section) = &album.cover_section {
+                if inventory
+                    .cover
+                    .as_ref()
+                    .is_none_or(|(current, _)| section < current)
+                {
+                    inventory.cover = Some((section.clone(), Arc::clone(track)));
+                }
+            }
             if album.in_main_album {
                 inventory.main_track_count = inventory.main_track_count.saturating_add(1);
                 if let Some(duration) = track.duration_secs {
@@ -1255,15 +1233,35 @@ fn prepare_search_track(
     }
     .fields();
 
+    // When the stored root is missing, use the innermost configured
+    // root so legacy rows share the album key of their search hits.
     let album_membership = root
+        .or_else(|| {
+            track
+                .path
+                .ancestors()
+                .find_map(|dir| roots_by_path.get(dir))
+        })
         .and_then(|root| derive_tree_path_context_for_root(&track.path, root, artist))
         .and_then(|context| {
             let in_main_album =
                 context.is_main_level_album_track || context.is_disc_section_album_track;
+            // The tree includes nested disc tracks in the cover choice,
+            // even when they are outside the search album's queue.
+            let cover_section = if track.cover_path.trim().is_empty() {
+                None
+            } else if context.is_main_level_album_track {
+                Some(String::new())
+            } else {
+                context
+                    .section_name
+                    .filter(|name| is_main_album_disc_section(name))
+            };
             context.album_key.map(|album_key| AlbumMembership {
                 album_key,
                 artist_key: context.artist_key,
                 in_main_album,
+                cover_section,
             })
         });
 
@@ -1701,7 +1699,6 @@ fn search_rows(
     let rows = finalize_search_rows(
         prepared,
         &limits,
-        &buckets.album_cover_paths,
         buckets.artist_groups,
         buckets.album_groups,
         &buckets.album_hit_stats,
@@ -2342,62 +2339,105 @@ mod tests {
         assert_eq!(cache.tracks_prepared, 5_000, "nothing was prepared twice");
     }
 
-    #[test]
-    fn album_search_rows_include_album_cover_path() {
-        let root = PathBuf::from(format!(
-            "/tmp/ferrous-search-album-cover-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|v| v.as_nanos())
-                .unwrap_or(0)
-        ));
-        let album_dir = root.join("Artist").join("Album");
-        let cover = album_dir.join("cover.jpg");
-        let track = album_dir.join("01 - Song.flac");
+    fn artwork_track(title: &str, file: &str, stamp: u64) -> LibraryTrack {
+        let mut track = fixture_track(title, "Artist", "Album", file);
+        track.cover_path = format!("/covers/{title}.jpg");
+        track.cover_stamp = stamp;
+        track
+    }
 
-        let library = LibrarySnapshot {
-            roots: vec![library_root(&root)],
-            tracks: crate::library::shared_tracks(vec![crate::library::LibraryTrack {
-                search_tags: crate::library::SearchTags::default(),
-                path: track,
-                root_path: root,
-                title: "Song".to_string(),
-                artist: "Artist".to_string(),
-                album: "Album".to_string(),
-                cover_path: cover.to_string_lossy().to_string(),
-                cover_stamp: 0,
-                cover_read_at: crate::library::CoverReadAt::default(),
-                genre: "Rock".to_string(),
-                year: Some(2020),
-                track_no: Some(1),
-                duration_secs: Some(60.0),
-            }]),
-            search_revision: 1,
-        };
-        let (_tx, rx) = crossbeam_channel::unbounded::<SearchWorkerQuery>();
-        let mut prepared_cache = SearchWorkerPreparedCache::default();
-        let outcome = build_search_results_frame(
-            &SearchWorkerQuery {
-                limits: [0; 3],
-                seq: 1,
-                query: "album".to_string(),
-                library: Arc::new(library),
-            },
-            &mut prepared_cache,
-            &SearchQueries::new(&rx),
+    #[test]
+    fn search_artwork_keeps_bonus_and_disc_covers_separate_in_either_order() {
+        let disc = artwork_track("Main", "CD1/01", 11);
+        let bonus = artwork_track("Extra", "Bonus/01", 22);
+        let covers = [vec![bonus.clone(), disc.clone()], vec![disc, bonus]].map(|tracks| {
+            fixture_search("artist:Artist", tracks, 20)
+                .into_iter()
+                .filter(|row| row.row_type != BridgeSearchResultRowType::Artist)
+                .map(|row| (row.label, row.cover_path, row.cover_stamp))
+                .collect::<Vec<_>>()
+        });
+        let expected = vec![
+            ("Album".to_string(), "/covers/Main.jpg".to_string(), 11),
+            ("Main".to_string(), "/covers/Main.jpg".to_string(), 11),
+            ("Extra".to_string(), "/covers/Extra.jpg".to_string(), 22),
+        ];
+        assert_eq!(covers, [expected.clone(), expected]);
+    }
+
+    #[test]
+    fn search_artwork_uses_the_full_album_even_when_only_one_track_matches() {
+        let mut second = artwork_track("Later", "CD2/01", 22);
+        second.genre = "Rock".into();
+        let first = artwork_track("First", "CD1/01", 11);
+        let direct = artwork_track("Intro", "01", 33);
+        let mut bonus = artwork_track("Extra", "Bonus/01", 44);
+        bonus.genre = "Jazz".into();
+        let rows = fixture_search("genre:Jazz", vec![second.clone(), bonus.clone()], 20);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(track_labels(&rows), ["Extra"]);
+        assert_eq!(
+            (rows[0].cover_path.as_str(), rows[0].cover_stamp),
+            ("/covers/Extra.jpg", 44)
         );
 
-        let frame = match outcome {
-            SearchBuildOutcome::Frame(frame) => frame,
-            SearchBuildOutcome::Cancelled(_) => panic!("unexpected cancellation"),
+        let album_cover = |tracks| {
+            let rows = fixture_search("genre:Rock", tracks, 20);
+            assert_eq!(track_labels(&rows), ["Later"]);
+            let album = rows
+                .into_iter()
+                .find(|row| row.row_type == BridgeSearchResultRowType::Album)
+                .unwrap();
+            (album.cover_path, album.cover_stamp)
         };
-        let album_row = frame
-            .rows
+        assert_eq!(
+            album_cover(vec![second.clone(), first.clone()]),
+            (first.cover_path.clone(), 11)
+        );
+        assert_eq!(
+            album_cover(vec![second.clone(), first, direct.clone()]),
+            (direct.cover_path, 33)
+        );
+        // The tree groups all descendants of CD1 together. The first
+        // covered track in library order wins, regardless of subfolder.
+        let live = artwork_track("Live", "CD1/Live/01", 55);
+        let other = artwork_track("Other", "CD1/Archive/01", 66);
+        let expected = (live.cover_path.clone(), live.cover_stamp);
+        assert_eq!(
+            album_cover(vec![second.clone(), live.clone(), other]),
+            expected
+        );
+        second.cover_path.clear();
+        assert_eq!(
+            album_cover(vec![bonus.clone(), second.clone(), live]),
+            expected
+        );
+        let rows = fixture_search("artist:Artist", vec![bonus, second], 20);
+        let empty = rows
+            .iter()
+            .filter(|row| row.label == "Album" || row.label == "Later")
+            .map(|row| (row.cover_path.as_str(), row.cover_stamp))
+            .collect::<Vec<_>>();
+        assert_eq!(empty, [("", 0), ("", 22)]);
+    }
+
+    #[test]
+    fn search_artwork_follows_the_native_path_when_the_stored_root_is_missing() {
+        use std::os::unix::ffi::OsStrExt;
+        let mut track = artwork_track("Main", "CD1/01", 11);
+        track.root_path.clear();
+        track.path = PathBuf::from(std::ffi::OsStr::from_bytes(
+            b"/music/Artist/Alb\xffm/CD1/01.flac",
+        ));
+        let rows = fixture_search("album:Album", vec![track], 20);
+        let album = rows
             .iter()
             .find(|row| row.row_type == BridgeSearchResultRowType::Album)
-            .expect("album row present");
-        assert_eq!(album_row.cover_path, cover.to_string_lossy());
+            .unwrap();
+        assert_eq!(
+            (album.cover_path.as_str(), album.cover_stamp),
+            ("/covers/Main.jpg", 11)
+        );
     }
 
     #[test]
@@ -2558,7 +2598,6 @@ mod tests {
                 album: limit,
                 track: limit,
             },
-            &buckets.album_cover_paths,
             buckets.artist_groups,
             buckets.album_groups,
             &buckets.album_hit_stats,
