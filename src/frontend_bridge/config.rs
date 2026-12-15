@@ -86,16 +86,8 @@ pub(super) fn session_path() -> Option<PathBuf> {
 }
 
 pub(super) fn session_snapshot_for_state(state: &BridgeState) -> SessionSnapshot {
-    let current_path = state
-        .playback
-        .current
-        .clone()
-        .filter(|path| state.queue.iter().any(|queued| queued == path));
-    let current_queue_index = resolve_session_current_index(
-        &state.queue,
-        state.playback.current_queue_index,
-        current_path.as_ref(),
-    );
+    let current_queue_index = super::queue::current_row(state);
+    let current_path = current_queue_index.and(state.playback.current.clone());
     let mut library_expanded_keys = state.expanded_keys.iter().cloned().collect::<Vec<_>>();
     library_expanded_keys.sort_unstable();
     SessionSnapshot {

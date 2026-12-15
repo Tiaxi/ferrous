@@ -4393,6 +4393,64 @@ mod tests {
     }
 
     #[test]
+    fn a_session_restores_the_stopped_occurrence_of_a_repeated_track() {
+        let _guard = test_guard();
+        let _config = crate::paths::TestConfigDir::new();
+        let dir = crate::paths::config_dir().expect("fixture directory");
+        std::fs::create_dir_all(&dir).expect("fixture directory");
+        let [a, b, c] = ["a.wav", "b.wav", "c.wav"].map(|name| dir.join(name));
+        for path in [&a, &b, &c] {
+            write_tone_wav(path, 10_000);
+        }
+        let mut runtime = BridgeLoopRuntime::new(BridgeRuntimeOptions::default(), None);
+        (runtime.playback, runtime.playback_rx) =
+            PlaybackEngine::on_test_output(runtime.analysis.sender());
+        let (event_tx, _events) = unbounded();
+        replace_queue(
+            &mut runtime,
+            &[a.clone(), b, a.clone(), c.clone()],
+            &event_tx,
+        );
+        queue_command(&mut runtime, BridgeQueueCommand::PlayAt(2));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let wait_for = |runtime: &mut BridgeLoopRuntime, state| {
+            while runtime.state.playback.state != state {
+                let event = runtime
+                    .playback_rx
+                    .recv_deadline(deadline)
+                    .expect("playback");
+                runtime.handle_playback_event(event, &event_tx);
+            }
+        };
+        wait_for(&mut runtime, PlaybackState::Playing);
+        runtime.playback.command(PlaybackCommand::Stop);
+        wait_for(&mut runtime, PlaybackState::Stopped);
+
+        let check_restore = |state: &BridgeState, row| {
+            save_session_snapshot(&session_snapshot_for_state(state)).expect("save");
+            let session = load_session_snapshot().expect("load");
+            let (engine, events) = PlaybackEngine::on_test_output(unbounded().0);
+            let mut reopened = BridgeState::default();
+            apply_session_restore(&mut reopened, &engine, session.as_ref());
+            let change = || loop {
+                if let PlaybackEvent::TrackChanged {
+                    path, queue_index, ..
+                } = events.recv_deadline(deadline).expect("track change")
+                {
+                    break (path, queue_index);
+                }
+            };
+            assert_eq!(change(), (a.clone(), row));
+            engine.command(PlaybackCommand::Next);
+            assert_eq!(change(), (c.clone(), row + 1));
+        };
+        check_restore(&runtime.state, 2);
+        // Move B to the end while stopped. Save before the engine replies.
+        queue_command(&mut runtime, BridgeQueueCommand::Move { from: 1, to: 3 });
+        check_restore(&runtime.state, 1);
+    }
+
+    #[test]
     fn a_paused_track_saves_its_position_and_a_playing_one_waits_for_the_interval() {
         let _guard = test_guard();
         let _config = crate::paths::TestConfigDir::new();
