@@ -3,11 +3,12 @@
 //! On-disk storage for scrobbles that Last.fm has not accepted yet.
 
 use std::ffi::OsString;
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use super::ScrobbleEntry;
+use crate::safe_save::{self, WriteStep};
 
 /// How many numbered names to try before giving up on moving a file aside.
 const MAX_ASIDE_CANDIDATES: u32 = 1000;
@@ -65,33 +66,15 @@ pub(super) fn save(path: &Path, entries: &[ScrobbleEntry]) -> io::Result<()> {
         };
     }
     let text = serde_json::to_vec_pretty(entries).map_err(io::Error::other)?;
-    write_atomically(path, &text)
-}
-
-fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent)?;
-    let temporary = sibling_path(path, ".tmp");
-    let written = write_synced(&temporary, bytes).and_then(|()| fs::rename(&temporary, path));
-    if written.is_err() {
-        let _ = fs::remove_file(&temporary);
-        return written;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
     }
-    // Make the rename itself durable. The new contents are already on disk,
-    // so a directory that cannot be synced is not treated as a failure.
-    if let Ok(directory) = File::open(parent) {
-        let _ = directory.sync_all();
+    match safe_save::write_file(path, &text) {
+        // The rename already succeeded. Retrying recovery could append the
+        // scrobbles held in memory to the saved queue a second time.
+        Err(failure) if failure.step != WriteStep::FlushDirectory => Err(failure.error),
+        _ => Ok(()),
     }
-    Ok(())
-}
-
-fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = File::create(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
 }
 
 fn move_aside(path: &Path) -> io::Result<PathBuf> {
