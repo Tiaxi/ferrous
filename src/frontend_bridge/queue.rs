@@ -271,6 +271,14 @@ fn added_rows(at: usize, tracks: &[PathBuf]) -> Before {
 /// reported stands for it, followed through the edits since; the first row
 /// with its path only when that row is lost.
 pub(super) fn current_row(state: &BridgeState) -> Option<usize> {
+    known_current_row(state).or_else(|| {
+        let path = state.playback.current.as_ref()?;
+        state.queue.iter().position(|queued| queued == path)
+    })
+}
+
+/// The occurrence the engine identified, without guessing by path.
+fn known_current_row(state: &BridgeState) -> Option<usize> {
     let path = state.playback.current.as_ref();
     let holds_path = |row: &usize| path.is_none_or(|path| state.queue.get(*row) == Some(path));
     state
@@ -281,7 +289,6 @@ pub(super) fn current_row(state: &BridgeState) -> Option<usize> {
             let (revision, row) = state.last_current_row?;
             state.queue_sync.follow(revision, row).filter(holds_path)
         })
-        .or_else(|| path.and_then(|path| state.queue.iter().position(|queued| queued == path)))
 }
 
 fn removed_rows(queue: &[PathBuf], indices: &[usize]) -> Before {
@@ -654,15 +661,19 @@ fn apply_reorder(state: &mut BridgeState, playback: &PlaybackEngine, order: &[us
     let Some(positions) = crate::playback::reorder_positions(order, state.queue.len()) else {
         return;
     };
+    let follow = |row: Option<usize>| row.and_then(|row| positions.get(row).copied());
     // The marks follow their rows, also when the UI gets the whole queue.
     let marked = play_next::after_reorder(&state.queue_sync.play_next(), &positions);
-    match reorder_edits(order) {
-        Some(edits) => {
-            for edit in edits {
-                state.queue_sync.record(edit, state.queue.len());
-            }
+    if let Some(edits) = reorder_edits(order) {
+        for edit in edits {
+            state.queue_sync.record(edit, state.queue.len());
         }
-        None => state.queue_sync.reset(),
+    } else {
+        // A stopped engine or a report from before the move may give
+        // us no row. Carry the known copy across the journal reset.
+        let current = follow(known_current_row(state));
+        state.queue_sync.record_full_reorder(&positions);
+        state.last_current_row = current.map(|row| (state.queue_sync.revision(), row));
     }
     state.queue_sync.set_play_next(marked.into());
     let mut old = std::mem::take(&mut state.queue);
@@ -670,7 +681,6 @@ fn apply_reorder(state: &mut BridgeState, playback: &PlaybackEngine, order: &[us
         .iter()
         .map(|index| std::mem::take(&mut old[*index]))
         .collect();
-    let follow = |row: Option<usize>| row.and_then(|row| positions.get(row).copied());
     state.selected_queue_index = follow(state.selected_queue_index);
     // Until the engine reports it, the playing row moves with its row.
     state.playback.current_queue_index = follow(state.playback.current_queue_index);

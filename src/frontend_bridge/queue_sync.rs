@@ -376,6 +376,21 @@ impl QueueSync {
         self.play_next = Arc::default();
     }
 
+    /// A reorder too large to journal still carries each occurrence's
+    /// selected soundtrack to its new row.
+    pub(super) fn record_full_reorder(&mut self, positions: &[usize]) {
+        let lengths = std::mem::take(&mut self.audio_lengths);
+        self.reset();
+        if !lengths.is_empty() {
+            self.audio_lengths = Arc::new(
+                lengths
+                    .iter()
+                    .filter_map(|(&row, &length)| Some((*positions.get(row)?, length)))
+                    .collect(),
+            );
+        }
+    }
+
     /// The rows marked to play next, in the order they play.
     pub(super) fn play_next(&self) -> Arc<[usize]> {
         Arc::clone(&self.play_next)
