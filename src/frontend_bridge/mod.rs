@@ -4364,7 +4364,7 @@ mod tests {
         let _guard = test_guard();
         let _config = crate::paths::TestConfigDir::new();
         save_session_snapshot(&SessionSnapshot {
-            queue: vec![p("/music/a.flac")],
+            queue: [p("/music/a.flac")].into(),
             selected_queue_index: Some(0),
             current_queue_index: Some(0),
             current_path: Some(p("/music/a.flac")),
@@ -4497,6 +4497,10 @@ mod tests {
         runtime.state.playback.position = Duration::from_secs(11);
         persist_now(&mut runtime);
         assert_eq!(saved_position(), Some((Duration::from_secs(11), stamp)));
+
+        runtime.state.playback.state = PlaybackState::Stopped;
+        persist_now(&mut runtime);
+        assert_eq!(saved_position(), None);
         assert!(!runtime.flags.session_dirty);
         assert_eq!(error_messages(&event_rx), Vec::<String>::new());
     }
@@ -4611,7 +4615,7 @@ mod tests {
         let backup = folder.with_extension("backup");
         fs::rename(folder, &backup).expect("move the config folder aside");
         assert!(runtime.flush_persistence(&tx));
-        runtime.state.queue = vec![p("new.flac")];
+        replace_queue(&mut runtime, &[p("new.flac")], &tx);
         assert!(runtime.shutdown(&tx));
         assert!(settings.is_file());
         assert_eq!(
@@ -4670,8 +4674,8 @@ mod tests {
         let text = std::fs::read_to_string(config::session_path().expect("session path"))
             .expect("the session");
         assert_eq!(
-            config::parse_session_text(&text).expect("parse").queue,
-            vec![p("/music/a.flac")]
+            *config::parse_session_text(&text).expect("parse").queue,
+            [p("/music/a.flac")]
         );
     }
 
@@ -9017,6 +9021,7 @@ mod tests {
         let (mut runtime, engine_rx, event_tx, _album) = queue_order_runtime();
         let (a, b) = (p("/music/large/a.flac"), p("/music/large/b.flac"));
         runtime.state.queue = vec![a.clone(), b.clone()];
+        let saved = session_snapshot_for_state(&runtime.state);
         // Far more than one UI command could carry.
         let mut renames: PathRenames = (0..2000)
             .map(|index| {
@@ -9031,7 +9036,16 @@ mod tests {
         apply_next_import_result(&mut runtime, &event_tx);
 
         assert!(runtime.imports.results.is_empty(), "one message");
+        assert_eq!(*saved.queue, [a.clone(), b.clone()]);
         assert_eq!(runtime.state.queue, vec![b, a]);
+        let renamed = session_snapshot_for_state(&runtime.state);
+        assert_eq!(*renamed.queue, runtime.state.queue);
+        assert!(session_save_due(
+            Some(&saved),
+            &renamed,
+            true,
+            Duration::ZERO
+        ));
         let remaps: Vec<_> = engine_rx
             .try_iter()
             .filter_map(|command| match command {

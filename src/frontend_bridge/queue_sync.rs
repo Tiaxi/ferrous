@@ -18,7 +18,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use super::{BridgeQueueCommand, RowsMove};
@@ -247,6 +247,9 @@ impl RowMap {
 pub(super) struct QueueSync {
     /// Only rows whose selected soundtrack overrides the library duration.
     pub(super) audio_lengths: Arc<HashMap<usize, Duration>>,
+    /// The paths shared by session saves until a row or path changes.
+    /// A details refresh advances the UI revision but keeps these valid.
+    session_paths: OnceLock<Arc<[PathBuf]>>,
     revision: u64,
     sent_revision: u64,
     pending: Pending,
@@ -280,6 +283,7 @@ impl Default for QueueSync {
     fn default() -> Self {
         Self {
             audio_lengths: Arc::default(),
+            session_paths: OnceLock::new(),
             revision: 1,
             sent_revision: 0,
             pending: Pending::Full,
@@ -300,6 +304,10 @@ impl QueueSync {
         self.revision
     }
 
+    pub(super) fn session_paths(&self, queue: &[PathBuf]) -> Arc<[PathBuf]> {
+        Arc::clone(self.session_paths.get_or_init(|| queue.into()))
+    }
+
     pub(super) fn selection_serial(&self) -> u64 {
         self.selection_serial
     }
@@ -314,6 +322,9 @@ impl QueueSync {
     /// Note `edit`, which left `queue_len` rows in the queue.
     pub(super) fn record(&mut self, edit: QueueEdit, queue_len: usize) {
         self.revision += 1;
+        if !matches!(edit, QueueEdit::Refresh) {
+            self.session_paths.take();
+        }
         let row_map = match &edit {
             QueueEdit::Insert { at, paths } => Some(RowMap::Insert {
                 at: *at,
@@ -367,6 +378,7 @@ impl QueueSync {
     /// Note that every row was replaced.
     pub(super) fn reset(&mut self) {
         self.revision += 1;
+        self.session_paths.take();
         // No command can be carried across a reset, so older edits are of
         // no further use.
         self.journal.clear();

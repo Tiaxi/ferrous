@@ -2585,7 +2585,7 @@ mod tests {
 
         let mut state = BridgeState::default();
         let session = SessionSnapshot {
-            queue: vec![track.clone()],
+            queue: [track.clone()].into(),
             selected_queue_index: Some(0),
             current_queue_index: Some(0),
             current_path: Some(track.clone()),
