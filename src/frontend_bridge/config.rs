@@ -298,10 +298,11 @@ pub(super) fn load_session_snapshot() -> Result<Option<SessionSnapshot>, SaveFai
 pub(super) fn parse_session_text(text: &str) -> Option<SessionSnapshot> {
     let value = serde_json::from_str::<serde_json::Value>(text).ok()?;
     let queue_values = value.get("queue")?.as_array()?;
+    // Dropping a row would shift every saved index and path override after it.
     let mut queue = queue_values
         .iter()
-        .filter_map(|v| v.as_str().map(PathBuf::from))
-        .collect::<Vec<_>>();
+        .map(|v| v.as_str().map(PathBuf::from))
+        .collect::<Option<Vec<_>>>()?;
     if let Some(raw_paths) = value
         .get("queue_path_bytes")
         .and_then(serde_json::Value::as_object)
@@ -2025,8 +2026,8 @@ mod tests {
 
     #[test]
     fn session_parse_rejects_missing_queue_array() {
-        let parsed = parse_session_text(r#"{"selected_queue_index":1}"#);
-        assert!(parsed.is_none());
+        assert!(parse_session_text(r#"{"selected_queue_index":1}"#).is_none());
+        assert!(parse_session_text(r#"{"queue":false}"#).is_none());
     }
 
     #[test]
