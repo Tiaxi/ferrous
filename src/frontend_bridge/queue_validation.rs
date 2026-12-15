@@ -175,7 +175,7 @@ mod tests {
             ExternalTrackCache::in_memory()
         });
         let mut state = BridgeState {
-            queue: vec![path.clone()],
+            queue: vec![path.clone(); 2],
             queue_detail_generation: 1,
             ..Default::default()
         };
@@ -193,6 +193,7 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(3))
             .expect("cleared queue result");
         assert_eq!(result.generation, state.queue_detail_generation);
+        assert_eq!(crate::library::reads_of(&path), 0);
         let _ = worker.apply(result, &mut state);
         assert!(state.queue_details.is_empty());
         assert!(worker.results.try_recv().is_err());
