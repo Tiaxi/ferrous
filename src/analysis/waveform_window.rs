@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use super::decoders::channel_sample;
 use super::f64_to_u64_saturating;
 use super::waveform_pyramid::SUMMARY_FRAMES;
 use super::waveform_service::{with_session, PcmTile, WaveformSession, TILE_FRAMES};
@@ -88,7 +89,7 @@ impl WindowAccumulator {
             };
             let mut sum = 0.0;
             for channel in 0..self.channels {
-                let value = frame.get(channel).copied().unwrap_or(0.0).clamp(-1.0, 1.0);
+                let value = channel_sample(frame, channel).clamp(-1.0, 1.0);
                 sum += value;
                 let index = point.saturating_mul(self.channels).saturating_add(channel);
                 let Some(minimum) = self.minima.get_mut(index) else {
@@ -264,6 +265,46 @@ pub(super) fn decode_window(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    #[cfg(feature = "gst")]
+    #[test]
+    fn stereo_to_mono_keeps_the_peak_in_both_channels_and_the_mix() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/analysis/fixtures/channel-change.mkv");
+        let session = WaveformSession::open(&path).unwrap();
+        let tile = session.tile(0, &|| false).unwrap();
+        let (stereo, mono) = tile
+            .segments
+            .split_at(tile.segments.iter().take_while(|p| p.channels == 2).count());
+        assert!(!stereo.is_empty() && !mono.is_empty());
+        assert!(mono.iter().all(|p| p.channels == 1));
+        let (frame, peak) = mono
+            .iter()
+            .flat_map(|p| (p.first_frame..).zip(p.samples.iter().copied()))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap();
+        assert!(peak > 0.1);
+        println!(
+            "{} stereo then {} mono packets, peak {peak} at {frame}",
+            stereo.len(),
+            mono.len()
+        );
+
+        // Cover the whole tile so the coarse window actually reads summaries.
+        let peaks = [16_384, 16].map(|points| {
+            let window =
+                decode_window(&session, 0.0, 16_384.0 / 22_050.0, points, &|| false).unwrap();
+            let point = usize::try_from(frame / u64::from(window.frames_per_point)).unwrap();
+            let peaks = [
+                window.extrema[4 * point + 1],
+                window.extrema[4 * point + 3],
+                window.downmix_extrema[2 * point + 1],
+            ];
+            println!("{points} points: {peaks:?}");
+            peaks.map(f32::to_bits)
+        });
+        assert_eq!(peaks, [[peak.to_bits(); 3]; 2]);
+    }
 
     #[test]
     fn meter_windows_preserve_single_sample_peaks_in_every_channel() {

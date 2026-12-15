@@ -113,6 +113,13 @@ lame -t -b 32 --resample 22.05 -m m mono.wav mono.mp3
 cat stereo.mp3 mono.mp3 > channel-change.mp3
 ```
 
+`channel-change.mkv` puts those same packets in Matroska so scrub and
+waveform reads use GStreamer along with the spectrogram.
+
+```bash
+ffmpeg -i channel-change.mp3 -map_metadata -1 -c copy -fflags +bitexact channel-change.mkv
+```
+
 `seek-tone.mp3` is 1 s of a 440 Hz mono tone at 48 kHz in 64 kbps MP3, encoded
 with FFmpeg's libmp3lame. Tests of analysis seeks and of the spectrogram
 worker decode copies of it.

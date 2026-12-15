@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use super::decoders::channel_sample;
 use super::waveform_service::{PcmTile, TILE_FRAMES};
 use super::{usize_to_f32_approx, usize_to_u64};
 
@@ -185,8 +186,7 @@ impl PyramidTile {
 
 /// Add the frames of `block`, interleaved in `decoded_channels` channels,
 /// to the row `extrema` of a file of `channels` channels: each channel's
-/// extrema, then those of the mix. A channel the decoder did not give is
-/// silent, and one more than the file's is left out.
+/// extrema, then those of the mix, with the same mapping as waveform detail.
 fn part_row(extrema: &mut [[f32; 2]], block: &[f32], channels: usize, decoded_channels: usize) {
     let divisor = usize_to_f32_approx(channels);
     let (native, mixed) = extrema.split_at_mut(channels);
@@ -194,11 +194,7 @@ fn part_row(extrema: &mut [[f32; 2]], block: &[f32], channels: usize, decoded_ch
     for samples in block.chunks_exact(decoded_channels) {
         let mut sum = 0.0;
         for (channel, pair) in native.iter_mut().enumerate() {
-            let value = samples
-                .get(channel)
-                .copied()
-                .unwrap_or(0.0)
-                .clamp(-1.0, 1.0);
+            let value = channel_sample(samples, channel).clamp(-1.0, 1.0);
             pair[0] = pair[0].min(value);
             pair[1] = pair[1].max(value);
             sum += value;

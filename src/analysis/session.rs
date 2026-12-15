@@ -8872,6 +8872,41 @@ mod tests {
     // Channel-count changes
     // ---------------------------------------------------------------
 
+    #[cfg(feature = "gst")]
+    #[test]
+    fn stereo_to_mono_plots_the_mono_tone_in_both_lanes_and_the_mix() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/analysis/fixtures/channel-change.mkv");
+        for mode in [
+            SpectrogramDisplayMode::Rolling,
+            SpectrogramDisplayMode::Centered,
+        ] {
+            // At 22.05 kHz and zoom 8 each column advances 64 frames.
+            let mut command = timing_session(&path, 512, 8.0, mode, 0.0);
+            let mixed = columns_until_eof(vec![command.clone()]);
+            if let SpectrogramWorkerCommand::NewTrack {
+                view_mode,
+                channel_count,
+                ..
+            } = &mut command
+            {
+                *view_mode = SpectrogramViewMode::PerChannel.into();
+                *channel_count = 2;
+            }
+            let lanes = columns_until_eof(vec![command]);
+            let index = 10_240 / 64;
+            let tone = &mixed[&index];
+            assert_eq!(loudest_bin(tone), 20); // 880 Hz
+            let (left, right) = lanes[&index].split_at(tone.len());
+            assert_eq!(left, tone);
+            assert_eq!(right, tone);
+            println!(
+                "{mode:?}: both lanes and mix agree at bin 20, level {}",
+                tone[20]
+            );
+        }
+    }
+
     /// The decoder of `channel-change.mp3`, 0.25 s of stereo and then 0.25 s
     /// of mono 22.05 kHz MP3 frames, changes its caps from two channels to
     /// one. Every
