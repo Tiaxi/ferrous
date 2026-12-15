@@ -42,7 +42,7 @@ fn start_overview_decode(
         .map_err(|err| anyhow::anyhow!("cannot open \"{}\": {err}", path.display()))?;
     let range = audio_byte_range_of(path, &mut file);
     let file_source = gst::glib::Object::builder::<FileSource>()
-        .property("location", path.to_string_lossy().to_string())
+        .property("location", path)
         .build();
     file_source.read_opened(file);
     let src = file_source.clone().upcast::<gst::Element>();

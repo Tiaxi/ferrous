@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::path_key::{into_path, native_path, path_key};
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::ffi::c_uchar;
@@ -1777,7 +1778,7 @@ pub unsafe extern "C" fn ferrous_ffi_artwork_revision(
         || {
             // SAFETY: The caller guarantees `len` readable bytes at `data`.
             let path = std::str::from_utf8(unsafe { input_bytes(data, len) }?).ok()?;
-            let token = crate::artwork::artwork_revision(path.as_ref()).ok()?;
+            let token = crate::artwork::artwork_revision(&native_path(path)).ok()?;
             // SAFETY: The caller guarantees that `len_out` is null or writable.
             Some(unsafe { into_raw_buffer(token.into_bytes(), len_out) })
         },
@@ -1997,8 +1998,12 @@ fn renamed_paths(response: &tag_editor::RenameResponse) -> PathRenames {
         .filter(|result| result.ok)
         .filter_map(|result| {
             let new_path = result.new_path.as_deref()?;
-            (result.path != new_path)
-                .then(|| (PathBuf::from(&result.path), PathBuf::from(new_path)))
+            (result.path != new_path).then(|| {
+                (
+                    native_path(&result.path).into_owned(),
+                    native_path(new_path).into_owned(),
+                )
+            })
         })
         .collect()
 }
@@ -2112,7 +2117,7 @@ pub unsafe extern "C" fn ferrous_ffi_waveform_window_cancellable(
                 unsafe { cancelled(context) }
             };
             let Ok(window) = crate::analysis::decode_waveform_window_cancellable(
-                &PathBuf::from(path),
+                &native_path(path),
                 audio_track,
                 start_seconds,
                 end_seconds,
@@ -2162,7 +2167,7 @@ unsafe fn change_waveform_reader(
             else {
                 return;
             };
-            change(std::path::Path::new(path), reader);
+            change(&native_path(path), reader);
         },
     );
 }
@@ -2612,8 +2617,8 @@ fn parse_library_collection_command(
     reader: &mut BinaryReader<'_>,
 ) -> Result<Option<BridgeCommand>, String> {
     let command = match cmd_id {
-        13 => BridgeLibraryCommand::AddTrack(PathBuf::from(reader.read_string()?)),
-        14 => BridgeLibraryCommand::PlayTrack(PathBuf::from(reader.read_string()?)),
+        13 => BridgeLibraryCommand::AddTrack(into_path(reader.read_string()?)),
+        14 => BridgeLibraryCommand::PlayTrack(into_path(reader.read_string()?)),
         15 => BridgeLibraryCommand::ReplaceWithAlbum(read_path_vec(reader)?),
         16 => BridgeLibraryCommand::AppendAlbum(read_path_vec(reader)?),
         17 => BridgeLibraryCommand::ReplaceAlbumByKey {
@@ -2639,7 +2644,7 @@ fn parse_library_collection_command(
             root: reader.read_string()?,
         },
         46 => BridgeLibraryCommand::ApplyAlbumArt {
-            track_path: PathBuf::from(reader.read_string()?),
+            track_path: into_path(reader.read_string()?),
             artwork_path: PathBuf::from(reader.read_string()?),
             artwork_revision: reader.read_string()?,
         },
@@ -2657,11 +2662,11 @@ fn parse_library_ui_command(
 ) -> Result<Option<BridgeCommand>, String> {
     let command = match cmd_id {
         21 => BridgeLibraryCommand::AddRoot {
-            path: PathBuf::from(reader.read_string()?),
+            path: into_path(reader.read_string()?),
             name: reader.read_string()?,
         },
-        22 => BridgeLibraryCommand::RemoveRoot(PathBuf::from(reader.read_string()?)),
-        23 => BridgeLibraryCommand::RescanRoot(PathBuf::from(reader.read_string()?)),
+        22 => BridgeLibraryCommand::RemoveRoot(into_path(reader.read_string()?)),
+        23 => BridgeLibraryCommand::RescanRoot(into_path(reader.read_string()?)),
         24 => BridgeLibraryCommand::RescanAll,
         35 => BridgeLibraryCommand::SetNodeExpanded {
             key: reader.read_string()?,
@@ -2675,7 +2680,7 @@ fn parse_library_ui_command(
                 _ => return Err("library view anchor offset must be finite".to_string()),
             },
         },
-        61 => BridgeLibraryCommand::ShowTrackInLibrary(PathBuf::from(reader.read_string()?)),
+        61 => BridgeLibraryCommand::ShowTrackInLibrary(into_path(reader.read_string()?)),
         36 => BridgeLibraryCommand::SetSearchQuery {
             seq: reader.read_u32()?,
             query: reader.read_string()?,
@@ -2688,7 +2693,7 @@ fn parse_library_ui_command(
             },
         },
         45 => BridgeLibraryCommand::RenameRoot {
-            path: PathBuf::from(reader.read_string()?),
+            path: into_path(reader.read_string()?),
             name: reader.read_string()?,
         },
         _ => return Ok(None),
@@ -2974,7 +2979,7 @@ fn read_path_vec(reader: &mut BinaryReader<'_>) -> Result<Vec<PathBuf>, String> 
     Ok(reader
         .read_string_vec()?
         .into_iter()
-        .map(PathBuf::from)
+        .map(into_path)
         .collect())
 }
 
@@ -3429,7 +3434,7 @@ fn encode_playback_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
         .playback
         .current
         .as_ref()
-        .map(|path| path.to_string_lossy().to_string())
+        .map(|path| path_key(path).into_owned())
         .unwrap_or_default();
 
     push_u8(&mut out, state);
@@ -3558,7 +3563,7 @@ fn encode_library_meta_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
     push_u8(&mut out, u8::from(snapshot.library_status.loaded));
     push_u16(&mut out, clamp_u16(snapshot.library.roots.len()));
     for root in &snapshot.library.roots {
-        let root_str = root.path.to_string_lossy().to_string();
+        let root_str = path_key(&root.path).into_owned();
         push_string(&mut out, &root_str);
         push_string(&mut out, &root.name);
         // Why the root is not watched for changes; empty if it is.

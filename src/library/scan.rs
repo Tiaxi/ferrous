@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::path_key::{native_path, path_key};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::fs;
@@ -474,7 +475,7 @@ fn backfill_search_tags_using(
         // renames remain available while an existing library is backfilled.
         let mut pending = Vec::new();
         for path in batch {
-            let path = PathBuf::from(path);
+            let path = native_path(path).into_owned();
             match read_tags(&path) {
                 Some(Ok(tags)) => {
                     let json = serde_json::to_string(&tags).map_err(|error| error.to_string())?;
@@ -493,7 +494,7 @@ fn backfill_search_tags_using(
             if tx
                 .execute(
                     "UPDATE tracks SET search_tags=?2 WHERE path=?1 AND search_tags IS NULL",
-                    params![path.to_string_lossy(), json],
+                    params![path_key(&path), json],
                 )
                 .map_err(|error| error.to_string())?
                 > 0
@@ -759,7 +760,7 @@ fn unfinished_total(total: usize, processed: usize) -> usize {
 /// The rows of `root`, a configured root, as the scan of the root counts
 /// them; none if they cannot be counted.
 fn indexed_track_count(conn: &Connection, root: &Path) -> usize {
-    let root_str = root.to_string_lossy();
+    let root_str = path_key(root);
     conn.prepare_cached(&format!(
         "SELECT COUNT(*) FROM tracks WHERE {ROOT_TRACKS_FILTER}"
     ))
@@ -861,10 +862,11 @@ impl ScanRun<'_> {
                 // the root finds the name to index now.
                 end.needs_full_scan = outcome.needs_full_scan
                     || (scope.is_some()
-                        && outcome
-                            .removed
-                            .iter()
-                            .any(|path| self.library.hard_linked.contains(Path::new(path))));
+                        && outcome.removed.iter().any(|path| {
+                            self.library
+                                .hard_linked
+                                .contains(native_path(path).as_ref())
+                        }));
                 if let Some(hard_linked) = outcome.hard_linked {
                     // The roots inside this one, from before nested roots
                     // were refused, are theirs; the scan skipped them.
@@ -884,9 +886,8 @@ impl ScanRun<'_> {
                 if !outcome.removed.is_empty() {
                     end.changed = true;
                     let stale_set: HashSet<String> = outcome.removed.into_iter().collect();
-                    self.library.remove_where(|track| {
-                        stale_set.contains(track.path.to_string_lossy().as_ref())
-                    });
+                    self.library
+                        .remove_where(|track| stale_set.contains(path_key(&track.path).as_ref()));
                 }
                 RootScanOutcome::log_notes(&outcome.notes);
                 if stopped.is_none() {
@@ -1374,7 +1375,7 @@ fn cache_external_read(
     }
     // The cache is not needed to show the file, so a row that cannot be read
     // counts as none.
-    let stored = stored_track(conn, &path.to_string_lossy()).unwrap_or(None);
+    let stored = stored_track(conn, &path_key(path)).unwrap_or(None);
     let Ok(update) = row_update(read, || Ok::<_, std::convert::Infallible>(stored));
     update.into_indexed()
 }
@@ -1393,11 +1394,7 @@ fn load_external_track_cache_from_conn(
           AND mtime_ns = ?2
           AND size_bytes = ?3
         ",
-        params![
-            path.to_string_lossy().to_string(),
-            fingerprint.mtime_ns,
-            fingerprint.size_bytes,
-        ],
+        params![path_key(path), fingerprint.mtime_ns, fingerprint.size_bytes,],
         indexed_track_from_row,
     )
     .ok()
@@ -1548,7 +1545,7 @@ fn store_external_track_cache_in_conn(
             search_tags = excluded.search_tags
         ",
         params![
-            path.to_string_lossy().to_string(),
+            path_key(path),
             indexed.title.as_str(),
             indexed.artist.as_str(),
             indexed.album.as_str(),
@@ -1613,7 +1610,7 @@ fn refresh_indexed_metadata_in_conn(
         let read = read_track_catching_panic(path, covers);
         failures.note(path, &read);
         let complete = read.is_complete();
-        let path_string = path.to_string_lossy().to_string();
+        let path_string = path_key(path);
         let state = file_state(path);
         let fingerprint = state.map(|(fingerprint, _)| fingerprint);
         // An edit saves the file by replacing it, which gives it another
@@ -2107,7 +2104,7 @@ fn is_case_only_rename(current: &Path, target: &Path) -> bool {
     if current == target {
         return false;
     }
-    current.to_string_lossy().to_lowercase() == target.to_string_lossy().to_lowercase()
+    path_key(current).to_lowercase() == path_key(target).to_lowercase()
 }
 
 /// Renames the files on disk and moves their library rows to the new paths.
@@ -2337,7 +2334,7 @@ fn read_renamed_track_rows<'a>(
         let read = read_track_catching_panic(new_path, covers);
         failures.note(new_path, &read);
         let complete = read.is_complete();
-        let old_key = old_path.to_string_lossy().to_string();
+        let old_key = path_key(old_path).into_owned();
         let update = row_update(read, || stored_track(tx, &old_key))?;
         if old_path == new_path {
             refreshed.insert(new_path.clone(), update.into_indexed());
@@ -2349,7 +2346,7 @@ fn read_renamed_track_rows<'a>(
         rows.push(RenamedTrackRow {
             new_path,
             old_key,
-            new_key: new_path.to_string_lossy().to_string(),
+            new_key: path_key(new_path).into_owned(),
             update,
             complete,
             fingerprint,
@@ -2564,7 +2561,7 @@ fn insert_indexed_tracks(conn: &mut Connection, root: &Path, paths: &[PathBuf]) 
             let (fingerprint, file_id) = file_state(path).expect("fixture fingerprint");
             let task = MetadataTask {
                 path: path.clone(),
-                path_string: path.to_string_lossy().to_string(),
+                path_string: path_key(path).into_owned(),
                 mtime_ns: fingerprint.mtime_ns,
                 size_bytes: fingerprint.size_bytes,
                 file_id,
@@ -2572,7 +2569,7 @@ fn insert_indexed_tracks(conn: &mut Connection, root: &Path, paths: &[PathBuf]) 
             let read = read_track_catching_panic(path, EmbeddedCoverCache::shared());
             apply_metadata_result(
                 &mut writer,
-                &root.to_string_lossy(),
+                &path_key(root),
                 unix_ts_i64(),
                 &SeenRows::new(&HashMap::new(), &HashMap::new()),
                 MetadataResult { task, read },
@@ -2631,7 +2628,7 @@ fn descendant_prefix(root: &str) -> String {
 
 fn insert_root(conn: &Connection, root: &Path, name: &str) -> Result<(), String> {
     let now = unix_ts_i64();
-    let root_str = root.to_string_lossy().to_string();
+    let root_str = path_key(root);
     let trimmed_name = normalize_root_name(name);
     conn.execute(
         "INSERT OR IGNORE INTO roots(path, name, added_at) VALUES (?1, ?2, ?3)",
@@ -2645,7 +2642,7 @@ fn insert_root(conn: &Connection, root: &Path, name: &str) -> Result<(), String>
 }
 
 fn update_root_name(conn: &Connection, root: &Path, name: &str) -> Result<(), String> {
-    let root_str = root.to_string_lossy().to_string();
+    let root_str = path_key(root);
     let trimmed_name = normalize_root_name(name);
     let changed = conn
         .execute(
@@ -2661,7 +2658,7 @@ fn update_root_name(conn: &Connection, root: &Path, name: &str) -> Result<(), St
 
 pub(super) fn remove_root_and_purge(conn: &Connection, root: &Path) -> Result<(), String> {
     let root = resolve_root_path(root);
-    let root_str = root.to_string_lossy().to_string();
+    let root_str = path_key(&root);
 
     // Take the write lock up front, like the library's other write
     // transactions, so a concurrent writer is waited for.
@@ -3054,8 +3051,10 @@ fn load_existing_tracks_in_scope(
         .map_err(|e| format!("failed to read the indexed tracks: {e}"))?;
     let root_prefix = descendant_prefix(root_str);
     let mut existing = HashMap::new();
-    for path in scope {
-        let path_str = path.to_string_lossy();
+    for path_str in scope
+        .iter()
+        .flat_map(|path| crate::path_key::scope_keys(path))
+    {
         let below = descendant_prefix(&path_str);
         let rows = stmt
             .query_map(
@@ -3113,7 +3112,7 @@ fn existing_track_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExistingTrack
 }
 
 fn existing_track_state(item: ExistingTrackRow) -> (String, ExistingTrackScanState) {
-    let path = Path::new(&item.0);
+    let path = native_path(&item.0);
     let file_stem = path
         .file_stem()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
@@ -3122,14 +3121,16 @@ fn existing_track_state(item: ExistingTrackRow) -> (String, ExistingTrackScanSta
     let suspicious_metadata = item.7
         || item.1.trim().is_empty()
         || (item.2.is_none() && filename_fallback && leading_track_number(&file_stem).is_some())
-        || (missing_duration && is_raw_surround_file(path));
+        || (missing_duration && is_raw_surround_file(&path));
     let cover_stamp = stamp_from_column(item.9);
     let state = ExistingTrackScanState {
         row: RowState::new(item.3, item.4, &item.8, cover_stamp, item.10),
         has_cover_path: item.5 != 0,
         suspicious_metadata,
         cover_stamp,
-        cover_in_folder: !item.8.is_empty() && Path::new(&item.8).parent() == path.parent(),
+        // Folder cover paths are display strings, unlike track keys.
+        cover_in_folder: !item.8.is_empty()
+            && Path::new(&item.8).parent() == Path::new(path.to_string_lossy().as_ref()).parent(),
     };
     (item.0, state)
 }
@@ -3544,9 +3545,7 @@ impl LibraryWalk<'_> {
         metadata: &std::io::Result<std::fs::Metadata>,
     ) -> bool {
         if let Some(existing) = self.videos {
-            if let (Ok(metadata), Some(seen)) =
-                (metadata, existing.get(path.to_string_lossy().as_ref()))
-            {
+            if let (Ok(metadata), Some(seen)) = (metadata, existing.get(path_key(path).as_ref())) {
                 let fingerprint = fingerprint_of(metadata);
                 if seen.row.file_id == Some(FileId::of(metadata))
                     && seen.row.size_bytes == fingerprint.size_bytes
@@ -4475,7 +4474,7 @@ fn scan_root_in(
     #[cfg(test)]
     scan_test_hooks::before_walk(&root);
 
-    let root_str = root.to_string_lossy().to_string();
+    let root_str = path_key(&root);
     let existing = match scope {
         Some(scope) => load_existing_tracks_in_scope(conn, &root_str, scope)?,
         None => load_existing_tracks_for_root(conn, &root_str),
@@ -4536,7 +4535,7 @@ fn scan_root_in(
             }
             scan.discovered = scan.discovered.saturating_add(1);
 
-            let path_string = path.to_string_lossy().to_string();
+            let path_string = path_key(&path).into_owned();
             seen_paths.insert(path_string.clone());
 
             let existing_state = existing.get(&path_string);
@@ -4642,7 +4641,7 @@ fn scan_root_in(
     // Confirmed non-tracks go even when the root looks offline.
     let non_track_rows: Vec<String> = existing
         .keys()
-        .filter(|p| walk.non_tracks.contains(Path::new(p)))
+        .filter(|p| walk.non_tracks.contains(native_path(p).as_ref()))
         .cloned()
         .collect();
     // Rows reached through links into another root, indexed before that
@@ -4685,7 +4684,7 @@ fn scan_root_in(
     } else {
         existing
             .keys()
-            .filter(|p| !seen_paths.contains(*p) && !walk.keeps(Path::new(p)))
+            .filter(|p| !seen_paths.contains(*p) && !walk.keeps(&native_path(p)))
             .cloned()
             .collect()
     };
@@ -4793,7 +4792,7 @@ fn linked_duplicate_rows(
         let has_rows: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM tracks WHERE root_path = ?1)",
-                params![other.to_string_lossy()],
+                params![path_key(other)],
                 |row| row.get(0),
             )
             .map_err(|e| e.to_string())?;
@@ -4806,9 +4805,9 @@ fn linked_duplicate_rows(
         return Ok(Some(duplicates));
     }
     for path in existing.keys() {
-        let row_path = Path::new(path);
+        let row_path = native_path(path);
         // A row inside another root is not reached through a link into it.
-        if walk.non_tracks.contains(row_path)
+        if walk.non_tracks.contains(row_path.as_ref())
             || walk
                 .other_roots
                 .iter()
@@ -4830,16 +4829,13 @@ fn linked_duplicate_rows(
         else {
             continue;
         };
-        // A path that is not UTF-8 is stored lossily, so a row with the same
-        // text may be another file's.
-        let (Some(target), Some(owner)) = (target.to_str(), owner.to_str()) else {
-            continue;
-        };
-        if root_has_row(conn, target, owner)? {
+        let target = path_key(&target);
+        let owner = path_key(owner);
+        if root_has_row(conn, &target, &owner)? {
             duplicates.push(LinkedDuplicate {
                 path: path.clone(),
-                target: target.to_owned(),
-                owner: owner.to_owned(),
+                target: target.into_owned(),
+                owner: owner.into_owned(),
             });
         }
     }
@@ -5327,7 +5323,7 @@ fn refresh_cover_paths_in_conn(
         let read = read_track_catching_panic(path, covers);
         failures.note(path, &read);
         let complete = read.is_complete();
-        let path_string = path.to_string_lossy().to_string();
+        let path_string = path_key(path);
         let update = row_update(read, || stored_track(conn, &path_string))?;
         if let RowUpdate::Write {
             indexed,
@@ -5380,7 +5376,7 @@ pub(crate) fn refresh_cover_paths_for_tracks_with_override(
     let cover_path_string = cover_path.to_string_lossy().to_string();
 
     for path in paths {
-        let path_string = path.to_string_lossy().to_string();
+        let path_string = path_key(path);
         conn.execute(
             r"
             UPDATE tracks
@@ -5406,11 +5402,7 @@ pub(crate) fn refresh_cover_paths_for_tracks_with_override(
                 indexed_at = ?3
             WHERE path = ?1
             ",
-            params![
-                path.to_string_lossy().to_string(),
-                cover_path_string.as_str(),
-                now
-            ],
+            params![path_string, cover_path_string.as_str(), now],
         )
         .map_err(|e| format!("failed to refresh external track cover path: {e}"))?;
     }
@@ -5736,6 +5728,67 @@ mod tests {
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded.get(&path_a), Some(&indexed_a));
         assert!(!loaded.contains_key(&path_b));
+    }
+
+    #[test]
+    fn native_paths_survive_rescan_restart_and_external_cache() {
+        use crate::vorbis_comment_scan::fixtures::{comment_block, flac};
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = test_dir("native-paths");
+        let root = dir.join("music");
+        fs::create_dir_all(&root).unwrap();
+        let paths = [
+            (
+                root.join(std::ffi::OsStr::from_bytes(b"song\xff.flac")),
+                "Raw",
+            ),
+            (root.join("song�.flac"), "Unicode"),
+            (root.join("song%FF.flac"), "Literal"),
+        ];
+        let open = || {
+            let conn = Connection::open(dir.join("library.sqlite3")).unwrap();
+            init_schema(&conn).unwrap();
+            conn
+        };
+        let conn = open();
+        for (path, title) in &paths {
+            write_stub(
+                path,
+                &flac(&[&comment_block(&[format!("TITLE={title}").as_bytes()])]),
+            );
+        }
+        let check = |conn: &Connection| {
+            let mut snapshot = LibrarySnapshot::default();
+            load_snapshot(conn, &mut snapshot);
+            assert_eq!(snapshot.tracks.len(), paths.len());
+            for (path, title) in &paths {
+                let row = snapshot.tracks.iter().find(|t| t.path == *path).unwrap();
+                assert_eq!(&row.title, title);
+            }
+        };
+        for _ in 0..2 {
+            let result = scan_root(&conn, &root, &mut |_| {}, &mut |_, _| {}).unwrap();
+            assert!(result.problem.is_none(), "{:?}", result.problem);
+            check(&conn);
+        }
+        // The fingerprint cannot distinguish two cache entries by itself.
+        let stamp = TrackFileFingerprint {
+            mtime_ns: 42,
+            size_bytes: 10,
+        };
+        for (path, _) in &paths {
+            store_external_track_cache_in_conn(&conn, path, stamp, &read_track_info(path)).unwrap();
+        }
+        drop(conn);
+        let conn = open();
+        check(&conn);
+        for (path, title) in paths {
+            let cached = load_external_track_cache_from_conn(&conn, &path, stamp).unwrap();
+            assert_eq!(cached.title, title);
+        }
+        drop(conn);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

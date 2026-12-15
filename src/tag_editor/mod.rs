@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::path_key::{native_path, path_key};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 #[cfg(unix)]
@@ -308,7 +309,7 @@ fn file_name_for_path(path: &Path) -> String {
 
 fn directory_for_path(path: &Path) -> String {
     path.parent()
-        .map(|value| value.to_string_lossy().into_owned())
+        .map(|value| path_key(value).into_owned())
         .unwrap_or_default()
 }
 
@@ -363,7 +364,7 @@ fn load_standard_row(path: &Path) -> Result<TagEditorRow, String> {
     let format_kind = lofty_file_type_label(tagged.file_type()).to_string();
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
     let mut row = TagEditorRow {
-        path: path.to_string_lossy().into_owned(),
+        path: path_key(path).into_owned(),
         file_name: file_name_for_path(path),
         directory: directory_for_path(path),
         format_kind,
@@ -446,7 +447,7 @@ fn load_raw_row(path: &Path) -> Result<TagEditorRow, String> {
     })?;
     let tagged = read_appended_apev2_text_metadata(path).unwrap_or_default();
     let mut row = TagEditorRow {
-        path: path.to_string_lossy().into_owned(),
+        path: path_key(path).into_owned(),
         file_name: file_name_for_path(path),
         directory: directory_for_path(path),
         format_kind: "APEv2".to_string(),
@@ -500,7 +501,7 @@ fn derive_library_path_context(
             let std::path::Component::Normal(name) = component else {
                 return None;
             };
-            Some(name.to_string_lossy().into_owned())
+            Some(path_key(Path::new(name)).into_owned())
         })
         .collect::<Vec<_>>();
 
@@ -523,7 +524,7 @@ fn derive_library_path_context(
         });
     }
 
-    let root_key = root.path.to_string_lossy();
+    let root_key = path_key(&root.path);
     let album_folder = components[1].clone();
     let section_key = if components.len() >= 4 {
         Some(section_row_key(
@@ -553,7 +554,7 @@ fn resolve_library_selection_paths(
             .track_path
             .as_deref()
             .or(selection.path.as_deref())
-            .map(PathBuf::from)
+            .map(|key| native_path(key).into_owned())
             .into_iter()
             .collect(),
         "section" => {
@@ -593,7 +594,7 @@ fn resolve_library_selection_paths(
         _ => selection
             .path
             .as_deref()
-            .map(PathBuf::from)
+            .map(|key| native_path(key).into_owned())
             .into_iter()
             .collect(),
     }
@@ -625,9 +626,9 @@ fn resolve_selection_paths(selections: &[SelectionEntry]) -> Result<Vec<PathBuf>
                 resolve_library_selection_paths(&LibrarySnapshot::default(), selection)
             }
         } else if let Some(path) = selection.path.as_deref() {
-            vec![PathBuf::from(path)]
+            vec![native_path(path).into_owned()]
         } else if let Some(path) = selection.track_path.as_deref() {
-            vec![PathBuf::from(path)]
+            vec![native_path(path).into_owned()]
         } else {
             Vec::new()
         };
@@ -663,7 +664,7 @@ fn sanitized_filename_part(text: &str) -> String {
 }
 
 fn rename_target_path_for_row(row: &TagEditorRow) -> Result<PathBuf, String> {
-    let current_path = PathBuf::from(&row.path);
+    let current_path = native_path(&row.path);
     let parent = current_path.parent().ok_or_else(|| {
         format!(
             "missing parent directory for {}",
@@ -930,7 +931,9 @@ fn apply_raw_row(
 
 pub(crate) fn parse_paths_blob(blob: &[u8]) -> Result<Vec<PathBuf>, String> {
     match serde_json::from_slice::<PathsEnvelope>(blob) {
-        Ok(PathsEnvelope::Paths(paths)) => Ok(paths.into_iter().map(PathBuf::from).collect()),
+        Ok(PathsEnvelope::Paths(paths)) => {
+            Ok(paths.into_iter().map(crate::path_key::into_path).collect())
+        }
         Ok(PathsEnvelope::Request(request)) => resolve_selection_paths(&request.selections),
         Ok(PathsEnvelope::Entries(entries)) => resolve_selection_paths(&entries),
         Err(error) => Err(format!("invalid tag editor paths blob: {error}")),
@@ -963,7 +966,7 @@ pub(crate) fn load_rows_for_paths(paths: &[PathBuf]) -> LoadResponse {
         match loaded {
             Ok(row) => rows.push(row),
             Err(error) => failures.push(LoadFailure {
-                path: path.to_string_lossy().into_owned(),
+                path: path_key(path).into_owned(),
                 error,
             }),
         }
@@ -972,7 +975,7 @@ pub(crate) fn load_rows_for_paths(paths: &[PathBuf]) -> LoadResponse {
         rows,
         resolved_paths: paths
             .iter()
-            .map(|path| path.to_string_lossy().into_owned())
+            .map(|path| path_key(path).into_owned())
             .collect(),
         failures,
         error: None,
@@ -1000,7 +1003,7 @@ pub(crate) fn save_rows(request: SaveRequest) -> SaveResponse {
         let changed = save_row.changed_fields();
         saved_fields.extend(changed.iter().copied());
         let row = save_row.row;
-        let path = PathBuf::from(&row.path);
+        let path = native_path(&row.path);
         // A panic while saving one file fails that file, and the others are
         // still saved and reported.
         let result = panic_guard::catch(&format!("saving '{}'", path.display()), || {
@@ -1073,12 +1076,12 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
     let mut renames = Vec::new();
     let source_paths = rows
         .iter()
-        .map(|row| PathBuf::from(&row.path))
+        .map(|row| native_path(&row.path).into_owned())
         .collect::<HashSet<_>>();
     let mut claimed_targets = HashMap::<PathBuf, String>::new();
 
     for row in rows {
-        let current_path = PathBuf::from(&row.path);
+        let current_path = native_path(&row.path).into_owned();
         let target_path = match rename_target_path_for_row(row) {
             Ok(path) => path,
             Err(error) => {
@@ -1100,7 +1103,7 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
         if let Some(previous_owner) = claimed_targets.get(&target_path) {
             results.push(refused_rename(
                 row.path.clone(),
-                Some(target_path.to_string_lossy().into_owned()),
+                Some(path_key(&target_path).into_owned()),
                 format!("target conflicts with another selected file: {previous_owner}").into(),
             ));
             continue;
@@ -1114,7 +1117,7 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
         {
             results.push(occupied_target(
                 row.path.clone(),
-                target_path.to_string_lossy().into_owned(),
+                path_key(&target_path).into_owned(),
             ));
             continue;
         }
@@ -1128,7 +1131,7 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
                 let error = other.err().unwrap_or_else(EditFailure::file_changed);
                 results.push(refused_rename(
                     row.path.clone(),
-                    Some(target_path.to_string_lossy().into_owned()),
+                    Some(path_key(&target_path).into_owned()),
                     error,
                 ));
                 continue;
@@ -1143,7 +1146,7 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
     let mut index = 0;
     while index < results.len() {
         let target = &results[index].path;
-        if let Some(path) = claimed_targets.remove(Path::new(target)) {
+        if let Some(path) = claimed_targets.remove(native_path(target).as_ref()) {
             results.push(occupied_target(path, target.clone()));
         }
         index += 1;
@@ -1151,12 +1154,7 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
     renames.retain(|(_, target)| claimed_targets.contains_key(target));
     let renamed_pairs = renames
         .iter()
-        .map(|(from, to)| {
-            (
-                from.to_string_lossy().into_owned(),
-                to.to_string_lossy().into_owned(),
-            )
-        })
+        .map(|(from, to)| (path_key(from).into_owned(), path_key(to).into_owned()))
         .collect();
     RenamePlan {
         revisions,
@@ -1230,7 +1228,7 @@ pub(crate) fn rename_rows_with_refresh(request: RenameRequest) -> (RenameRespons
     let moved_revision = |old: &str, new: &str| {
         revisions
             .get(old)
-            .and_then(|revision| revision.after_rename(Path::new(new)))
+            .and_then(|revision| revision.after_rename(&native_path(new)))
             .map(FileRevision::token)
     };
     let refresh = match rename_indexed_metadata_paths(&renames) {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::path_key::path_key;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -53,7 +54,7 @@ pub(super) fn process_apply_album_art_event(
 ) -> SnapshotUrgency {
     if let Some(error) = event.error.as_ref() {
         let error = BridgeError::error(ErrorCategory::Library, error.clone())
-            .about(event.track_path.to_string_lossy());
+            .about(path_key(&event.track_path));
         send_error(event_tx, error);
         if event.indexed_by_path.is_empty() {
             return SnapshotUrgency::None;
@@ -380,7 +381,7 @@ fn process_track_change(
 /// The warning the user is shown for a file that is cut off, about the file:
 /// playback goes on to the next track at the cut.
 pub(super) fn file_ends_early(path: &std::path::Path, message: String) -> BridgeError {
-    BridgeError::warning(ErrorCategory::Playback, message).about(path.to_string_lossy())
+    BridgeError::warning(ErrorCategory::Playback, message).about(path_key(path))
 }
 
 /// The error the user is shown for `error`, about its file, with why a
@@ -412,7 +413,7 @@ fn playback_error(error: &crate::playback::PlaybackError) -> BridgeError {
         subject: error
             .path
             .as_deref()
-            .map(|path| path.to_string_lossy().into_owned())
+            .map(|path| path_key(path).into_owned())
             .unwrap_or_default(),
         message: if error.outcome == PlaybackErrorOutcome::ScrubFailed {
             "[scrub-failed]".into()
@@ -969,7 +970,7 @@ pub(super) fn tick_lastfm_playback_at(
         .source_path
         .as_ref()
         .zip(state.playback.current.as_ref())
-        .is_some_and(|(source, path)| source == &path.to_string_lossy());
+        .is_some_and(|(source, path)| source == &path_key(path));
     if metadata_matches_current {
         tracker.artist = state.metadata.artist.trim().to_string();
         tracker.track = state.metadata.title.trim().to_string();
@@ -1522,7 +1523,7 @@ pub(super) fn metadata_to_read_again(state: &mut BridgeState) -> Option<PathBuf>
     drop_stale_playing_file_read(state);
     let read = state.playing_file_read.as_mut()?;
     let shown = &state.metadata;
-    let shows_file = shown.source_path.as_deref().map(Path::new) == Some(read.path.as_path());
+    let shows_file = shown.source_path.as_deref() == Some(path_key(&read.path).as_ref());
     if shows_file && read.reported.is_some() && shown.file_fingerprint == read.reported {
         read.reported = None;
     }
@@ -1544,7 +1545,7 @@ fn follow_current_track_cover(state: &mut BridgeState, upserted: &[Arc<LibraryTr
     let Some(current) = state.playback.current.as_ref() else {
         return;
     };
-    if state.metadata.source_path.as_deref().map(Path::new) != Some(current.as_path()) {
+    if state.metadata.source_path.as_deref() != Some(path_key(current).as_ref()) {
         return;
     }
     let Some(track) = upserted.iter().rev().find(|track| &track.path == current) else {

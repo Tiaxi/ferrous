@@ -3,7 +3,7 @@
 #include "TagEditorTableModel.h"
 
 #include <QFileInfo>
-#include <QDir>
+#include <QUrl>
 #include <QVariantMap>
 
 #include <algorithm>
@@ -328,9 +328,9 @@ void TagEditorTableModel::applyRenameResults(
         const auto renamed = newPathsByPath.constFind(item.path);
         if (renamed != newPathsByPath.constEnd()) {
             item.path = renamed.value();
-            const QFileInfo info(item.path);
-            item.fileName = info.fileName();
-            item.directory = info.dir().absolutePath();
+            // Renames stay in the same folder. Keep its exact key.
+            item.fileName = item.path.startsWith(QStringLiteral("file://"))
+                ? QUrl(item.path).fileName() : QFileInfo(item.path).fileName();
             item.errorText.clear();
             item.renameFailed = false;
         } else if (errorsByPath.contains(item.path)) {
@@ -352,7 +352,9 @@ QVariant TagEditorTableModel::fieldData(const TagEditorRowState &row, int role) 
     case FileNameRole:
         return row.fileName;
     case DirectoryRole:
-        return row.directory;
+        // Only the label is lossy. Auto-numbering groups by the folder key.
+        return row.directory.startsWith(QStringLiteral("file://"))
+            ? QUrl(row.directory).toLocalFile() : row.directory;
     case FormatKindRole:
         return row.formatKind;
     case TitleRole:

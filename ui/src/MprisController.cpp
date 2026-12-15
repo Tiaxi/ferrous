@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "MprisController.h"
+#include "TrackPath.h"
 
 #include "BridgeClient.h"
 #include "DiagnosticsLog.h"
@@ -484,7 +485,7 @@ QString MprisController::localPathForOpenUri(const QString &uri) {
     if (!url.isValid() || !url.isLocalFile()) {
         return {};
     }
-    return url.toLocalFile();
+    return TrackPath::fromLocalUrl(url);
 }
 
 bool MprisController::openUri(const QString &uri) {
@@ -785,7 +786,7 @@ QVariantMap MprisController::buildMetadata() const {
     if (!trackPath.isEmpty()) {
         out.insert(
             QStringLiteral("xesam:url"),
-            QUrl::fromLocalFile(trackPath).toString(QUrl::FullyEncoded));
+            TrackPath::fileUrl(trackPath));
     }
 
     QString title = m_bridge->currentTrackTitle().trimmed();

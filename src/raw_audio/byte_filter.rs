@@ -213,10 +213,13 @@ pub(crate) fn filter_raw_surround_source(source: &gst::Element) {
     if !source.has_property("location") {
         return;
     }
-    let Ok(Some(location)) = source.property_value("location").get::<Option<String>>() else {
+    let Ok(Some(location)) = source
+        .property_value("location")
+        .get::<Option<std::path::PathBuf>>()
+    else {
         return;
     };
-    filter_raw_surround_source_to(source, audio_byte_range(Path::new(&location)));
+    filter_raw_surround_source_to(source, audio_byte_range(&location));
 }
 
 /// [`filter_raw_surround_source`] with the audio `range` of the file the

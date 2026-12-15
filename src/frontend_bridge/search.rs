@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use crate::path_key::{path_key, path_label};
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -131,7 +132,7 @@ impl SearchRowAccumulator {
     ) -> Option<RankedSearchRow> {
         let context = derive_hit_context(hit, &self.roots, &self.roots_by_path)?;
 
-        let hit_path_string = hit.path.to_string_lossy().to_string();
+        let hit_path_string = path_key(&hit.path).into_owned();
         let hit_artist = if hit.artist.trim().is_empty() {
             context.artist_name.clone()
         } else {
@@ -469,8 +470,8 @@ impl AlbumTrackPlace {
     fn of(hit: &LibrarySearchTrack, context: &TreePathContext) -> Option<Self> {
         let album_key = context.album_key.clone()?;
         let album = context.album_folder.clone().unwrap_or_default();
-        let section = context.section_name.clone().unwrap_or_default();
-        let path = hit.path.to_string_lossy().into_owned();
+        let section = context.section_name.as_deref().unwrap_or_default();
+        let path = path_key(&hit.path).into_owned();
         Some(Self {
             artist: (
                 CollationKey::new(&context.artist_name),
@@ -483,7 +484,10 @@ impl AlbumTrackPlace {
                 Some(name) if is_main_album_disc_section(name) => 1,
                 Some(_) => 2,
             },
-            section: (CollationKey::new(&section), section),
+            section: (
+                CollationKey::new(section),
+                context.section_key.clone().unwrap_or_default(),
+            ),
             track_rank: tree_track_rank(hit.track_no, filename_track_number(&hit.path)),
             path: (CollationKey::new(&path), path),
         })
@@ -669,7 +673,7 @@ pub(super) fn derive_tree_path_context_for_root(
             let std::path::Component::Normal(name) = component else {
                 return None;
             };
-            Some(name.to_string_lossy().to_string())
+            Some(path_key(Path::new(name)).into_owned())
         })
         .collect::<Vec<_>>();
     if components.is_empty() {
@@ -681,14 +685,14 @@ pub(super) fn derive_tree_path_context_for_root(
     } else if fallback_artist.trim().is_empty() {
         String::from("Unknown Artist")
     } else {
-        fallback_artist.trim().to_string()
+        path_key(Path::new(fallback_artist.trim())).into_owned()
     };
     let artist_key = artist_row_key(&root.root_key, &artist_name);
-    let track_key = track_row_key(&path.to_string_lossy());
+    let track_key = track_row_key(&path_key(path));
 
     if components.len() <= 2 {
         return Some(TreePathContext {
-            artist_name,
+            artist_name: path_label(&artist_name).into_owned(),
             artist_key,
             root_label: root.root_label.clone(),
             album_folder: None,
@@ -717,13 +721,13 @@ pub(super) fn derive_tree_path_context_for_root(
     let is_disc_section_album_track =
         components.len() == 4 && is_main_album_disc_section(&components[2]);
     Some(TreePathContext {
-        artist_name: artist_name.clone(),
+        artist_name: path_label(&artist_name).into_owned(),
         artist_key,
         root_label: root.root_label.clone(),
-        album_folder: Some(album_folder.clone()),
+        album_folder: Some(path_label(&album_folder).into_owned()),
         album_key: Some(album_key),
         section_key,
-        section_name: (components.len() >= 4).then(|| components[2].clone()),
+        section_name: (components.len() >= 4).then(|| path_label(&components[2]).into_owned()),
         track_key,
         is_main_level_album_track,
         is_disc_section_album_track,
@@ -738,7 +742,7 @@ pub(super) fn derive_tree_path_context(
     let root = pick_root_for_path(roots, path)?;
     let prepared = PreparedSearchRoot {
         path: root.path.clone(),
-        root_key: root.path.to_string_lossy().to_string(),
+        root_key: path_key(&root.path).into_owned(),
         root_label: root.search_label(),
     };
     derive_tree_path_context_for_root(path, &prepared, fallback_artist)
@@ -757,7 +761,7 @@ pub(super) fn keyed_roots(roots: &[LibraryRoot]) -> Vec<KeyedRoot<'_>> {
         .iter()
         .map(|root| KeyedRoot {
             path: &root.path,
-            key: root.path.to_string_lossy(),
+            key: path_key(&root.path),
             depth: root.path.components().count(),
         })
         .collect()
@@ -812,7 +816,7 @@ pub(super) fn tree_path_parts<'a>(
             continue;
         };
         if let Some(slot) = first.get_mut(count) {
-            *slot = Some(name.to_string_lossy());
+            *slot = Some(path_key(Path::new(name)));
         }
         count += 1;
     }
@@ -823,7 +827,7 @@ pub(super) fn tree_path_parts<'a>(
     let artist_name = match artist_folder {
         Some(folder) if count >= 2 => folder,
         _ if fallback_artist.trim().is_empty() => Cow::Borrowed("Unknown Artist"),
-        _ => Cow::Borrowed(fallback_artist.trim()),
+        _ => path_key(Path::new(fallback_artist.trim())),
     };
     if count <= 2 {
         return Some(TreePathParts {
@@ -1115,7 +1119,7 @@ fn roots_by_path_for_search(roots: &[LibraryRoot]) -> HashMap<PathBuf, PreparedS
                 root.path.clone(),
                 PreparedSearchRoot {
                     path: root.path.clone(),
-                    root_key: root.path.to_string_lossy().to_string(),
+                    root_key: path_key(&root.path).into_owned(),
                     root_label: root.search_label(),
                 },
             )
@@ -2576,6 +2580,15 @@ mod tests {
             track.track_no = number;
             track
         };
+        let raw_section = |title, number| {
+            use std::os::unix::ffi::OsStrExt;
+            let mut track = numbered(title, "Nella Vire", "Quiet Orchard", "x", Some(number));
+            track.path = track
+                .path
+                .with_file_name(std::ffi::OsStr::from_bytes(b"\xff"))
+                .join(format!("{number}.flac"));
+            track
+        };
         // Their titles A–Z are not their album order. The tree plays the
         // album folder's own tracks, then each disc by name; in each, the
         // tagged tracks by number, then those whose file name starts with
@@ -2631,6 +2644,11 @@ mod tests {
                 "prelude",
                 Some(1),
             ),
+            // Lookalike sections stay together even when their track numbers overlap.
+            raw_section("Raw One", 1),
+            raw_section("Raw Two", 2),
+            numbered("Twin One", "Nella Vire", "Quiet Orchard", "�/1", Some(1)),
+            numbered("Twin Two", "Nella Vire", "Quiet Orchard", "�/2", Some(2)),
             // Another album that matches as well ranks the same: its tracks
             // follow as a run of their own, in its order.
             numbered(
@@ -2663,6 +2681,10 @@ mod tests {
             "Amber Road",
             "Copper Bell",
             "Ember Gate",
+            "Raw One",
+            "Raw Two",
+            "Twin One",
+            "Twin Two",
             "Moss Field",
             "Birch Hollow",
             "Ash Tide",

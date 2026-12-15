@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "BridgeClient.h"
+#include "TrackPath.h"
 
 #include "CoverImageProvider.h"
 #include "DiagnosticsLog.h"
@@ -181,14 +182,14 @@ QString normalizeLocalPathArg(const QString &path) {
 
     const QUrl asUrl(trimmed);
     if (asUrl.isValid() && asUrl.isLocalFile()) {
-        const QString localPath = asUrl.toLocalFile().trimmed();
+        const QString localPath = TrackPath::fromLocalUrl(asUrl).trimmed();
         if (!localPath.isEmpty()) {
             return localPath;
         }
     }
 
     if (trimmed.startsWith(QStringLiteral("file://"))) {
-        const QString localPath = QUrl(trimmed).toLocalFile().trimmed();
+        const QString localPath = TrackPath::fromLocalUrl(QUrl(trimmed)).trimmed();
         if (!localPath.isEmpty()) {
             return localPath;
         }
@@ -6352,7 +6353,11 @@ bool BridgeClient::openUrlInFileBrowser(const QString &path, bool containingFold
     QString localPath = path.trimmed();
     const QUrl maybeUrl(localPath);
     if (maybeUrl.isValid() && maybeUrl.isLocalFile()) {
-        localPath = maybeUrl.toLocalFile();
+        localPath = TrackPath::fromLocalUrl(maybeUrl);
+        if (localPath.startsWith(QStringLiteral("file://"))) {
+            return QDesktopServices::openUrl(containingFolder
+                ? maybeUrl.adjusted(QUrl::RemoveFilename) : maybeUrl);
+        }
     }
 
     QFileInfo info(localPath);

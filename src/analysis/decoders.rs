@@ -915,7 +915,7 @@ fn open_selected_pipeline(
     // rather than from the last frame read.
     index_raw_ac3_frames(pipeline.upcast_ref());
     let src = gst::ElementFactory::make("filesrc").build().ok()?;
-    src.set_property("location", path.to_string_lossy().to_string());
+    src.set_property("location", path);
     filter_raw_surround_source(&src);
 
     let decode = start_gstreamer_decode(path, pipeline, &src, audio_track).ok()?;

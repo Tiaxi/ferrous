@@ -75,6 +75,7 @@
 
 #include "../src/FerrousBridgeFfi.h"
 #include "../src/Localization.h"
+#include "../src/TrackPath.h"
 #include "../src/QmlTypes.h"
 #include "../src/BinaryBridgeCodec.h"
 #include <QtEndian>
@@ -320,6 +321,7 @@ private slots:
     void movedRowsGoBackThroughTheBackendAndAreSelected();
     void artworkGoesToTheTrackItWasSearchedForAfterPlaybackMovesOn();
     void aFailedArtworkSearchSaysSoApartFromFindingNothing();
+    void artworkSearchAndApplyUseTheSameNativeTrack();
     void artworkChecksTheSearchTargetBeforeReplacingTheCover_data();
     void artworkChecksTheSearchTargetBeforeReplacingTheCover();
     void aConfirmedRenameRunsOnlyThePreviewedRenames();
@@ -1493,17 +1495,26 @@ QStringList tagEditorColumn(const TagEditorController &editor, const QString &fi
 
 void BridgeClientTest::tagEditorAutoNumberRestartsInEachFolder() {
     TagEditorController editor(nullptr);
-    QVERIFY(loadTagEditorRows(editor, tagEditorRows(5, 3)));
+    auto rows = tagEditorRows(7, 3);
+    auto raw = rows[5].toObject();
+    raw.insert(QStringLiteral("directory"), QStringLiteral("file:///fixture/Album%FF"));
+    rows[5] = raw;
+    auto unicode = rows[6].toObject();
+    unicode.insert(QStringLiteral("directory"), QStringLiteral("/fixture/Album\uFFFD"));
+    rows[6] = unicode;
+    QVERIFY(loadTagEditorRows(editor, rows));
+    QCOMPARE(editor.m_tableModel.data(editor.m_tableModel.index(5), TagEditorTableModel::DirectoryRole).toString(),
+             QStringLiteral("/fixture/Album\uFFFD"));
     QCOMPARE(editor.m_tableModel.fieldValue(3, QStringLiteral("directory")),
              QStringLiteral("/fixture/Album 1"));
 
     editor.autoNumber(1, 1, false, false, true, false);
     QCOMPARE(tagEditorColumn(editor, QStringLiteral("trackNo")),
              (QStringList{QStringLiteral("1"), QStringLiteral("2"), QStringLiteral("3"),
-                          QStringLiteral("1"), QStringLiteral("2")}));
+                          QStringLiteral("1"), QStringLiteral("2"), QStringLiteral("1"), QStringLiteral("1")}));
 
     editor.autoNumber(1, 1, false, false, false, false);
-    QCOMPARE(tagEditorColumn(editor, QStringLiteral("trackNo")).last(), QStringLiteral("5"));
+    QCOMPARE(tagEditorColumn(editor, QStringLiteral("trackNo")).last(), QStringLiteral("7"));
     // The folder is shown, not edited.
     editor.setCell(0, QStringLiteral("directory"), QStringLiteral("/elsewhere"));
     QCOMPARE(editor.m_tableModel.fieldValue(0, QStringLiteral("directory")),
@@ -5873,6 +5884,51 @@ void BridgeClientTest::artworkGoesToTheTrackItWasSearchedForAfterPlaybackMovesOn
     // Closing the dialog drops the target with the suggestions.
     client.clearItunesArtworkSuggestions();
     QVERIFY(client.itunesArtworkTarget().isEmpty());
+}
+
+void BridgeClientTest::artworkSearchAndApplyUseTheSameNativeTrack() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString base = QFileInfo(dir.path()).canonicalFilePath();
+    QVERIFY(QDir(base).mkdir(QStringLiteral("music")));
+    const QString twin = base + QStringLiteral("/music/song\uFFFD.flac");
+    const QByteArray raw = QFile::encodeName(base) + "/music/song\xff.flac";
+    const QString key = TrackPath::fromBytes(raw);
+    // Different albums, so only the selected track should get a picture.
+    QVERIFY(writeTrack(twin, flacWithComments({QStringLiteral("ALBUM=First")})));
+    QCOMPARE(std::rename(QFile::encodeName(twin).constData(), raw.constData()), 0);
+    const auto removeRaw = qScopeGuard([&]() { std::remove(raw.constData()); });
+    const auto original = flacWithComments({QStringLiteral("ALBUM=Other")});
+    QVERIFY(writeTrack(twin, original));
+    const QString artwork = base + QStringLiteral("/suggestion.png");
+    QImage image(4, 4, QImage::Format_RGB32);
+    image.fill(Qt::blue);
+    QVERIFY(image.save(artwork));
+
+    BridgeClient bridge;
+    bridge.appendPaths({key});
+    QTRY_COMPARE(bridge.currentTrackPath(), key);
+    QTRY_COMPARE(bridge.currentTrackAlbum(), QStringLiteral("First"));
+    // No artist means no network request. Supply the suggested image locally.
+    QVERIFY(bridge.currentTrackArtist().isEmpty());
+    bridge.searchCurrentTrackArtworkSuggestions();
+    QTRY_VERIFY(bridge.m_itunesArtworkTarget.contains(QStringLiteral("revision")));
+    QVERIFY(!bridge.m_itunesArtworkTarget.value(QStringLiteral("revision")).toString().isEmpty());
+    bridge.m_itunesArtworkResults = {QVariantMap{{QStringLiteral("normalizedPath"), artwork}}};
+    QSignalSpy errors(&bridge, &BridgeClient::bridgeError);
+    bridge.applyItunesArtworkSuggestion(0);
+    QTRY_VERIFY(!errors.isEmpty() || !bridge.currentTrackCoverPath().isEmpty());
+    QVERIFY(errors.isEmpty());
+    QCOMPARE(bridge.currentTrackCoverTrackPath(), key);
+
+    QFile updated;
+    QVERIFY(updated.open(::open(raw.constData(), O_RDONLY), QIODevice::ReadOnly, QFileDevice::AutoCloseHandle));
+    QFile png(artwork);
+    QVERIFY(png.open(QIODevice::ReadOnly));
+    QVERIFY(updated.readAll().contains(png.readAll()));
+    QFile untouched(twin);
+    QVERIFY(untouched.open(QIODevice::ReadOnly));
+    QCOMPARE(untouched.readAll(), original);
 }
 
 void BridgeClientTest::artworkChecksTheSearchTargetBeforeReplacingTheCover_data() {
@@ -10599,6 +10655,11 @@ void BridgeClientTest::mprisOpenUriOpensOnlyLocalFiles() {
              QStringLiteral("/music/A Song.flac"));
     QCOMPARE(MprisController::localPathForOpenUri(QStringLiteral("  file:///music/album/  ")),
              QStringLiteral("/music/album/"));
+    const auto key = TrackPath::fromBytes("/music/song\xff.flac");
+    QCOMPARE(key, QStringLiteral("file:///music/song%FF.flac"));
+    QCOMPARE(MprisController::localPathForOpenUri(TrackPath::fileUrl(key)), key);
+    QCOMPARE(MprisController::localPathForOpenUri(QStringLiteral("file:///music/song%25FF.flac")),
+             QStringLiteral("/music/song%FF.flac"));
     QVERIFY(MprisController::localPathForOpenUri(QStringLiteral("https://example.com/a.mp3")).isEmpty());
     QVERIFY(MprisController::localPathForOpenUri(QStringLiteral("/music/plain-path.flac")).isEmpty());
     QVERIFY(MprisController::localPathForOpenUri(QStringLiteral("file:")).isEmpty());

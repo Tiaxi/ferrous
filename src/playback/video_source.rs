@@ -130,7 +130,7 @@ mod imp {
             let bin = self.obj();
             let source = glib::Object::builder::<crate::playback::file_source::FileSource>()
                 .property("name", "video-file")
-                .property("location", path.to_string_lossy().to_string())
+                .property("location", &path)
                 .build();
             crate::video::expose_audio(bin.upcast_ref(), source.upcast_ref(), &path, number)?;
             let _ = self.uri.set(uri.to_owned());
