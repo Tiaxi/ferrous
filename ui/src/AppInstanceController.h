@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <QByteArrayList>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -45,7 +46,7 @@ public:
     // activationToken is this process's XDG_ACTIVATION_TOKEN; a second
     // instance forwards it so the primary may take focus on Wayland.
     StartupResult initialize(
-        const QStringList &startupArgs,
+        const QByteArrayList &startupArgs,
         QString *errorMessage = nullptr,
         const QString &activationToken = QString());
     void setOpenHandler(std::function<void(const QStringList &paths)> handler);

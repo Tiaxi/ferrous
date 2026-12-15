@@ -2,6 +2,7 @@
 
 #include "AppInstanceController.h"
 
+#include "TrackPath.h"
 #include "WindowActivation.h"
 
 #include <QDBusAbstractAdaptor>
@@ -11,7 +12,10 @@
 #include <QDBusInterface>
 #include <QDBusReply>
 #include <QString>
+#include <QUrl>
 #include <QVariant>
+
+#include <filesystem>
 
 namespace {
 
@@ -186,12 +190,43 @@ AppInstanceController::AppInstanceController(
 AppInstanceController::~AppInstanceController() = default;
 
 AppInstanceController::StartupResult AppInstanceController::initialize(
-    const QStringList &startupArgs,
+    const QByteArrayList &startupArgs,
     QString *errorMessage,
     const QString &activationToken) {
-    const QStringList sanitized = sanitizeOpenTargets(startupArgs);
     if (errorMessage != nullptr) {
         errorMessage->clear();
+    }
+
+    // The primary may be in another directory. Join native bytes before
+    // encoding the path: even a UTF-8 name can be in a non-UTF-8 directory.
+    QStringList sanitized;
+    for (const QByteArray &arg : startupArgs) {
+        if (arg.startsWith('/')) {
+            sanitized.append(TrackPath::fromBytes(arg));
+            continue;
+        }
+        if (arg.isValidUtf8()) {
+            const QString text = QString::fromUtf8(arg);
+            if (text.trimmed().isEmpty()) {
+                continue;
+            }
+            // As for playlist entries, a colon alone can belong to a filename.
+            const QUrl url(text);
+            if (url.isLocalFile()
+                || (!url.scheme().isEmpty() && text.indexOf(u"://") == url.scheme().size())) {
+                sanitized.append(text);
+                continue;
+            }
+        }
+        std::error_code error;
+        const auto absolute = std::filesystem::absolute(arg.constData(), error);
+        if (error) {
+            if (errorMessage != nullptr) {
+                *errorMessage = QString::fromStdString(error.message());
+            }
+            return StartupResult::ExitWithError;
+        }
+        sanitized.append(TrackPath::fromBytes(QByteArray::fromStdString(absolute.native())));
     }
 
     if (!m_transport || !m_transport->isAvailable()) {
