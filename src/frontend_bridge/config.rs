@@ -18,7 +18,7 @@ use crate::save_cause::SaveProblem;
 
 use super::{
     BridgeError, BridgeSettings, BridgeState, ErrorCategory, KeyboardShortcuts, LibrarySortMode,
-    ViewerFullscreenMode,
+    PlaybackPreferences, ViewerFullscreenMode,
 };
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -99,8 +99,8 @@ pub(super) fn session_snapshot_for_state(state: &BridgeState) -> SessionSnapshot
         library_view_selection_key: state.library_view_selection_key.clone(),
         library_view_anchor_key: state.library_view_anchor_key.clone(),
         library_view_anchor_offset: state.library_view_anchor_offset,
-        repeat_mode: state.playback.repeat_mode,
-        shuffle_enabled: state.playback.shuffle_enabled,
+        repeat_mode: state.playback_preferences.repeat_mode,
+        shuffle_enabled: state.playback_preferences.shuffle_enabled,
         play_next: state.queue_sync.play_next(),
         position: current_path.as_ref().and_then(|_| saved_position(state)),
         unknown_keys: state.session_unknown_keys.clone(),
@@ -221,6 +221,10 @@ pub(super) fn apply_session_restore(
     state.library_view_anchor_offset = session.library_view_anchor_offset;
     state.session_unknown_keys.clone_from(&session.unknown_keys);
     // Before the queue, which the engine orders for shuffle.
+    state.playback_preferences = PlaybackPreferences {
+        repeat_mode: session.repeat_mode,
+        shuffle_enabled: session.shuffle_enabled,
+    };
     state.playback.repeat_mode = session.repeat_mode;
     state.playback.shuffle_enabled = session.shuffle_enabled;
     playback.command(PlaybackCommand::SetRepeatMode(session.repeat_mode));
@@ -1870,14 +1874,16 @@ mod tests {
     fn state_at(position: Duration, playback_state: PlaybackState) -> BridgeState {
         BridgeState {
             queue: vec![p("/a.flac"), p("/b.flac")],
+            playback_preferences: PlaybackPreferences {
+                repeat_mode: RepeatMode::One,
+                shuffle_enabled: true,
+            },
             playback: crate::playback::PlaybackSnapshot {
                 current: Some(p("/b.flac")),
                 current_queue_index: Some(1),
                 current_file: Some(stamp()),
                 position,
                 state: playback_state,
-                repeat_mode: RepeatMode::One,
-                shuffle_enabled: true,
                 ..crate::playback::PlaybackSnapshot::default()
             },
             ..BridgeState::default()
@@ -1957,6 +1963,9 @@ mod tests {
         let (state, commands) = restore_commands(&session);
         assert_eq!(state.playback.repeat_mode, RepeatMode::All);
         assert!(state.playback.shuffle_enabled);
+        let saved = session_snapshot_for_state(&state);
+        assert_eq!(saved.repeat_mode, RepeatMode::All);
+        assert!(saved.shuffle_enabled);
         let summary: Vec<String> = commands.iter().map(|c| format!("{c:?}")).collect();
         assert!(
             matches!(

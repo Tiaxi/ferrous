@@ -178,11 +178,13 @@ fn handle_playback_bridge_command(
             *context.settings_dirty = true;
         }
         BridgePlaybackCommand::SetRepeatMode(mode) => {
+            state.playback_preferences.repeat_mode = *mode;
             context
                 .playback
                 .command(PlaybackCommand::SetRepeatMode(*mode));
         }
         BridgePlaybackCommand::SetShuffle(enabled) => {
+            state.playback_preferences.shuffle_enabled = *enabled;
             context
                 .playback
                 .command(PlaybackCommand::SetShuffle(*enabled));
