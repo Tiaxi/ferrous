@@ -6267,8 +6267,14 @@ mod tests {
 
     #[test]
     fn soundtrack_lengths_follow_duplicate_rows_through_moves_and_undo() {
-        use super::super::{queue::handle_queue_command, BridgeState};
-        use crate::playback::PlaybackEngine;
+        use super::super::{
+            events::{process_metadata_event, process_playback_event},
+            queue::handle_queue_command,
+            BridgeState,
+        };
+        use crate::analysis::AnalysisEngine;
+        use crate::metadata::{MetadataEvent, MetadataService, TrackMetadata};
+        use crate::playback::{PlaybackEngine, PlaybackEvent};
 
         let (tx, _commands) = crossbeam_channel::unbounded();
         let playback = PlaybackEngine::from_command_sender(tx);
@@ -6276,13 +6282,28 @@ mod tests {
         let path = PathBuf::from("/clip.mkv");
         let mut state = BridgeState {
             queue: vec![path.clone(); 5000],
+            playback: PlaybackSnapshot {
+                current: Some(path.clone()),
+                track_token: 7,
+                ..Default::default()
+            },
             queue_details: Arc::new([(path, outside_track("Clip"))].into()),
             ..Default::default()
         };
+        // Stopped on the third copy, which uses the default soundtrack.
+        state.last_current_row = Some((state.queue_sync.revision(), 2));
         state.queue_sync.audio_lengths =
             Arc::new([(0, Duration::from_secs(3)), (1, Duration::from_secs(2))].into());
         let mut relay = QueueRelay::default();
         let mut check = |state: &mut BridgeState, kind, lengths: [f32; 3]| {
+            // Metadata arriving after the move or undo must not clear the
+            // override of the first copy with the same path.
+            let metadata = TrackMetadata {
+                video_token: Some(7),
+                video_duration: Some(Duration::from_secs(245)),
+                ..Default::default()
+            };
+            process_metadata_event(MetadataEvent::Loaded(Box::new(metadata)), state);
             let snapshot = state.snapshot(false);
             let section = decode_queue_section(&queue_sections(&mut relay, [&snapshot]).unwrap());
             state.queue_sync.mark_sent(None);
@@ -6313,6 +6334,27 @@ mod tests {
             assert!(handle_queue_command(undo, &mut state, &playback, &events));
             check(&mut state, kind, [3.0, 2.0, 245.0]);
         }
+
+        // A report made while paused before the redo arrives after it.
+        // Its old index cannot be followed through the journal reset.
+        state.playback.state = PlaybackState::Paused;
+        state.playback.current_queue_index = Some(2);
+        state.last_current_row = None;
+        state.playback.queue_commands = playback.queue_commands_sent();
+        let report = PlaybackEvent::Snapshot(state.playback.clone());
+        let redo = BridgeQueueCommand::Redo(state.queue_undo.state().redo_id);
+        assert!(handle_queue_command(redo, &mut state, &playback, &events));
+        let analysis = AnalysisEngine::from_command_sender(crossbeam_channel::unbounded().0);
+        let (metadata, _) = MetadataService::new();
+        process_playback_event(report, &analysis, &metadata, &events, &mut state);
+        assert_eq!(state.playback.current_queue_index, None);
+        check(&mut state, QUEUE_FULL, [2.0, 245.0, 3.0]);
+
+        // A path alone does not identify a copy to carry across a reset.
+        state.last_current_row = None;
+        let undo = BridgeQueueCommand::Undo(state.queue_undo.state().offer_id);
+        assert!(handle_queue_command(undo, &mut state, &playback, &events));
+        assert_eq!(state.last_current_row, None);
     }
 
     /// A queued file whose tag lacks its title and artist shows its name
