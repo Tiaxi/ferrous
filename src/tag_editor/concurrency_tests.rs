@@ -16,7 +16,7 @@ use lofty::prelude::Accessor;
 
 use super::tests::{assert_saved, dir_entries, edited, load_one, save_json, test_dir};
 use super::{parse_rename_request, rename_rows};
-use crate::artwork::{apply_artwork_to_track, normalize_artwork_file};
+use crate::artwork::{apply_artwork_to_track, artwork_revision, normalize_artwork_file};
 use crate::edit_failure::FailureCause;
 use crate::file_edit_lock::test_hooks::{pause_first_edit, Event};
 use crate::library::index_tracks_for_test;
@@ -78,7 +78,10 @@ fn apply_artwork_in_background(
     artwork: &Path,
 ) -> thread::JoinHandle<crate::artwork::ApplyArtworkOutcome> {
     let (track, artwork) = (track.to_path_buf(), artwork.to_path_buf());
-    thread::spawn(move || apply_artwork_to_track(&track, &artwork).expect("apply artwork"))
+    thread::spawn(move || {
+        let revision = artwork_revision(&track).expect("search");
+        apply_artwork_to_track(&track, &artwork, &revision).expect("apply artwork")
+    })
 }
 
 #[test]

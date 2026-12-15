@@ -718,14 +718,14 @@ fn handle_library_view_command(
         BridgeLibraryCommand::ApplyAlbumArt {
             track_path,
             artwork_path,
-            track_identity,
+            artwork_revision,
         } => {
             if runtime
                 .apply_album_art_tx
                 .send(ApplyAlbumArtRequest {
                     track_path,
                     artwork_path,
-                    track_identity,
+                    artwork_revision,
                 })
                 .is_err()
             {

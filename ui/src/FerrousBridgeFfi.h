@@ -96,6 +96,9 @@ std::uint8_t *ferrous_ffi_rename_gate_rename(
     const std::uint8_t *data,
     std::size_t size,
     std::size_t *len_out);
+// Worker only. Free the opaque UTF-8 token with ferrous_ffi_tag_editor_free_buffer.
+std::uint8_t *ferrous_ffi_artwork_revision(
+    const std::uint8_t *data, std::size_t size, std::size_t *len_out);
 std::uint8_t *ferrous_ffi_tag_editor_load(
     const std::uint8_t *paths_ptr,
     std::size_t paths_len,

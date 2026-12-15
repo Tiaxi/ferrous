@@ -291,12 +291,12 @@ void TranslationTest::albumArtRefusalsAreTranslated() {
                                    "checked. Try again in a moment.")));
 
     // The search did not find it.
-    client.m_itunesArtworkTarget.insert(QStringLiteral("identity"), QVariantMap());
+    client.m_itunesArtworkTarget.insert(QStringLiteral("revision"), QString());
     client.applyItunesArtworkSuggestion(0);
     QCOMPARE(errors.size(), 1);
     QCOMPARE(errors.takeFirst().first().toString(),
-             pseudo(QStringLiteral("The album art was not applied: the track was not found when "
-                                   "the artwork search started.")));
+             pseudo(QStringLiteral("The album art was not applied because the track or "
+                                   "its cover couldn’t be checked. Search again.")));
 }
 
 void TranslationTest::backendStopWithoutAReasonIsTranslated() {

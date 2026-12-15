@@ -192,7 +192,7 @@ pub(crate) fn rewrite_if_unchanged(
         .seek(SeekFrom::Start(0))
         .map_err(|err| format!("failed to rewind {}: {err}", temp.path.display()))?;
     edit(&mut temp.file)?;
-    temp.commit(&target, Some(&metadata))?;
+    temp.commit(&target, Some(&metadata), || Ok(()))?;
     // The rename changes ctime. Read the committed file, even if another
     // writer has already put a different file at the same path.
     temp.file
@@ -210,15 +210,31 @@ pub(crate) fn rewrite_if_unchanged(
 /// Returns a message naming the failed step, as [`rewrite_if_unchanged`]
 /// does, including when the existing file changed during the write.
 pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    replace_file_with(path, bytes, None, || Ok(()))
+}
+
+/// As [`replace_file`], checking related files after flushing the copy.
+pub(crate) fn replace_file_with(
+    path: &Path,
+    bytes: &[u8],
+    expected: Option<FileRevision>,
+    before_rename: impl FnOnce() -> io::Result<()>,
+) -> Result<(), String> {
     let Writable {
         target,
         original,
         metadata,
     } = Writable::open(path)?;
+    if let Some(revision) = expected {
+        revision
+            .check(metadata.revision)
+            .map_err(|err| err.to_string())?;
+    }
     drop(original);
     let mut temp = TempSibling::create_private(&target)?;
     temp.write_all(bytes)?;
-    temp.commit(&target, Some(&metadata)).map_err(String::from)
+    temp.commit(&target, Some(&metadata), before_rename)
+        .map_err(String::from)
 }
 
 /// Create the file `path` holding `bytes`. Nothing that has the name
@@ -231,18 +247,21 @@ pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// Returns a message when something exists at `path`, or when the file
 /// cannot be written, flushed, or moved into place.
 pub(crate) fn create_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    create_file_with(path, bytes, || {})
+    create_file_with(path, bytes, || Ok(()))
 }
 
-/// [`create_file`] that calls `before_rename` once the file is complete, so
-/// tests can create something at `path` right before it is moved there.
-fn create_file_with(path: &Path, bytes: &[u8], before_rename: impl FnOnce()) -> Result<(), String> {
+/// As [`create_file`], checking related files after flushing the copy.
+pub(crate) fn create_file_with(
+    path: &Path,
+    bytes: &[u8],
+    before_rename: impl FnOnce() -> io::Result<()>,
+) -> Result<(), String> {
     let mut temp = TempSibling::create(path)?;
     temp.write_all(bytes)?;
     temp.file
         .sync_all()
         .map_err(|err| format!("failed to flush {}: {err}", temp.path.display()))?;
-    before_rename();
+    before_rename().map_err(|error| error.to_string())?;
     rename_no_replace(&temp.path, path).map_err(|err| {
         if err.kind() == io::ErrorKind::AlreadyExists {
             format!("{} already exists", path.display())
@@ -313,7 +332,7 @@ pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<(), WriteFileError
     temp.file
         .write_all(bytes)
         .map_err(|error| failed(WriteStep::Write, error))?;
-    temp.persist(&target, None)
+    temp.persist(&target, None, || Ok(()))
         .map_err(|(step, error)| failed(step, error))
 }
 
@@ -333,6 +352,7 @@ pub(crate) enum WriteStep {
     CreateTemporary,
     Write,
     Flush,
+    Check,
     Replace,
     FlushDirectory,
 }
@@ -364,6 +384,7 @@ impl std::fmt::Display for WriteFileError {
             }
             WriteStep::Write => write!(f, "failed to write {path}")?,
             WriteStep::Flush => write!(f, "failed to flush {path}")?,
+            WriteStep::Check => write!(f, "failed to check {path}")?,
             WriteStep::Replace => write!(f, "failed to replace {path}")?,
             WriteStep::FlushDirectory => write!(f, "failed to flush the directory of {path}")?,
         }
@@ -703,6 +724,7 @@ impl TempSibling {
         &mut self,
         target: &Path,
         replaced: Option<&KeptMetadata>,
+        before_rename: impl FnOnce() -> io::Result<()>,
     ) -> Result<(), EditFailure> {
         let replacement = replaced
             .map(|replaced| {
@@ -713,7 +735,11 @@ impl TempSibling {
                 Ok::<_, String>((replaced.revision.identity, FileId::of(&copy)))
             })
             .transpose()?;
-        let result = self.persist(target, replaced.map(|metadata| metadata.revision));
+        let result = self.persist(
+            target,
+            replaced.map(|metadata| metadata.revision),
+            before_rename,
+        );
         if let Some((old, new)) = replacement.filter(|_| self.persisted) {
             // Replaced, even when flushing the directory failed after.
             file_identity::replaced(target, old, new);
@@ -723,6 +749,7 @@ impl TempSibling {
                 let message = format!("failed to flush {}: {err}", self.path.display());
                 EditFailure::io(EditStep::Write, &err, message)
             }
+            WriteStep::Check => err.to_string().into(),
             WriteStep::Replace => {
                 let message = format!(
                     "failed to replace {} with {}: {err}",
@@ -746,10 +773,12 @@ impl TempSibling {
         &mut self,
         target: &Path,
         expected: Option<FileRevision>,
+        before_rename: impl FnOnce() -> io::Result<()>,
     ) -> Result<(), (WriteStep, io::Error)> {
         self.file
             .sync_all()
             .map_err(|err| (WriteStep::Flush, err))?;
+        before_rename().map_err(|err| (WriteStep::Check, err))?;
         // Check the resolved directory entry after the potentially slow
         // flush. A new symlink at the target is itself a replacement.
         if let Some(expected) = expected {
@@ -1513,10 +1542,8 @@ mod tests {
         let dir = test_dir("create-race");
         let path = dir.join("cover.png");
 
-        let error = create_file_with(&path, b"ferrous", || {
-            fs::write(&path, b"other program").expect("write competing file");
-        })
-        .expect_err("name was taken");
+        let error = create_file_with(&path, b"ferrous", || fs::write(&path, b"other program"))
+            .expect_err("name was taken");
 
         assert_eq!(error, format!("{} already exists", path.display()));
         assert_eq!(fs::read(&path).expect("read result"), b"other program");

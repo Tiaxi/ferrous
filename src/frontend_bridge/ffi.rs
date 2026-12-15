@@ -1757,6 +1757,35 @@ pub unsafe extern "C" fn ferrous_ffi_bridge_free_search_results(ptr: *mut c_ucha
 }
 
 #[no_mangle]
+/// Capture a search target on a worker. Returns null on failure. Free the
+/// opaque UTF-8 token with [`ferrous_ffi_tag_editor_free_buffer`].
+///
+/// # Safety
+///
+/// `data` must point to `len` readable bytes during this call.
+/// If non-null, `len_out` must be writable for one `usize`.
+pub unsafe extern "C" fn ferrous_ffi_artwork_revision(
+    data: *const c_uchar,
+    len: usize,
+    len_out: *mut usize,
+) -> *mut c_uchar {
+    // SAFETY: The caller guarantees that `len_out` is null or writable.
+    unsafe { write_out(len_out, 0) };
+    ffi_call(
+        "ferrous_ffi_artwork_revision",
+        |_| None,
+        || {
+            // SAFETY: The caller guarantees `len` readable bytes at `data`.
+            let path = std::str::from_utf8(unsafe { input_bytes(data, len) }?).ok()?;
+            let token = crate::artwork::artwork_revision(path.as_ref()).ok()?;
+            // SAFETY: The caller guarantees that `len_out` is null or writable.
+            Some(unsafe { into_raw_buffer(token.into_bytes(), len_out) })
+        },
+    )
+    .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
 /// Read the tags of the files a JSON request names. A file that cannot be
 /// read is reported in the response's failures.
 ///
@@ -2026,7 +2055,7 @@ pub unsafe extern "C" fn ferrous_ffi_properties_load(
 /// # Safety
 ///
 /// `ptr` and `len` must describe a buffer previously returned by one of the
-/// tag editor helpers or by [`ferrous_ffi_properties_load`].
+/// tag editor helpers, [`ferrous_ffi_properties_load`] or [`ferrous_ffi_artwork_revision`].
 pub unsafe extern "C" fn ferrous_ffi_tag_editor_free_buffer(ptr: *mut c_uchar, len: usize) {
     ffi_call(
         "ferrous_ffi_tag_editor_free_buffer",
@@ -2609,15 +2638,10 @@ fn parse_library_collection_command(
         49 => BridgeLibraryCommand::AppendRootByPath {
             root: reader.read_string()?,
         },
-        // Then the track's u64 size and i64 modification time in
-        // milliseconds since the epoch, as the artwork search found them.
         46 => BridgeLibraryCommand::ApplyAlbumArt {
             track_path: PathBuf::from(reader.read_string()?),
             artwork_path: PathBuf::from(reader.read_string()?),
-            track_identity: crate::artwork::TrackFileIdentity {
-                len: reader.read_u64()?,
-                modified_ms: i64::from_le_bytes(reader.read_exact::<8>()?),
-            },
+            artwork_revision: reader.read_string()?,
         },
         47 => BridgeLibraryCommand::RefreshEditedPaths(read_path_vec(reader)?),
         69 => read_queue_items(reader)?,

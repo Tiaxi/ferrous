@@ -345,9 +345,8 @@ pub enum BridgeLibraryCommand {
     ApplyAlbumArt {
         track_path: PathBuf,
         artwork_path: PathBuf,
-        /// The track file as the artwork search found it; nothing is
-        /// written unless it is still that file.
-        track_identity: crate::artwork::TrackFileIdentity,
+        /// Opaque track and cover revision from the artwork search.
+        artwork_revision: String,
     },
     ShowTrackInLibrary(PathBuf),
     SetNodeExpanded {
@@ -1069,7 +1068,7 @@ struct PendingWaveformTrack {
 pub(super) struct ApplyAlbumArtRequest {
     pub(super) track_path: PathBuf,
     pub(super) artwork_path: PathBuf,
-    pub(super) track_identity: crate::artwork::TrackFileIdentity,
+    pub(super) artwork_revision: String,
 }
 
 #[derive(Debug, Clone)]

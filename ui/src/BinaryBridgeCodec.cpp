@@ -1178,13 +1178,12 @@ QByteArray encodeCommandStringPair(quint16 cmdId, const QString &first, const QS
 }
 
 QByteArray encodeCommandApplyAlbumArt(const QString &trackPath, const QString &artworkPath,
-                                      quint64 trackSize, qint64 trackModifiedMs) {
+                                      const QString &revision) {
     QByteArray payload;
-    if (!appendUtf8(payload, trackPath) || !appendUtf8(payload, artworkPath)) {
+    if (!appendUtf8(payload, trackPath) || !appendUtf8(payload, artworkPath)
+        || !appendUtf8(payload, revision)) {
         return {};
     }
-    appendLe<quint64>(payload, trackSize);
-    appendLe<qint64>(payload, trackModifiedMs);
     return finalizeCommand(CmdApplyAlbumArt, payload);
 }
 

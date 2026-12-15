@@ -36,6 +36,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <initializer_list>
 #include <limits>
@@ -319,7 +320,8 @@ private slots:
     void movedRowsGoBackThroughTheBackendAndAreSelected();
     void artworkGoesToTheTrackItWasSearchedForAfterPlaybackMovesOn();
     void aFailedArtworkSearchSaysSoApartFromFindingNothing();
-    void artworkForATrackMovedSinceTheSearchIsRefusedAndWritesNothing();
+    void artworkChecksTheSearchTargetBeforeReplacingTheCover_data();
+    void artworkChecksTheSearchTargetBeforeReplacingTheCover();
     void aConfirmedRenameRunsOnlyThePreviewedRenames();
     void aConfirmedRenameChecksThePreviewedSources_data();
     void aConfirmedRenameChecksThePreviewedSources();
@@ -5850,8 +5852,10 @@ void BridgeClientTest::artworkGoesToTheTrackItWasSearchedForAfterPlaybackMovesOn
     // is noted for the backend to compare.
     client.searchCurrentTrackArtworkSuggestions();
     QTRY_VERIFY_WITH_TIMEOUT(!client.itunesArtworkLoading(), 10000);
-    QTRY_VERIFY(client.m_itunesArtworkTarget.contains(QStringLiteral("identity")));
-    const QFileInfo aInfo(a);
+    QTRY_VERIFY(!client.m_itunesArtworkTarget.value(QStringLiteral("revision")).toString().isEmpty());
+    const QString revision = client.m_itunesArtworkTarget.value(QStringLiteral("revision")).toString();
+    // A previous search finishing late must not replace this search's revision.
+    client.setItunesArtworkRevision(client.m_itunesArtworkGeneration - 1, QStringLiteral("stale"));
     QCOMPARE(client.itunesArtworkTarget().value(QStringLiteral("album")).toString(),
              QStringLiteral("Album A"));
     client.m_itunesArtworkResults = {
@@ -5863,9 +5867,7 @@ void BridgeClientTest::artworkGoesToTheTrackItWasSearchedForAfterPlaybackMovesOn
     client.applyItunesArtworkSuggestion(0);
     QCOMPARE(sent.size(), 1);
     QCOMPARE(sent[0], BinaryBridgeCodec::encodeCommandApplyAlbumArt(
-                          a, QStringLiteral("/fixture/cache/a.jpg"),
-                          static_cast<quint64>(aInfo.size()),
-                          aInfo.fileTime(QFileDevice::FileModificationTime).toMSecsSinceEpoch()));
+                          a, QStringLiteral("/fixture/cache/a.jpg"), revision));
     QCOMPARE(qFromLittleEndian<quint16>(sent[0].constData()), quint16(46));
 
     // Closing the dialog drops the target with the suggestions.
@@ -5873,12 +5875,21 @@ void BridgeClientTest::artworkGoesToTheTrackItWasSearchedForAfterPlaybackMovesOn
     QVERIFY(client.itunesArtworkTarget().isEmpty());
 }
 
-void BridgeClientTest::artworkForATrackMovedSinceTheSearchIsRefusedAndWritesNothing() {
+void BridgeClientTest::artworkChecksTheSearchTargetBeforeReplacingTheCover_data() {
+    QTest::addColumn<QString>("change");
+    for (const char *name : {"moved", "track", "cover", "unchanged"}) {
+        QTest::newRow(name) << QString::fromLatin1(name);
+    }
+}
+
+void BridgeClientTest::artworkChecksTheSearchTargetBeforeReplacingTheCover() {
+    QFETCH(QString, change);
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString base = QFileInfo(dir.path()).canonicalFilePath();
-    const QString track = base + QStringLiteral("/a.wav");
-    QVERIFY(writeTestWav(track, 2000));
+    const QString track = base + QStringLiteral("/a.flac");
+    QByteArray trackBytes = flac_fixture::flacWithComments({QStringLiteral("ALBUM=First")});
+    QVERIFY(writeTrack(track, trackBytes));
     // The folder's cover, which applied artwork would replace.
     const QString cover = base + QStringLiteral("/cover.png");
     QImage oldCover(4, 4, QImage::Format_RGB32);
@@ -5903,22 +5914,48 @@ void BridgeClientTest::artworkForATrackMovedSinceTheSearchIsRefusedAndWritesNoth
     // The loaded queue makes the track current, without playing it.
     QTRY_COMPARE_WITH_TIMEOUT(bridge.currentTrackPath(), track, 10000);
 
-    // The search notes the track; then the track is renamed in its folder.
     bridge.searchCurrentTrackArtworkSuggestions();
-    QTRY_VERIFY(bridge.m_itunesArtworkTarget.value(QStringLiteral("identity")).toMap().size() == 2);
+    QTRY_VERIFY(!bridge.m_itunesArtworkTarget.value(QStringLiteral("revision")).toString().isEmpty());
     bridge.m_itunesArtworkResults = {
         QVariantMap{{QStringLiteral("normalizedPath"), artwork}}};
-    QVERIFY(QFile::rename(track, base + QStringLiteral("/a renamed.wav")));
+    if (change == QStringLiteral("moved")) {
+        QVERIFY(QFile::rename(track, base + QStringLiteral("/a renamed.flac")));
+    } else if (change != QStringLiteral("unchanged")) {
+        // Replace the inode while preserving both size and exact modification time.
+        const bool replaceTrack = change == QStringLiteral("track");
+        const QString path = replaceTrack ? track : cover;
+        const auto modified = std::filesystem::last_write_time(path.toStdString());
+        if (replaceTrack) {
+            const auto size = trackBytes.size();
+            trackBytes = flac_fixture::flacWithComments({QStringLiteral("ALBUM=Other")});
+            QCOMPARE(trackBytes.size(), size);
+        }
+        // Even a byte-identical new cover is a different file.
+        QVERIFY(writeTrack(path, replaceTrack ? trackBytes : coverBytes));
+        std::filesystem::last_write_time(path.toStdString(), modified);
+    }
     errors.clear();
 
     bridge.applyItunesArtworkSuggestion(0);
-    QTRY_VERIFY_WITH_TIMEOUT(!errors.isEmpty(), 10000);
-    QVERIFY2(errors[0][0].toString().contains(QStringLiteral("moved, renamed or deleted")),
-             qPrintable(errors[0][0].toString()));
-    QCOMPARE(errors[0][1].toInt(), int(BinaryBridgeCodec::ErrorCategoryLibrary));
-    QVERIFY(coverFile.open(QIODevice::ReadOnly));
-    QCOMPARE(coverFile.readAll(), coverBytes);
-    coverFile.close();
+    const auto read = [](const QString &path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(!errors.isEmpty() || read(cover) != coverBytes, 10000);
+    if (change == QStringLiteral("unchanged")) {
+        QVERIFY(errors.isEmpty());
+        QCOMPARE(read(cover), read(artwork));
+    } else {
+        QCOMPARE(read(cover), coverBytes);
+        QVERIFY(!errors.isEmpty());
+        const QString reason = change == QStringLiteral("moved")
+            ? QStringLiteral("moved, renamed or deleted") : QStringLiteral("changed");
+        QVERIFY2(errors[0][0].toString().contains(reason), qPrintable(errors[0][0].toString()));
+        QCOMPARE(errors[0][1].toInt(), int(BinaryBridgeCodec::ErrorCategoryLibrary));
+    }
+    if (change != QStringLiteral("moved")) {
+        QCOMPARE(read(track), trackBytes);
+    }
 
     bridge.clearQueue();
     QTRY_COMPARE_WITH_TIMEOUT(bridge.queueLength(), 0, 10000);
@@ -9350,12 +9387,11 @@ void BridgeClientTest::itunesPreviewsComeFromTheAppAndTheEngineFetchesNothing() 
     const QString local = ready.value(QStringLiteral("previewSource")).toString();
     QVERIFY2(QUrl(local).isLocalFile(), qPrintable(local));
     QCOMPARE(loadedStatus(image.get(), local), 1);
+    QTRY_VERIFY(!client.m_itunesArtworkTarget.value(QStringLiteral("revision")).toString().isEmpty());
     client.applyItunesArtworkSuggestion(1);
-    const QFileInfo trackInfo(track);
     QCOMPARE(sent, (QList<QByteArray>{BinaryBridgeCodec::encodeCommandApplyAlbumArt(
                        track, ready.value(QStringLiteral("normalizedPath")).toString(),
-                       static_cast<quint64>(trackInfo.size()),
-                       trackInfo.fileTime(QFileDevice::FileModificationTime).toMSecsSinceEpoch())}));
+                       client.m_itunesArtworkTarget.value(QStringLiteral("revision")).toString())}));
 
     // The engine refuses the preview's own URL, and nothing is fetched.
     const int requests = network->requests.size();
