@@ -321,6 +321,7 @@ private slots:
     void movedRowsGoBackThroughTheBackendAndAreSelected();
     void artworkGoesToTheTrackItWasSearchedForAfterPlaybackMovesOn();
     void aFailedArtworkSearchSaysSoApartFromFindingNothing();
+    void artworkSearchAndApplyUseTheSameNativeTrack();
     void artworkChecksTheSearchTargetBeforeReplacingTheCover_data();
     void artworkChecksTheSearchTargetBeforeReplacingTheCover();
     void aConfirmedRenameRunsOnlyThePreviewedRenames();
@@ -5883,6 +5884,51 @@ void BridgeClientTest::artworkGoesToTheTrackItWasSearchedForAfterPlaybackMovesOn
     // Closing the dialog drops the target with the suggestions.
     client.clearItunesArtworkSuggestions();
     QVERIFY(client.itunesArtworkTarget().isEmpty());
+}
+
+void BridgeClientTest::artworkSearchAndApplyUseTheSameNativeTrack() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString base = QFileInfo(dir.path()).canonicalFilePath();
+    QVERIFY(QDir(base).mkdir(QStringLiteral("music")));
+    const QString twin = base + QStringLiteral("/music/song\uFFFD.flac");
+    const QByteArray raw = QFile::encodeName(base) + "/music/song\xff.flac";
+    const QString key = TrackPath::fromBytes(raw);
+    // Different albums, so only the selected track should get a picture.
+    QVERIFY(writeTrack(twin, flacWithComments({QStringLiteral("ALBUM=First")})));
+    QCOMPARE(std::rename(QFile::encodeName(twin).constData(), raw.constData()), 0);
+    const auto removeRaw = qScopeGuard([&]() { std::remove(raw.constData()); });
+    const auto original = flacWithComments({QStringLiteral("ALBUM=Other")});
+    QVERIFY(writeTrack(twin, original));
+    const QString artwork = base + QStringLiteral("/suggestion.png");
+    QImage image(4, 4, QImage::Format_RGB32);
+    image.fill(Qt::blue);
+    QVERIFY(image.save(artwork));
+
+    BridgeClient bridge;
+    bridge.appendPaths({key});
+    QTRY_COMPARE(bridge.currentTrackPath(), key);
+    QTRY_COMPARE(bridge.currentTrackAlbum(), QStringLiteral("First"));
+    // No artist means no network request. Supply the suggested image locally.
+    QVERIFY(bridge.currentTrackArtist().isEmpty());
+    bridge.searchCurrentTrackArtworkSuggestions();
+    QTRY_VERIFY(bridge.m_itunesArtworkTarget.contains(QStringLiteral("revision")));
+    QVERIFY(!bridge.m_itunesArtworkTarget.value(QStringLiteral("revision")).toString().isEmpty());
+    bridge.m_itunesArtworkResults = {QVariantMap{{QStringLiteral("normalizedPath"), artwork}}};
+    QSignalSpy errors(&bridge, &BridgeClient::bridgeError);
+    bridge.applyItunesArtworkSuggestion(0);
+    QTRY_VERIFY(!errors.isEmpty() || !bridge.currentTrackCoverPath().isEmpty());
+    QVERIFY(errors.isEmpty());
+    QCOMPARE(bridge.currentTrackCoverTrackPath(), key);
+
+    QFile updated;
+    QVERIFY(updated.open(::open(raw.constData(), O_RDONLY), QIODevice::ReadOnly, QFileDevice::AutoCloseHandle));
+    QFile png(artwork);
+    QVERIFY(png.open(QIODevice::ReadOnly));
+    QVERIFY(updated.readAll().contains(png.readAll()));
+    QFile untouched(twin);
+    QVERIFY(untouched.open(QIODevice::ReadOnly));
+    QCOMPARE(untouched.readAll(), original);
 }
 
 void BridgeClientTest::artworkChecksTheSearchTargetBeforeReplacingTheCover_data() {

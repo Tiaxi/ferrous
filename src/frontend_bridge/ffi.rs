@@ -1778,7 +1778,7 @@ pub unsafe extern "C" fn ferrous_ffi_artwork_revision(
         || {
             // SAFETY: The caller guarantees `len` readable bytes at `data`.
             let path = std::str::from_utf8(unsafe { input_bytes(data, len) }?).ok()?;
-            let token = crate::artwork::artwork_revision(path.as_ref()).ok()?;
+            let token = crate::artwork::artwork_revision(&native_path(path)).ok()?;
             // SAFETY: The caller guarantees that `len_out` is null or writable.
             Some(unsafe { into_raw_buffer(token.into_bytes(), len_out) })
         },
