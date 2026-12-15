@@ -10,7 +10,7 @@ cd "$1"
 repo="$(mktemp -d "${PWD}/repo.XXXXXX")"
 trap 'rm -rf -- "${repo}"' EXIT
 mkdir -p "${repo}/scripts" "${repo}/ui/tests"
-cp "${scripts}"/{run-tests,stress-tests,load-build-env,cmake-configure}.sh "${repo}/scripts/"
+cp "${scripts}"/{run-tests,stress-tests,test-session,load-build-env,cmake-configure}.sh "${repo}/scripts/"
 cp "${scripts}/../ui/tests/session-bus.conf" "${repo}/ui/tests/"
 cat >"${repo}/ui/CMakeLists.txt" <<'EOF'
 cmake_minimum_required(VERSION 3.29)

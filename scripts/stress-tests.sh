@@ -14,6 +14,8 @@ NPROC="$(nproc)"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/load-build-env.sh"
 load_repo_build_env "${REPO_ROOT}"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/test-session.sh"
 
 SUITES=()
 RUNS=30
@@ -107,8 +109,6 @@ cargo_features() {
 mkdir -p "${OUT_DIR}"
 # Absolute, so the tests' temporary paths, and the links they make, are too.
 OUT_DIR="$(cd "${OUT_DIR}" && pwd)"
-# As in run-tests.sh: throwaway user and temporary directories, removed at
-# the end, so no run sees the real settings, library or cache.
 STATE_ROOT="$(mktemp -d "${OUT_DIR}/state.XXXXXX")"
 LOAD_PIDS=()
 RUN_PID=""
@@ -155,16 +155,6 @@ start_load() {
             LOAD_PIDS+=("$!")
         done
     fi
-}
-
-with_test_dirs() {
-    rm -rf -- "${STATE_ROOT:?}/run"
-    mkdir -p "${STATE_ROOT}/run/tmp"
-    TMPDIR="${STATE_ROOT}/run/tmp" \
-        XDG_CONFIG_HOME="${STATE_ROOT}/run/config" \
-        XDG_DATA_HOME="${STATE_ROOT}/run/data" \
-        XDG_CACHE_HOME="${STATE_ROOT}/run/cache" \
-        "$@"
 }
 
 if [[ ${DO_BUILD} -eq 1 ]]; then
@@ -217,7 +207,11 @@ for suite in "${SUITES[@]}"; do
         started=${SECONDS}
         status=0
         # In the background, so that a signal stops the run at once.
-        (cd "${REPO_ROOT}" && with_test_dirs "${command[@]}") >"${log}" 2>&1 &
+        (
+            cd "${REPO_ROOT}"
+            rm -rf -- "${STATE_ROOT:?}/run"
+            with_test_session "${STATE_ROOT}/run" "${command[@]}"
+        ) >"${log}" 2>&1 &
         RUN_PID=$!
         wait "${RUN_PID}" || status=$?
         RUN_PID=""

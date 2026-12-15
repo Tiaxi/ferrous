@@ -22,8 +22,9 @@ fail() {
 rm -rf -- "${WORK_DIR}"
 repo="${WORK_DIR}/repo"
 bin="${WORK_DIR}/bin"
-mkdir -p "${repo}/scripts" "${bin}"
-cp "${SCRIPT_DIR}/../stress-tests.sh" "${SCRIPT_DIR}/../load-build-env.sh" "${repo}/scripts/"
+mkdir -p "${repo}/scripts" "${repo}/ui/tests" "${bin}"
+cp "${SCRIPT_DIR}/.."/{stress-tests,test-session,load-build-env}.sh "${repo}/scripts/"
+cp "${SCRIPT_DIR}/../../ui/tests/session-bus.conf" "${repo}/ui/tests/"
 
 # The stand-in load says it runs, once its stop handler is in place, by
 # writing to this pipe, which the stand-in cargo of the loaded run reads
@@ -31,7 +32,7 @@ cp "${SCRIPT_DIR}/../stress-tests.sh" "${SCRIPT_DIR}/../load-build-env.sh" "${re
 # finds the handler.
 mkfifo "${WORK_DIR}/load-ready"
 
-# Records each run's arguments and directories, and whether the load runs;
+# Checks each run's session and directories, records arguments and load;
 # waits for the load in run FAKE_LOADED_CALL; fails when FAKE_CARGO_FAIL is
 # set, as a test binary with a failed test does.
 cat >"${bin}/cargo" <<'SH'
@@ -43,7 +44,20 @@ if [[ "${call}" == "${FAKE_LOADED_CALL:-}" ]]; then
 fi
 load=off
 [[ -e "${STUB_DIR}/load-running" ]] && load=on
-echo "args=$* tmp=${TMPDIR} config=${XDG_CONFIG_HOME} load=${load}" >>"${STUB_LOG}"
+echo "args=$* load=${load}" >>"${STUB_LOG}"
+if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" || "${DBUS_SESSION_BUS_ADDRESS}" == "${PARENT_BUS}" ]]; then
+    echo "expected a private session bus"
+    exit 71
+fi
+dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+    org.freedesktop.DBus.ListNames >/dev/null || exit 72
+root="${TMPDIR%/tmp}"
+if [[ "${root}" != "${STUB_DIR}/out/state."*/run || ! -d "${TMPDIR}" ||
+      "${XDG_CONFIG_HOME}" != "${root}/config" || "${XDG_DATA_HOME}" != "${root}/data" ||
+      "${XDG_CACHE_HOME}" != "${root}/cache" ]]; then
+    echo "expected throwaway test directories"
+    exit 73
+fi
 if [[ -n "${FAKE_CARGO_FAIL:-}" ]]; then
     echo "test some::module::a_test ... FAILED"
     exit 101
@@ -73,7 +87,9 @@ chmod +x "${bin}/cargo" "${bin}/stress-ng"
 stress() {
     PATH="${bin}:${PATH}" STUB_LOG="${WORK_DIR}/stub.log" STUB_DIR="${WORK_DIR}" \
         FERROUS_STRESS_DIR="${WORK_DIR}/out" \
-        bash "${repo}/scripts/stress-tests.sh" --no-build "$@"
+        dbus-run-session --config-file="${repo}/ui/tests/session-bus.conf" -- \
+        bash -c 'export PARENT_BUS="$DBUS_SESSION_BUS_ADDRESS"; exec bash "$@"' \
+        _ "${repo}/scripts/stress-tests.sh" --no-build "$@"
 }
 
 # Three runs of the mock suite: 1 thread, libtest's default, 32 threads,
@@ -90,11 +106,8 @@ mapfile -t calls < <(grep '^args=' "${WORK_DIR}/stub.log")
 [[ ${#calls[@]} -eq 3 ]] || fail "cargo calls: ${calls[*]}"
 [[ "${calls[0]}" == *"test --no-fail-fast --no-default-features --features cli -- --test-threads=1 "* ]] \
     || fail "run 1 arguments: ${calls[0]}"
-[[ "${calls[1]}" == *"features cli -- tmp="* ]] || fail "run 2 arguments: ${calls[1]}"
+[[ "${calls[1]}" == *"features cli -- load="* ]] || fail "run 2 arguments: ${calls[1]}"
 [[ "${calls[2]}" == *"--test-threads=32 "* ]] || fail "run 3 arguments: ${calls[2]}"
-# Throwaway directories under the log directory, removed afterwards.
-[[ "${calls[0]}" == *"tmp=${WORK_DIR}/out/state."*"/run/tmp config=${WORK_DIR}/out/state."* ]] \
-    || fail "run directories: ${calls[0]}"
 compgen -G "${WORK_DIR}/out/state.*" >/dev/null && fail "the state directory was left behind"
 # The load ran during the third run only, and was stopped with it: the
 # third run saw it, after the handshake, and it was gone before the script
@@ -121,6 +134,7 @@ grep -q '^FAIL gst run 5 threads=default load=0 .* status=101 ' "${summary}" \
 grep -q '^test some::module::a_test \.\.\. FAILED$' "${summary}" \
     || fail "the failed test is not named: $(cat "${summary}")"
 grep -q -- '--features cli,gst --' "${WORK_DIR}/stub.log" || fail "gst features: $(cat "${WORK_DIR}/stub.log")"
+compgen -G "${WORK_DIR}/out/state.*" >/dev/null && fail "the failed run left its state directory behind"
 
 # Unknown suites and options are refused.
 if stress --suite nope >/dev/null 2>&1; then

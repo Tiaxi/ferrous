@@ -12,6 +12,8 @@ GENERATOR="${CMAKE_GENERATOR:-Ninja}"
 # shellcheck disable=SC1091
 source "${SCRIPT_DIR}/load-build-env.sh"
 load_repo_build_env "${REPO_ROOT}"
+# shellcheck disable=SC1091
+source "${SCRIPT_DIR}/test-session.sh"
 
 RUN_RUST=1
 RUN_UI=1
@@ -139,22 +141,8 @@ if ! command -v cargo >/dev/null 2>&1; then
     fi
 fi
 
-# Tests run against throwaway user and temporary directories so they never
-# touch real settings, library, or cache data and leave nothing behind, and
-# on a session bus that starts no services (ui/tests/session-bus.conf), so
-# that they never reach the desktop's bus nor start its services (#1000).
-# CTest's launcher gives each UI test program a bus of its own as well.
 TEST_STATE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/ferrous-test.XXXXXX")"
 trap 'rm -rf "${TEST_STATE_ROOT}"' EXIT
-mkdir -p "${TEST_STATE_ROOT}/tmp"
-
-with_test_user_dirs() {
-    TMPDIR="${TEST_STATE_ROOT}/tmp" \
-        XDG_CONFIG_HOME="${TEST_STATE_ROOT}/config" \
-        XDG_DATA_HOME="${TEST_STATE_ROOT}/data" \
-        XDG_CACHE_HOME="${TEST_STATE_ROOT}/cache" \
-        dbus-run-session --config-file="${UI_DIR}/tests/session-bus.conf" -- "$@"
-}
 
 if [[ ${RUN_RUST} -eq 1 ]]; then
     cargo fmt --check
@@ -174,14 +162,14 @@ if [[ ${RUN_RUST} -eq 1 ]]; then
             echo "FERROUS_COVERAGE_MIN must be a number (got '${COVERAGE_MIN}')." >&2
             exit 1
         fi
-        with_test_user_dirs cargo llvm-cov "${CARGO_FEATURE_ARGS[@]}" \
+        with_test_session "${TEST_STATE_ROOT}" cargo llvm-cov "${CARGO_FEATURE_ARGS[@]}" \
             --workspace --all-targets --summary-only \
             --fail-under-lines "${COVERAGE_MIN}"
     else
         # The crate has no doctests or integration tests, and Clippy above
         # checks the examples, so only the library and binary tests run;
         # rustdoc's pass would take about 10 s to find no doctest.
-        with_test_user_dirs cargo test "${CARGO_FEATURE_ARGS[@]}" --lib --bins
+        with_test_session "${TEST_STATE_ROOT}" cargo test "${CARGO_FEATURE_ARGS[@]}" --lib --bins
     fi
     if [[ ${RUN_AUDIT} -eq 1 ]]; then
         if ! grep -qE '^[[:space:]]+audit([[:space:]]|$)' <<<"$(cargo --list)"; then
@@ -207,5 +195,5 @@ if [[ ${RUN_UI} -eq 1 ]]; then
     if [[ ${CTEST_VERBOSE} -eq 1 ]]; then
         ctest_args+=(-V)
     fi
-    with_test_user_dirs ctest "${ctest_args[@]}"
+    with_test_session "${TEST_STATE_ROOT}" ctest "${ctest_args[@]}"
 fi
