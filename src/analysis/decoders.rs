@@ -127,6 +127,20 @@ pub(super) enum AudioRead {
     Eof,
 }
 
+/// Map a channel of the session to a sample in a decoded frame. A stream
+/// that switches to mono fills every channel. Other missing channels are silent.
+fn source_channel(decoded_channels: usize, channel: usize) -> Option<usize> {
+    if decoded_channels == 1 {
+        Some(0)
+    } else {
+        (channel < decoded_channels).then_some(channel)
+    }
+}
+
+pub(super) fn channel_sample(frame: &[f32], channel: usize) -> f32 {
+    source_channel(frame.len(), channel).map_or(0.0, |source| frame[source])
+}
+
 impl AudioFrames {
     fn trim_before(&mut self, target_frame: u64) {
         let skip = usize::try_from(target_frame.saturating_sub(self.first_frame))
@@ -168,17 +182,10 @@ impl AudioFrames {
                 let inv_channels = 1.0 / usize_to_f32_approx(decoded_channels);
                 out.extend(frames.map(|frame| frame.iter().sum::<f32>() * inv_channels));
             }
-            SpectrogramViewMode::PerChannel => {
-                let source = if decoded_channels == 1 {
-                    Some(0)
-                } else {
-                    (channel < decoded_channels).then_some(channel)
-                };
-                match source {
-                    Some(source) => out.extend(frames.map(|frame| frame[source])),
-                    None => out.resize(out.len() + frames.len(), 0.0),
-                }
-            }
+            SpectrogramViewMode::PerChannel => match source_channel(decoded_channels, channel) {
+                Some(source) => out.extend(frames.map(|frame| frame[source])),
+                None => out.resize(out.len() + frames.len(), 0.0),
+            },
         }
     }
 }

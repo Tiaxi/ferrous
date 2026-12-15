@@ -545,6 +545,49 @@ mod tests {
         assert!(crate::raw_audio::tone_share(&samples, pcm.rate, 440.0) > 0.95);
     }
 
+    fn render_at(pcm: &Samples, rate: f64, position: f64, block: &mut [f32]) {
+        let settings = Controls {
+            rate,
+            volume: 1.0,
+            gain: Some(1.0),
+            mix: ChannelMix::default(),
+            levels: Arc::default(),
+            pans: Arc::default(),
+            layout: None,
+        };
+        let mut head = Head {
+            levels: crate::playback::channel_mix::LevelRamp::default(),
+            position,
+            travel: 0.0,
+            rate,
+        };
+        head.render(pcm, &settings, block);
+    }
+
+    #[test]
+    fn stereo_to_mono_scrubs_on_both_channels_in_both_directions() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("src/analysis/fixtures/channel-change.mkv");
+        let mut pcm = Samples::open(&path, 0, Duration::ZERO).unwrap();
+        assert_eq!(pcm.channels, 2);
+        // Cross the switch at frame 6912 and compare frames 9000..11000 of the mono tone.
+        let matching = [(1.0, 6000.0, 6000), (-1.0, 11000.0, 0)].map(|(rate, position, offset)| {
+            pcm.prepare(position, 5000, &|| false).unwrap();
+            let mut block = vec![0.0; 10000];
+            render_at(&pcm, rate, position, &mut block);
+            let mono = &block[offset..offset + 4000];
+            let peak = mono
+                .chunks_exact(2)
+                .max_by(|a, b| a[0].total_cmp(&b[0]))
+                .unwrap();
+            println!("rate {rate}: {peak:?}");
+            assert!(peak[0] > 0.1);
+            mono.chunks_exact(2)
+                .all(|pair| pair[0].to_bits() == pair[1].to_bits())
+        });
+        assert_eq!(matching, [true, true]);
+    }
+
     #[test]
     fn slow_scrub_preserves_a_pure_tone_without_high_frequency_images() {
         // A 12 kHz tone sampled at 48 kHz is exactly representable. At
@@ -559,23 +602,8 @@ mod tests {
         pcm.prepare(16384.0, 2000, &|| false).unwrap();
         std::fs::remove_file(path).unwrap();
         for rate in [0.2, -0.2, 0.37, -0.37] {
-            let settings = Controls {
-                rate,
-                volume: 1.0,
-                gain: Some(1.0),
-                mix: ChannelMix::default(),
-                levels: Arc::default(),
-                pans: Arc::default(),
-                layout: None,
-            };
-            let mut head = Head {
-                levels: crate::playback::channel_mix::LevelRamp::default(),
-                position: 16384.0 - 1000.0 * rate,
-                travel: 0.0,
-                rate,
-            };
             let mut block = [0.0; 2000];
-            head.render(&pcm, &settings, &mut block);
+            render_at(&pcm, rate, 16384.0 - 1000.0 * rate, &mut block);
             let mut noise = 0.0;
             let mut power = 0.0;
             for (i, sample) in (0..2000).zip(block) {

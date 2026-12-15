@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use super::decoders::channel_sample;
 use super::f64_to_u64_saturating;
 use super::waveform_service::{WaveformSession, TILE_FRAMES};
 
@@ -115,7 +116,7 @@ impl Samples {
                 .zip(packet.samples.chunks_exact(packet.channels))
             {
                 for (value, &channel) in dest.iter_mut().zip(&self.order) {
-                    *value = frame.get(channel).copied().unwrap_or_default();
+                    *value = channel_sample(frame, channel);
                 }
             }
         }
