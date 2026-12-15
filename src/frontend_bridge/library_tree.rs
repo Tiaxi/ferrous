@@ -525,6 +525,14 @@ fn build_root_builders(
     roots: &[LibraryRoot],
     tracks: &[Arc<LibraryTrack>],
 ) -> BTreeMap<String, RootNodeBuilder> {
+    build_roots_until(roots, tracks, &|| false)
+}
+
+fn build_roots_until(
+    roots: &[LibraryRoot],
+    tracks: &[Arc<LibraryTrack>],
+    cancelled: &impl Fn() -> bool,
+) -> BTreeMap<String, RootNodeBuilder> {
     let mut builders: BTreeMap<String, RootNodeBuilder> = roots
         .iter()
         .map(|root| {
@@ -541,6 +549,9 @@ fn build_root_builders(
         .collect();
 
     for track in tracks {
+        if cancelled() {
+            break;
+        }
         let Some(root) = pick_root_for_track(roots, track) else {
             continue;
         };
@@ -964,6 +975,28 @@ fn push_i32(out: &mut Vec<u8>, value: i32) {
 }
 
 fn resolve_album(album: &AlbumNodeBuilder) -> ResolvedAlbum {
+    let mut resolved = order_album(album);
+    for section in &mut resolved.sections {
+        if section.cover_path.is_none() && !super::is_main_album_disc_section(&section.name) {
+            (section.cover_path, section.cover_stamp) =
+                split_cover(find_image_in_dir(&section.path));
+        }
+    }
+    if resolved.cover_path.is_none() {
+        let cover = find_image_in_dir(&album.folder_path).or_else(|| {
+            resolved
+                .sections
+                .iter()
+                .filter(|s| super::is_main_album_disc_section(&s.name))
+                .find_map(|s| find_image_in_dir(&s.path))
+        });
+        (resolved.cover_path, resolved.cover_stamp) = split_cover(cover);
+    }
+    resolved
+}
+
+/// Only the tree needs folder images. Queue ordering uses indexed data alone.
+fn order_album(album: &AlbumNodeBuilder) -> ResolvedAlbum {
     // Classify sections: disc sections (CD1, DVD1, etc.) contribute to album metadata,
     // non-disc sections (Bonus, independent sub-albums) are independent.
     let mut album_tracks: Vec<TrackLeaf> = album.root_tracks.clone();
@@ -980,7 +1013,7 @@ fn resolve_album(album: &AlbumNodeBuilder) -> ResolvedAlbum {
         let (section_cover, section_cover_stamp) = if is_disc {
             (None, 0)
         } else {
-            split_cover(resolve_album_cover(tracks).or_else(|| find_image_in_dir(&path)))
+            split_cover(resolve_album_cover(tracks))
         };
         let section_year = if is_disc {
             None // disc sections don't get independent year
@@ -1003,18 +1036,7 @@ fn resolve_album(album: &AlbumNodeBuilder) -> ResolvedAlbum {
     let title = resolve_album_title(&album_tracks, &path_label(&album.folder_name));
     let year = resolve_album_year(&album_tracks);
 
-    // Album cover fallback: embedded art from album tracks, then image in album dir,
-    // then image in disc section dirs (not non-disc sections).
-    let (cover_path, cover_stamp) = split_cover(
-        resolve_album_cover(&album_tracks)
-            .or_else(|| find_image_in_dir(&album.folder_path))
-            .or_else(|| {
-                sections
-                    .iter()
-                    .filter(|s| super::is_main_album_disc_section(&s.name))
-                    .find_map(|s| find_image_in_dir(&s.path))
-            }),
-    );
+    let (cover_path, cover_stamp) = split_cover(resolve_album_cover(&album_tracks));
 
     ResolvedAlbum {
         title_key: CollationKey::new(&title),
@@ -1095,7 +1117,34 @@ fn resolve_album_cover(all_tracks: &[TrackLeaf]) -> Option<TreeCover> {
         .map(|track| (track.cover_path.trim().to_string(), track.cover_stamp))
 }
 
+#[cfg(test)]
+pub(super) struct CoverProbe {
+    pub dir: PathBuf,
+    pub reads: crossbeam_channel::Sender<()>,
+    pub resume: Option<crossbeam_channel::Receiver<()>>,
+}
+
+#[cfg(test)]
+pub(super) static COVER_PROBE: std::sync::Mutex<Option<CoverProbe>> = std::sync::Mutex::new(None);
+
 fn find_image_in_dir(dir: &Path) -> Option<TreeCover> {
+    #[cfg(test)]
+    {
+        // Hold only the first reader. Any accidental reads on the bridge
+        // or queue worker are counted without blocking the test itself.
+        let resume = COVER_PROBE
+            .lock()
+            .unwrap()
+            .as_mut()
+            .filter(|probe| probe.dir == dir)
+            .and_then(|probe| {
+                let _ = probe.reads.send(());
+                probe.resume.take()
+            });
+        if let Some(resume) = resume {
+            let _ = resume.recv();
+        }
+    }
     let images = FolderImages::read(dir).ok()?;
     let cover = images.cover()?.to_string_lossy().into_owned();
     Some((cover, images.stamp()))
@@ -1295,6 +1344,7 @@ fn emit_artist_paths(
     artist: &ArtistNodeBuilder,
     sort_mode: LibrarySortMode,
     out: &mut Vec<PathBuf>,
+    cancelled: &impl Fn() -> bool,
 ) {
     // Loose tracks (directly under the artist folder).
     let loose = order_tracks(&artist.loose_tracks);
@@ -1303,18 +1353,27 @@ fn emit_artist_paths(
     }
 
     // Resolve and sort albums identically to the tree.
-    let mut resolved_albums: Vec<ResolvedAlbum> =
-        artist.albums.values().map(resolve_album).collect();
+    let mut resolved_albums: Vec<ResolvedAlbum> = artist
+        .albums
+        .values()
+        .take_while(|_| !cancelled())
+        .map(order_album)
+        .collect();
+    if cancelled() {
+        return;
+    }
     sort_resolved_albums(&mut resolved_albums, sort_mode);
 
     for album in &resolved_albums {
+        if cancelled() {
+            return;
+        }
         // Root-level album tracks.
         for track in &album.root_tracks {
             out.push(native_path(&track.path).into_owned());
         }
 
-        // Disc sections first (alphabetical, already sorted by
-        // resolve_album which sorts sections by natural_cmp).
+        // Disc sections first, already in tree order.
         for section in &album.sections {
             if super::is_main_album_disc_section(&section.name) {
                 for track in &section.tracks {
@@ -1350,23 +1409,30 @@ fn emit_root_artists_paths(
     root_builder: &RootNodeBuilder,
     sort_mode: LibrarySortMode,
     out: &mut Vec<PathBuf>,
+    cancelled: &impl Fn() -> bool,
 ) {
     let mut artists: Vec<&ArtistNodeBuilder> = root_builder.artists.values().collect();
     sort_artists(&mut artists);
     for artist in artists {
-        emit_artist_paths(artist, sort_mode, out);
+        if cancelled() {
+            return;
+        }
+        emit_artist_paths(artist, sort_mode, out, cancelled);
     }
 }
 
+#[cfg(test)]
 pub(crate) fn collect_artist_paths_tree_order(
     library: &LibrarySnapshot,
     artist_selector: &str,
     sort_mode: LibrarySortMode,
 ) -> Vec<PathBuf> {
-    let builders = build_root_builders(&library.roots, &library.tracks);
-    let mut out = Vec::new();
-    emit_selected_artist_paths(&builders, artist_selector, sort_mode, &mut out);
-    out
+    collect_queue_item_paths(
+        library,
+        &[super::LibraryQueueItem::Artist(artist_selector.into())],
+        sort_mode,
+        &|| false,
+    )
 }
 
 /// Appends the paths of the artists `artist_selector` names, a tree key
@@ -1376,10 +1442,14 @@ fn emit_selected_artist_paths(
     artist_selector: &str,
     sort_mode: LibrarySortMode,
     out: &mut Vec<PathBuf>,
+    cancelled: &impl Fn() -> bool,
 ) {
     let artist_selector_is_key = artist_selector.starts_with("artist|");
     for root_builder in builders.values() {
         for artist in root_builder.artists.values() {
+            if cancelled() {
+                return;
+            }
             let matches = if artist_selector_is_key {
                 let root_path = path_key(&root_builder.root_path);
                 tree_key_is(
@@ -1394,7 +1464,7 @@ fn emit_selected_artist_paths(
                 continue;
             }
 
-            emit_artist_paths(artist, sort_mode, out);
+            emit_artist_paths(artist, sort_mode, out, cancelled);
         }
     }
 }
@@ -1402,62 +1472,75 @@ fn emit_selected_artist_paths(
 /// The tracks of library rows to queue, in their order: each row's tracks
 /// in tree order. The library is grouped into its tree once, however many
 /// artists and roots the rows name.
-pub(crate) fn collect_queue_item_paths(
+pub(super) fn collect_queue_item_paths(
     library: &LibrarySnapshot,
     items: &[super::LibraryQueueItem],
     sort_mode: LibrarySortMode,
+    cancelled: &impl Fn() -> bool,
 ) -> Vec<PathBuf> {
     use super::LibraryQueueItem;
+    let build = || build_roots_until(&library.roots, &library.tracks, cancelled);
     let mut builders = None;
     let mut out = Vec::new();
     for item in items {
+        if cancelled() {
+            return Vec::new();
+        }
         match item {
-            LibraryQueueItem::Paths(paths) => out.extend(paths.iter().cloned()),
+            LibraryQueueItem::Paths(paths) => {
+                out.extend(paths.iter().take_while(|_| !cancelled()).cloned());
+            }
             LibraryQueueItem::Artist(selector) => {
-                let builders = builders
-                    .get_or_insert_with(|| build_root_builders(&library.roots, &library.tracks));
-                emit_selected_artist_paths(builders, selector.trim(), sort_mode, &mut out);
+                let builders = builders.get_or_insert_with(build);
+                emit_selected_artist_paths(
+                    builders,
+                    selector.trim(),
+                    sort_mode,
+                    &mut out,
+                    cancelled,
+                );
             }
             LibraryQueueItem::Root(root) => {
-                let builders = builders
-                    .get_or_insert_with(|| build_root_builders(&library.roots, &library.tracks));
+                let builders = builders.get_or_insert_with(build);
                 if let Some(root_builder) = builders.get(root.as_str()) {
-                    emit_root_artists_paths(root_builder, sort_mode, &mut out);
+                    emit_root_artists_paths(root_builder, sort_mode, &mut out, cancelled);
                 }
             }
             LibraryQueueItem::Album { artist, album } => out.extend(
-                super::commands::collect_album_paths_for_queue(library, artist, album),
+                super::commands::collect_album_paths_until(library, artist, album, cancelled),
             ),
         }
     }
     out
 }
 
-/// Collect all tracks under a single library root in tree display order
-/// (artists alphabetical, albums sorted by `sort_mode`).
-pub(crate) fn collect_root_paths_tree_order(
+#[cfg(test)]
+fn collect_root_paths_tree_order(
     library: &LibrarySnapshot,
     root_path: &str,
     sort_mode: LibrarySortMode,
 ) -> Vec<PathBuf> {
-    let builders = build_root_builders(&library.roots, &library.tracks);
-    let mut out = Vec::new();
-    if let Some(root_builder) = builders.get(root_path) {
-        emit_root_artists_paths(root_builder, sort_mode, &mut out);
-    }
-    out
+    collect_queue_item_paths(
+        library,
+        &[super::LibraryQueueItem::Root(root_path.into())],
+        sort_mode,
+        &|| false,
+    )
 }
 
-/// Collect all library tracks across all roots in tree display order
-/// (roots in `BTreeMap` order, artists alphabetical, albums sorted by `sort_mode`).
-pub(crate) fn collect_all_paths_tree_order(
+/// Queue roots by display name, then artists and albums in tree order.
+pub(super) fn collect_all_paths_tree_order(
     library: &LibrarySnapshot,
     sort_mode: LibrarySortMode,
+    cancelled: &impl Fn() -> bool,
 ) -> Vec<PathBuf> {
-    let builders = build_root_builders(&library.roots, &library.tracks);
+    let builders = build_roots_until(&library.roots, &library.tracks, cancelled);
     let mut out = Vec::new();
     for root_builder in sorted_roots(&builders) {
-        emit_root_artists_paths(root_builder, sort_mode, &mut out);
+        if cancelled() {
+            return Vec::new();
+        }
+        emit_root_artists_paths(root_builder, sort_mode, &mut out, cancelled);
     }
     out
 }
@@ -2097,7 +2180,7 @@ mod tests {
             .map(|row| row.title.as_str())
             .collect();
         assert_eq!(roots, ["apple", "Éclair", "Zebra"]);
-        let all = collect_all_paths_tree_order(&library, LibrarySortMode::Year);
+        let all = collect_all_paths_tree_order(&library, LibrarySortMode::Year, &|| false);
         assert_eq!(
             all,
             [
@@ -3022,6 +3105,7 @@ mod tests {
                 LibraryQueueItem::Root("/not-a-root".to_string()),
             ],
             LibrarySortMode::Year,
+            &|| false,
         );
         assert_eq!(
             paths,
@@ -3097,7 +3181,7 @@ mod tests {
             ..LibrarySnapshot::default()
         };
 
-        let paths = collect_all_paths_tree_order(&library, LibrarySortMode::Year);
+        let paths = collect_all_paths_tree_order(&library, LibrarySortMode::Year, &|| false);
         assert_eq!(
             paths,
             vec![
@@ -3145,7 +3229,7 @@ mod tests {
             ..LibrarySnapshot::default()
         };
 
-        let paths = collect_all_paths_tree_order(&library, LibrarySortMode::Year);
+        let paths = collect_all_paths_tree_order(&library, LibrarySortMode::Year, &|| false);
         assert_eq!(
             paths,
             vec![

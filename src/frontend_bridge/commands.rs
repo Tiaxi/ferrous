@@ -865,10 +865,10 @@ fn reveal_track_in_library(state: &mut BridgeState, path: &Path) -> bool {
 // Queue content changes
 // ---------------------------------------------------------------------------
 
-/// The queue content change `cmd` requests, if any. Library selections are
-/// resolved here from the in-memory library; imports are expanded later on
-/// the import worker. Both are applied in arrival order by `ImportWorker`.
-pub(super) fn queue_request(cmd: &BridgeCommand, state: &BridgeState) -> Option<QueueRequest> {
+/// Capture the library and sort order the user saw. The worker resolves
+/// selectors against this snapshot before following subsequent renames.
+pub(super) fn queue_request(cmd: &mut BridgeCommand, state: &BridgeState) -> Option<QueueRequest> {
+    use super::{BridgeLibraryCommand as Command, LibraryQueueItem as Item, QueuePlacement};
     let library = match cmd {
         BridgeCommand::Queue(
             command @ (BridgeQueueCommand::Replace { .. } | BridgeQueueCommand::Append(_)),
@@ -876,121 +876,120 @@ pub(super) fn queue_request(cmd: &BridgeCommand, state: &BridgeState) -> Option<
         BridgeCommand::Library(library) => library,
         _ => return None,
     };
-    let sort_mode = state.settings.library_sort_mode;
-    let (tracks, replace) = match library {
-        BridgeLibraryCommand::AddTrack(path) | BridgeLibraryCommand::PlayTrack(path) => {
+    let (selection, placement) = match library {
+        Command::AddTrack(path) | Command::PlayTrack(path) => {
             return Some(QueueRequest::Import {
                 paths: vec![path.clone()],
-                replace: matches!(library, BridgeLibraryCommand::PlayTrack(_)),
+                replace: matches!(library, Command::PlayTrack(_)),
             });
         }
-        BridgeLibraryCommand::QueueItems { items, placement } => {
-            // The files are read on the import worker, as for an album's
-            // paths, so the rows become one change to the queue.
-            let paths = library_tree::collect_queue_item_paths(&state.library, items, sort_mode);
-            if paths.is_empty() {
-                return Some(QueueRequest::Tracks {
-                    tracks: Vec::new(),
-                    replace: false,
-                });
-            }
-            return Some(QueueRequest::Placed {
-                paths,
-                placement: *placement,
-            });
-        }
-        BridgeLibraryCommand::ReplaceWithAlbum(paths)
-        | BridgeLibraryCommand::AppendAlbum(paths) => {
+        Command::ReplaceWithAlbum(paths) | Command::AppendAlbum(paths) => {
             return Some(QueueRequest::Import {
                 paths: paths.clone(),
-                replace: matches!(library, BridgeLibraryCommand::ReplaceWithAlbum(_)),
+                replace: matches!(library, Command::ReplaceWithAlbum(_)),
             });
         }
-        BridgeLibraryCommand::ReplaceAlbumByKey { artist, album } => (
-            collect_album_paths_for_queue(&state.library, artist, album),
-            true,
+        Command::QueueItems { items, placement } => {
+            // Explicit files need no selection lookup. A known nonempty
+            // replacement can cancel earlier work immediately.
+            if let [Item::Paths(paths)] = items.as_mut_slice() {
+                if !paths.is_empty() {
+                    return Some(QueueRequest::Placed {
+                        paths: std::mem::take(paths),
+                        placement: *placement,
+                    });
+                }
+            }
+            (Selection::Rows(std::mem::take(items)), *placement)
+        }
+        Command::ReplaceAlbumByKey { artist, album }
+        | Command::AppendAlbumByKey { artist, album } => (
+            Selection::Indexed(Item::Album {
+                artist: artist.clone(),
+                album: album.clone(),
+            }),
+            QueuePlacement::replacing(matches!(library, Command::ReplaceAlbumByKey { .. })),
         ),
-        BridgeLibraryCommand::AppendAlbumByKey { artist, album } => (
-            collect_album_paths_for_queue(&state.library, artist, album),
-            false,
+        Command::ReplaceArtistByKey { artist } | Command::AppendArtistByKey { artist } => (
+            Selection::Indexed(Item::Artist(artist.clone())),
+            QueuePlacement::replacing(matches!(library, Command::ReplaceArtistByKey { .. })),
         ),
-        BridgeLibraryCommand::ReplaceArtistByKey { artist } => (
-            collect_artist_paths_for_queue(&state.library, artist, sort_mode),
-            true,
+        Command::ReplaceRootByPath { root } | Command::AppendRootByPath { root } => (
+            Selection::Indexed(Item::Root(root.clone())),
+            QueuePlacement::replacing(matches!(library, Command::ReplaceRootByPath { .. })),
         ),
-        BridgeLibraryCommand::AppendArtistByKey { artist } => (
-            collect_artist_paths_for_queue(&state.library, artist, sort_mode),
-            false,
-        ),
-        BridgeLibraryCommand::ReplaceRootByPath { root } => (
-            library_tree::collect_root_paths_tree_order(&state.library, root, sort_mode),
-            true,
-        ),
-        BridgeLibraryCommand::AppendRootByPath { root } => (
-            library_tree::collect_root_paths_tree_order(&state.library, root, sort_mode),
-            false,
-        ),
-        BridgeLibraryCommand::ReplaceAllTracks => (
-            library_tree::collect_all_paths_tree_order(&state.library, sort_mode),
-            true,
-        ),
-        BridgeLibraryCommand::AppendAllTracks => (
-            library_tree::collect_all_paths_tree_order(&state.library, sort_mode),
-            false,
-        ),
+        Command::ReplaceAllTracks => (Selection::All, QueuePlacement::Replace),
+        Command::AppendAllTracks => (Selection::All, QueuePlacement::Append),
         _ => return None,
     };
-    Some(QueueRequest::Tracks { tracks, replace })
+    Some(QueueRequest::Library {
+        selection: LibrarySelection {
+            library: Arc::clone(&state.library),
+            sort_mode: state.settings.library_sort_mode,
+            selection,
+        },
+        placement,
+    })
 }
 
-/// What the user is told when a command queues albums or artists the
-/// library no longer holds; see [`queues_what_is_gone`].
+pub(super) struct LibrarySelection {
+    library: Arc<crate::library::LibrarySnapshot>,
+    sort_mode: LibrarySortMode,
+    selection: Selection,
+}
+
+enum Selection {
+    All,
+    Indexed(super::LibraryQueueItem),
+    /// As with dropped files, expand and validate these paths on import.
+    Rows(Vec<super::LibraryQueueItem>),
+}
+
+/// A stale album or artist selected from an older search or tree.
 pub(super) const GONE_SELECTION_MESSAGE: &str = "The selection is no longer in the library.";
 
-/// Whether `cmd`, resolved to `request`, queues albums or artists the
-/// library no longer holds: a search result or a row shown before the
-/// library changed (#1045). A root or the whole library can be empty, and
-/// the import reports files that are gone.
-pub(super) fn queues_what_is_gone(cmd: &BridgeCommand, request: &QueueRequest) -> bool {
-    let QueueRequest::Tracks { tracks, .. } = request else {
-        return false;
-    };
-    let BridgeCommand::Library(library) = cmd else {
-        return false;
-    };
-    tracks.is_empty()
-        && match library {
-            BridgeLibraryCommand::ReplaceAlbumByKey { .. }
-            | BridgeLibraryCommand::AppendAlbumByKey { .. }
-            | BridgeLibraryCommand::ReplaceArtistByKey { .. }
-            | BridgeLibraryCommand::AppendArtistByKey { .. } => true,
-            BridgeLibraryCommand::QueueItems { items, .. } => {
-                !items.is_empty()
-                    && items.iter().all(|item| {
-                        matches!(
-                            item,
-                            super::LibraryQueueItem::Album { .. }
-                                | super::LibraryQueueItem::Artist(_)
-                        )
-                    })
+impl LibrarySelection {
+    pub(super) fn expand(&self) -> bool {
+        matches!(self.selection, Selection::Rows(_))
+    }
+
+    /// Cancellation can leave partial paths. Discard the whole result,
+    /// including any missing-selection warning, once cancelled.
+    pub(super) fn collect(
+        &self,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<Vec<PathBuf>, BridgeError> {
+        use super::LibraryQueueItem;
+        let items = match &self.selection {
+            Selection::All => {
+                return Ok(library_tree::collect_all_paths_tree_order(
+                    &self.library,
+                    self.sort_mode,
+                    cancelled,
+                ))
             }
-            _ => false,
+            Selection::Indexed(item) => std::slice::from_ref(item),
+            Selection::Rows(items) => items.as_slice(),
+        };
+        let paths =
+            library_tree::collect_queue_item_paths(&self.library, items, self.sort_mode, cancelled);
+        // Only a missing album or artist is stale (#1045). Roots can be empty.
+        if paths.is_empty()
+            && !items.is_empty()
+            && items.iter().all(|item| {
+                matches!(
+                    item,
+                    LibraryQueueItem::Album { .. } | LibraryQueueItem::Artist(_)
+                )
+            })
+        {
+            return Err(BridgeError::warning(
+                ErrorCategory::Library,
+                GONE_SELECTION_MESSAGE,
+            ));
         }
-}
-
-// ---------------------------------------------------------------------------
-// Collection path helpers
-// ---------------------------------------------------------------------------
-
-fn collect_artist_paths_for_queue(
-    library: &crate::library::LibrarySnapshot,
-    artist: &str,
-    sort_mode: LibrarySortMode,
-) -> Vec<PathBuf> {
-    // Delegate to the tree module so the playlist order exactly matches
-    // the library tree display order (album sorting by year/title,
-    // root tracks → disc sections → non-disc sections).
-    library_tree::collect_artist_paths_tree_order(library, artist.trim(), sort_mode)
+        Ok(paths)
+    }
 }
 
 fn normalized_library_artist(track: &LibraryTrack) -> &str {
@@ -1009,13 +1008,23 @@ fn normalized_library_album(track: &LibraryTrack) -> &str {
     }
 }
 
-/// The library tracks of the album selected by `artist` and `album`, in the
-/// order the tree plays them. Every library track is matched, so the match
-/// borrows from the tracks instead of building their tree keys.
+#[cfg(test)]
 pub(super) fn collect_album_paths_for_queue(
     library: &crate::library::LibrarySnapshot,
     artist: &str,
     album: &str,
+) -> Vec<PathBuf> {
+    collect_album_paths_until(library, artist, album, &|| false)
+}
+
+/// The library tracks of the album selected by `artist` and `album`, in the
+/// order the tree plays them. Every library track is matched, so the match
+/// borrows from the tracks instead of building their tree keys.
+pub(super) fn collect_album_paths_until(
+    library: &crate::library::LibrarySnapshot,
+    artist: &str,
+    album: &str,
+    cancelled: &impl Fn() -> bool,
 ) -> Vec<PathBuf> {
     let artist_selector = artist.trim();
     let album_selector = album.trim();
@@ -1030,6 +1039,9 @@ pub(super) fn collect_album_paths_for_queue(
     // Tracks outside every root, matched by their tags, in library order.
     let mut untreed = Vec::new();
     for track in &library.tracks {
+        if cancelled() {
+            return Vec::new();
+        }
         let parts = tree_path_parts(&track.path, &roots, &track.artist);
         let Some(parts) = parts else {
             if !album_selector_is_key
@@ -1917,6 +1929,7 @@ fn take_renamed_entries<V>(
 
 #[cfg(test)]
 mod tests {
+    use super::library_tree::collect_artist_paths_tree_order as collect_artist_paths_for_queue;
     use super::*;
     use crate::library::{LibraryRoot, LibrarySnapshot, LibraryTrack};
     use crate::playback::TrackChangeKind;
