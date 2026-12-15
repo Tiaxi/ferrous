@@ -716,7 +716,7 @@ pub(super) fn parse_settings_text(settings: &mut BridgeSettings, text: &str) {
                 }
             }
             "db_range" => {
-                if let Ok(x) = value.parse::<f32>() {
+                if let Some(x) = value.parse::<f32>().ok().filter(|x| x.is_finite()) {
                     settings.db_range = x.clamp(50.0, 150.0);
                 }
             }
@@ -1469,6 +1469,20 @@ mod tests {
         assert_eq!(settings.library_sort_mode, LibrarySortMode::Year);
         assert!(!settings.integrations.lastfm_scrobbling_enabled);
         assert!(settings.integrations.lastfm_username.is_empty());
+
+        parse_settings_text(&mut settings, "db_range=10\n");
+        assert_eq!(settings.db_range, 50.0);
+        for invalid in ["NaN", "inf", "-inf"] {
+            let mut settings = BridgeSettings::default();
+            let default_range = settings.db_range;
+            parse_settings_text(&mut settings, &format!("db_range={invalid}\n"));
+            assert_eq!(settings.db_range, default_range, "{invalid}");
+            parse_settings_text(
+                &mut settings,
+                &format!("db_range=77.5\ndb_range={invalid}\n"),
+            );
+            assert_eq!(settings.db_range, 77.5, "{invalid}");
+        }
     }
 
     #[test]
