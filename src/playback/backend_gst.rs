@@ -39,7 +39,7 @@ use super::{
     PlaybackErrorOutcome, PlaybackEvent, PlaybackSnapshot, PlaybackState, RepeatMode,
     ReplayGainReport, TrackChangeKind, TrackPick,
 };
-use super::{scrub, ScrubCommand};
+use super::{scrub, Recording, ScrubCommand};
 use super::{AudioDevice, AudioOutput};
 use crate::file_identity::{self, file_id, FileId, ResolvedPath, WatchedFile};
 
@@ -74,7 +74,7 @@ struct RenamedInput {
     /// The track's new path.
     path: PathBuf,
     /// What the pipeline found when it opened the track's old path, as the
-    /// app's saves replaced it since; see `OpenedFile`.
+    /// app's saves replaced it since; see `OpenedStream`.
     found: Option<FileId>,
 }
 
@@ -794,7 +794,7 @@ impl GstPlaybackRuntime {
                     origin.min(self.snapshot.duration)
                 };
                 if self.snapshot.state == PlaybackState::Stopped {
-                    let Some(stamp) = self.snapshot.current_file else {
+                    let Some(stamp) = self.snapshot.recording_stamp() else {
                         self.report_failure(
                             Some(path),
                             "file unavailable".into(),
@@ -812,7 +812,7 @@ impl GstPlaybackRuntime {
                 let source = scrub::Source {
                     audio_track: self.snapshot.audio_track,
                     path: path.clone(),
-                    stamp: self.snapshot.current_file,
+                    recording: self.snapshot.recording.clone(),
                     duration: self.snapshot.duration,
                     sink: self.scrub_sink.clone(),
                     device: self.routing.target.clone(),
@@ -1334,6 +1334,7 @@ impl GstPlaybackRuntime {
         self.snapshot.audio_track = 0;
         self.snapshot.current = None;
         self.snapshot.current_file = None;
+        self.snapshot.recording = None;
         self.snapshot.current_queue_index = None;
         self.snapshot.current_bitrate_kbps = None;
         self.snapshot.track_token = 0;
@@ -1867,7 +1868,7 @@ impl GstPlaybackRuntime {
         else {
             return;
         };
-        match self.snapshot.current_file {
+        match self.snapshot.recording_stamp() {
             // Gone, or its drive is not connected: tell the user why the
             // track did not resume.
             None => {
@@ -2364,7 +2365,7 @@ impl GstPlaybackRuntime {
     /// new run (see `SourceActivation`), or end the run at Ready or Null
     /// (see `InputSwitches::end_run`).
     fn set_pipeline_state(
-        &self,
+        &mut self,
         state: gst::State,
     ) -> Result<gst::StateChangeSuccess, gst::StateChangeError> {
         let change = || self.source_activation.set_state(&self.playbin, state);
@@ -2388,9 +2389,9 @@ impl GstPlaybackRuntime {
     }
 
     /// Record what the source of a run that the pipeline has just started
-    /// found at its file; see `OpenedFile`. Later state changes of the run
+    /// found at its file; see `OpenedStream`. Later state changes of the run
     /// find its stream opened.
-    fn note_run_opened(&self) {
+    fn note_run_opened(&mut self) {
         let Some(stream) = self
             .stream_durations
             .lock()
@@ -2399,7 +2400,18 @@ impl GstPlaybackRuntime {
         else {
             return;
         };
-        record_opened(&self.stream_durations, &stream);
+        record_opened(&stream);
+        // A restart for a seek keeps the same play. Reopening its path
+        // must not transfer its position to an unrelated replacement.
+        if self.snapshot.state == PlaybackState::Stopped
+            || self
+                .snapshot
+                .recording
+                .as_ref()
+                .is_none_or(|old| old.version() == stream.recording.version())
+        {
+            self.snapshot.recording = Some(stream.recording);
+        }
     }
 
     /// Give the stopped pipeline the current track at `path`, which starts
@@ -2529,7 +2541,17 @@ impl GstPlaybackRuntime {
         self.snapshot
             .enter_source(committed.index, &TrackChangeKind::Gapless);
         self.snapshot.current = Some(committed.path.clone());
-        self.snapshot.current_file = FileStamp::of(&committed.path);
+        self.snapshot.recording = self
+            .stream_durations
+            .lock()
+            .ok()
+            .and_then(|durations| durations.streams.front()?.opened.clone());
+        self.snapshot.current_file = self
+            .snapshot
+            .recording
+            .as_ref()
+            .and_then(Recording::version)
+            .and_then(FileStamp::from_version);
         self.snapshot.audio_track = self.queue_state.lock().map_or(0, |q| q.audio_track());
         self.snapshot.current_queue_index = Some(committed.index);
         self.snapshot.track_token = track_token;
@@ -3006,7 +3028,7 @@ impl GstPlaybackRuntime {
 
     /// Apply renames of files on disk to the queue and the snapshot.
     ///
-    /// The pipeline has opened every file it was given; see `OpenedFile`.
+    /// The pipeline has opened every file it was given; see `OpenedStream`.
     /// A file it opened before the rename plays on, as the open file
     /// follows the rename, also when a tag save replaced it before. One
     /// whose old path it opened after the rename is another file or none,
@@ -3646,6 +3668,7 @@ impl GstPlaybackRuntime {
         self.snapshot.current = Some(path.to_path_buf());
         self.set_run_uri(path, uri);
         self.snapshot.current_file = FileStamp::of(path);
+        self.snapshot.recording = None;
         if was_playing {
             // The new run plays from the track's start.
             self.begin_track_start();
@@ -3785,7 +3808,7 @@ fn connect_about_to_finish(runtime: &GstPlaybackRuntime) {
                     )
                 });
                 if let Some(stream) = handed_over.flatten() {
-                    record_opened(&stream_durations, &stream);
+                    record_opened(&stream);
                 }
             }
             #[cfg(test)]
@@ -4014,22 +4037,20 @@ fn stage_successor(
         .map(|mut durations| durations.hand_over(staged.path));
     // Before the successor's stream can reach the output.
     gain_stage.hand_over(staged.pick, staged.repeats_current, mogg);
-    // Opens the file; see `OpenedFile`.
+    // Opens the file; see `OpenedStream`.
     hand_over(&uri);
     stream
 }
 
 /// Record what the source of `stream` found at its file right after it
-/// opened it; see `OpenedFile`. This reads the file system, which can
+/// opened it; see `OpenedStream`. This reads the file system, which can
 /// block, so call it outside the queue lock and outside a handover, which
 /// playback commands and the end of a run wait for.
-fn record_opened(stream_durations: &Mutex<StreamDurations>, stream: &OpenedStream) {
+fn record_opened(stream: &OpenedStream) {
     let since = file_identity::since_now();
-    let found = file_id(&stream.file)
+    let found = file_identity::FileVersion::read(&stream.file)
         .map(|found| WatchedFile::new(ResolvedPath::of(&stream.file), found, since));
-    if let Ok(mut durations) = stream_durations.lock() {
-        durations.opened(stream.serial, found);
-    }
+    let _ = stream.recording.watch.set(found);
 }
 
 /// Engine wake-up interval while a fade or silence hold is running.
@@ -4076,85 +4097,63 @@ struct RunStream {
     serial: u64,
     file: PathBuf,
     duration: Option<Duration>,
-    opened: OpenedFile,
+    /// None until the run starts. A successor opens at handover.
+    opened: Option<Recording>,
 }
 
-/// A stream whose source opened its file, for `record_opened`.
+/// The source opens the file during the state change that starts the run
+/// or during the handover of a successor. Record what it found just after
+/// the open, outside the queue lock. Only this stream and its snapshots
+/// share the result, even if a different stream has since taken its place.
 #[derive(Debug)]
 struct OpenedStream {
-    serial: u64,
     file: PathBuf,
+    recording: Recording,
 }
 
-/// What a stream's source found at its file when it opened it.
-///
-/// The source opens its file while the thread that gives the pipeline the
-/// file activates it: during the state change that starts the run, or the
-/// handover of a successor. So the pipeline has opened every file it was
-/// given, except that of a run that has not been started. A rename on disk
-/// before then leaves the source with another file or none, while one after
-/// then is followed by the open file. A tag save replaces the file with an
-/// edited copy that has another identity, while the source reads on from
-/// the file it opened, so the identity follows the app's saves.
-#[derive(Debug)]
-enum OpenedFile {
-    /// The run was not started yet.
-    NotYet,
-    /// The source opened the file, and what it found there is being read.
-    Unrecorded,
-    /// The file at the stream's path right after the source opened it, or
-    /// `None` when there was none. Read after the open, so a rename in
-    /// between makes this differ from the file that was opened.
-    Found(Option<WatchedFile>),
+impl RunStream {
+    fn open(&mut self) -> OpenedStream {
+        let recording = Recording::default();
+        self.opened = Some(recording.clone());
+        OpenedStream {
+            file: self.file.clone(),
+            recording,
+        }
+    }
 }
 
 impl StreamDurations {
     /// Start a run with the stream of `file`.
     fn start_run(&mut self, file: PathBuf) {
         self.clear();
-        self.push(file, OpenedFile::NotYet);
+        self.push(file);
     }
 
     /// The pipeline was given a successor that reads `file`, and its source
     /// opens it.
     fn hand_over(&mut self, file: PathBuf) -> OpenedStream {
-        self.push(file, OpenedFile::Unrecorded)
+        self.push(file).open()
     }
 
-    fn push(&mut self, file: PathBuf, opened: OpenedFile) -> OpenedStream {
+    fn push(&mut self, file: PathBuf) -> &mut RunStream {
         let serial = self.next_serial;
         self.next_serial += 1;
         self.streams.push_back(RunStream {
             serial,
-            file: file.clone(),
+            file,
             duration: None,
-            opened,
+            opened: None,
         });
-        OpenedStream { serial, file }
+        self.streams.back_mut().expect("just pushed")
     }
 
     /// The run's first stream, when the run was started just now. A
     /// successor is opened by its handover instead.
     fn run_opened(&mut self) -> Option<OpenedStream> {
-        let stream = self
-            .streams
+        self.streams
             .front_mut()
-            .filter(|stream| matches!(stream.opened, OpenedFile::NotYet))?;
-        stream.opened = OpenedFile::Unrecorded;
-        Some(OpenedStream {
-            serial: stream.serial,
-            file: stream.file.clone(),
-        })
-    }
-
-    /// The source of the stream `serial` found `found` when it opened its
-    /// file.
-    fn opened(&mut self, serial: u64, found: Option<WatchedFile>) {
-        if let Some(stream) = self.streams.iter_mut().find(|stream| {
-            stream.serial == serial && matches!(stream.opened, OpenedFile::Unrecorded)
-        }) {
-            stream.opened = OpenedFile::Found(found);
-        }
+            .filter(|stream| stream.opened.is_none())
+            .map(RunStream::open)
     }
 
     /// What the source of each opened stream found, by place in play order,
@@ -4167,11 +4166,7 @@ impl StreamDurations {
             .iter()
             .enumerate()
             .filter_map(|(position, stream)| {
-                let found = match &stream.opened {
-                    OpenedFile::Found(found) => found.as_ref().and_then(WatchedFile::current),
-                    OpenedFile::Unrecorded => None,
-                    OpenedFile::NotYet => return None,
-                };
+                let found = stream.opened.as_ref()?.version().map(|version| version.id);
                 Some((position, stream.serial, found))
             })
             .collect()
@@ -4179,11 +4174,11 @@ impl StreamDurations {
 
     /// The file that the stream `serial` opened was renamed to `path`.
     fn renamed(&self, serial: u64, path: ResolvedPath) {
-        if let Some(OpenedFile::Found(Some(watched))) = self
+        if let Some(Some(watched)) = self
             .streams
             .iter()
             .find(|stream| stream.serial == serial)
-            .map(|stream| &stream.opened)
+            .and_then(|stream| stream.opened.as_ref()?.watch.get())
         {
             watched.renamed(path);
         }
@@ -5612,26 +5607,27 @@ mod tests {
             std::fs::write(&b, b"").unwrap();
         })
         .expect("B handed over");
+        let serial = durations.lock().unwrap().streams[1].serial;
         // Not read under the queue lock: a rename meanwhile finds that
         // what B's source found is not known. The run itself has not been
         // started.
         assert_eq!(
             durations.lock().unwrap().opened_files(),
-            vec![(1, stream.serial, None)]
+            vec![(1, serial, None)]
         );
-        record_opened(&durations, &stream);
+        record_opened(&stream);
         let found = file_id(&b);
         assert!(found.is_some());
         assert_eq!(
             durations.lock().unwrap().opened_files(),
-            vec![(1, stream.serial, found)]
+            vec![(1, serial, found)]
         );
         // A tag save replaces B's file, which its source reads on.
         crate::safe_save::rewrite_via_temp_copy(&b, |_| Ok(())).unwrap();
         assert_ne!(file_id(&b), found);
         assert_eq!(
             durations.lock().unwrap().opened_files(),
-            vec![(1, stream.serial, file_id(&b))]
+            vec![(1, serial, file_id(&b))]
         );
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -8585,6 +8581,98 @@ mod engine_tests {
             assert_eq!(engine.snapshot.scrub_travel, Duration::ZERO);
             assert!(engine.errors.is_empty(), "{:?}", engine.errors);
         }
+    }
+
+    fn edit_title(path: &Path) {
+        use crate::tag_editor::{load_rows_for_paths, save_rows};
+        let mut request = serde_json::to_value(load_rows_for_paths(&[path.to_owned()])).unwrap();
+        request["rows"][0]["title"] = "Edited title".into();
+        request["rows"][0]["changedFields"] = serde_json::json!(["title"]);
+        let saved =
+            serde_json::to_value(save_rows(serde_json::from_value(request).unwrap())).unwrap();
+        assert_eq!(saved["results"][0]["ok"], true, "{saved}");
+    }
+
+    #[test]
+    fn paused_tag_edit_resumes_only_the_edited_recording() {
+        let fixtures = Fixtures::new("edit-resume");
+        let path = fixtures.flac("track.flac", 5000);
+        let mut engine = DirectEngine::start();
+        engine.cue_and_wait(vec![path.clone()], millis(1000));
+        // The bridge can save this snapshot on quit without another poll.
+        let paused = engine.runtime.snapshot.clone();
+        edit_title(&path);
+        let saved = paused.recording_stamp().unwrap();
+        drop(engine);
+
+        let mut restored = DirectEngine::start();
+        restored
+            .runtime
+            .apply_command(PlaybackCommand::LoadQueue(vec![path.clone()]));
+        restored.runtime.cue(paused.position, saved);
+        assert_eq!(restored.runtime.snapshot.state, PlaybackState::Paused);
+        restored.wait_until("resume seek", |r| !r.seek_pending() && r.restart.is_none());
+        assert!(restored.runtime.snapshot.position.abs_diff(millis(1000)) < millis(50));
+
+        // Even a later Ferrous save of an unrelated replacement must not
+        // carry the old recording's position over to it.
+        std::fs::rename(fixtures.flac("other.flac", 6000), &path).unwrap();
+        edit_title(&path);
+        // A pipeline restart (such as an output change) keeps this play.
+        restored.runtime.restart_at_current_position();
+        assert_eq!(restored.runtime.snapshot.recording_stamp(), Some(saved));
+        let mut other = DirectEngine::start();
+        other
+            .runtime
+            .apply_command(PlaybackCommand::LoadQueue(vec![path]));
+        other.runtime.cue(paused.position, saved);
+        assert_eq!(other.runtime.snapshot.state, PlaybackState::Stopped);
+        assert_eq!(other.runtime.snapshot.position, Duration::ZERO);
+    }
+
+    #[test]
+    fn paused_tag_edit_allows_scrubbing_the_edited_recording() {
+        let fixtures = Fixtures::new("edit-scrub");
+        let path = fixtures.flac("track.flac", 5000);
+        let mut engine = Engine::start();
+        engine.send(PlaybackCommand::LoadQueue(vec![path.clone()]));
+        engine.send(PlaybackCommand::Cue {
+            position: millis(1000),
+            expected: FileStamp::of(&path).unwrap(),
+        });
+        engine.wait_until("cue", |e| !e.seeked.is_empty());
+        edit_title(&path);
+        let track_token = engine.snapshot.track_token;
+        let begin = |id| {
+            PlaybackCommand::Scrub(ScrubCommand::Begin {
+                id,
+                track_token,
+                origin: millis(1000),
+                rate: 1.0,
+            })
+        };
+        engine.send(begin(1));
+        engine.wait_scrub("scrub after editing", |e| {
+            e.snapshot.scrub_travel > millis(50)
+        });
+        engine.send(PlaybackCommand::Scrub(ScrubCommand::End { id: 1 }));
+        engine.wait_scrub("park", |e| e.snapshot.scrub_id == 0 && e.seeked.len() == 2);
+
+        // A different inode with the edited file's size and mtime is
+        // still not the recording being scrubbed.
+        let other = fixtures.dir.join("other.flac");
+        std::fs::copy(&path, &other).unwrap();
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::File::open(&other)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        std::fs::rename(other, &path).unwrap();
+        engine.send(begin(2));
+        assert_eq!(
+            engine.wait_for_errors(1).outcome,
+            PlaybackErrorOutcome::ScrubFailed
+        );
     }
 
     #[test]
@@ -12707,7 +12795,12 @@ mod engine_tests {
                 .unwrap()
                 .streams
                 .get(1)
-                .is_some_and(|stream| matches!(stream.opened, OpenedFile::Found(_)))
+                .is_some_and(|stream| {
+                    stream
+                        .opened
+                        .as_ref()
+                        .is_some_and(|recording| recording.watch.get().is_some())
+                })
             {
                 assert!(
                     Instant::now() < deadline,
@@ -12906,6 +12999,7 @@ mod engine_tests {
         engine.wait_until_successor_recorded();
         let started = engine.runtime.snapshot.track_token;
         save_tags(&b);
+        assert_eq!(engine.runtime.snapshot.recording_stamp(), FileStamp::of(&a));
         std::fs::rename(&b, &renamed).unwrap();
         while engine.events.try_recv().is_ok() {}
         engine.remap(PathRenames::from([(b, renamed.clone())]));
@@ -12933,6 +13027,10 @@ mod engine_tests {
         assert_eq!(
             engine.runtime.snapshot.current.as_deref(),
             Some(renamed.as_path())
+        );
+        assert_eq!(
+            engine.runtime.snapshot.recording_stamp(),
+            FileStamp::of(&renamed)
         );
         assert_eq!(
             engine

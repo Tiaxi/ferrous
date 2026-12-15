@@ -48,7 +48,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::edit_failure::{EditFailure, EditStep};
-use crate::file_identity::{self, FileId};
+use crate::file_identity::{self, FileVersion};
 use crate::no_replace::rename_no_replace;
 
 mod xattr;
@@ -63,9 +63,7 @@ const ACCESS_ACL: &CStr = c"system.posix_acl_access";
 /// also catches in-place changes whose modification time was restored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FileRevision {
-    identity: FileId,
-    len: u64,
-    modified: (i64, i64),
+    version: FileVersion,
     changed: (i64, i64),
 }
 
@@ -81,9 +79,7 @@ impl FileRevision {
 
     fn of(metadata: &fs::Metadata) -> Self {
         Self {
-            identity: FileId::of(metadata),
-            len: metadata.len(),
-            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            version: FileVersion::of(metadata),
             changed: (metadata.ctime(), metadata.ctime_nsec()),
         }
     }
@@ -91,12 +87,12 @@ impl FileRevision {
     /// Opaque for the round trip through Qt, which could lose precision
     /// if the device or inode travelled as a JSON number.
     pub(crate) fn token(self) -> String {
-        let (device, inode) = self.identity.numbers();
-        let (mtime, mtime_ns) = self.modified;
+        let (device, inode) = self.version.id.numbers();
+        let (mtime, mtime_ns) = self.version.modified;
         let (ctime, ctime_ns) = self.changed;
         format!(
             "{device}:{inode}:{}:{mtime}:{mtime_ns}:{ctime}:{ctime_ns}",
-            self.len
+            self.version.len
         )
     }
 
@@ -107,7 +103,7 @@ impl FileRevision {
         if current.token() == loaded {
             return Ok(current);
         }
-        let (device, inode) = current.identity.numbers();
+        let (device, inode) = current.version.id.numbers();
         if loaded.starts_with(&format!("{device}:{inode}:")) {
             File::open(path).map_err(|err| {
                 let message = format!("failed to read tag data for {}: {err}", path.display());
@@ -732,7 +728,7 @@ impl TempSibling {
                 let copy = self.file.metadata().map_err(|err| {
                     format!("failed to read metadata for {}: {err}", self.path.display())
                 })?;
-                Ok::<_, String>((replaced.revision.identity, FileId::of(&copy)))
+                Ok::<_, String>((replaced.revision.version, FileVersion::of(&copy)))
             })
             .transpose()?;
         let result = self.persist(
@@ -1345,30 +1341,30 @@ mod tests {
         let hard_link = dir.join("hard-link.flac");
         fs::hard_link(&path, &hard_link).expect("hard link");
         let watch = |path: &Path| {
-            let found = file_identity::file_id(path).expect("identity");
+            let found = FileVersion::read(path).expect("identity");
             let resolved = file_identity::ResolvedPath::of(path);
             file_identity::WatchedFile::new(resolved, found, file_identity::since_now())
         };
-        let opened = file_identity::file_id(&path).expect("identity");
+        let opened = FileVersion::read(&path).expect("identity");
         let (watched, through_link, through_hard_link) =
             (watch(&path), watch(&link), watch(&hard_link));
 
         rewrite_via_temp_copy(&path, |file| replace_contents(file, b"edited")).expect("rewrite");
-        let rewritten = file_identity::file_id(&path);
+        let rewritten = FileVersion::read(&path);
         assert_ne!(rewritten, Some(opened));
         assert_eq!(watched.current(), rewritten);
         assert_eq!(through_link.current(), rewritten);
         // The other link keeps the file it named, which its reader reads.
         assert_eq!(through_hard_link.current(), Some(opened));
-        assert_eq!(file_identity::file_id(&hard_link), Some(opened));
+        assert_eq!(FileVersion::read(&hard_link), Some(opened));
         // A save through the symbolic link replaces the file it points to.
         rewrite_via_temp_copy(&link, |file| replace_contents(file, b"again")).expect("rewrite");
-        let rewritten = file_identity::file_id(&path);
+        let rewritten = FileVersion::read(&path);
         assert_eq!(watched.current(), rewritten);
         assert_eq!(through_link.current(), rewritten);
         assert_eq!(through_hard_link.current(), Some(opened));
         replace_file(&path, b"replaced").expect("replace");
-        let replaced = file_identity::file_id(&path);
+        let replaced = FileVersion::read(&path);
         assert_ne!(replaced, rewritten);
         assert_eq!(watched.current(), replaced);
         // A failed rewrite replaces nothing.

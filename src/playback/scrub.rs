@@ -15,7 +15,7 @@ use gstreamer as gst;
 use gstreamer_app as app;
 use parking_lot::Mutex;
 
-use super::{channel_mix::ChannelMix, volume_level_to_gain, FileStamp};
+use super::{channel_mix::ChannelMix, volume_level_to_gain, Recording};
 use crate::analysis::scrub_pcm::Samples;
 
 #[derive(Clone)]
@@ -40,7 +40,7 @@ pub(super) struct Progress {
 pub(super) struct Source {
     pub path: PathBuf,
     pub audio_track: u32,
-    pub stamp: Option<FileStamp>,
+    pub recording: Option<Recording>,
     pub duration: Duration,
     pub sink: String,
     pub device: Option<String>,
@@ -296,8 +296,13 @@ fn run(
     stop: &Receiver<()>,
 ) -> anyhow::Result<()> {
     let mut pcm = Samples::open(&source.path, source.audio_track, source.duration)?;
+    let version = source
+        .recording
+        .as_ref()
+        .and_then(Recording::version)
+        .context("the file could not be identified")?;
     ensure!(
-        source.stamp.is_none() || source.stamp == FileStamp::of(&source.path),
+        Some(version) == crate::file_identity::FileVersion::read(&source.path),
         "the file changed"
     );
     let initial = *progress.lock();
@@ -388,7 +393,7 @@ mod tests {
         let source = Source {
             path: path.clone(),
             audio_track: 0,
-            stamp: FileStamp::of(&path),
+            recording: None,
             duration: Duration::ZERO,
             sink: "appsink".into(),
             device: None,
@@ -456,7 +461,7 @@ mod tests {
         let source = Source {
             path,
             audio_track: 0,
-            stamp: None,
+            recording: None,
             duration: Duration::ZERO,
             sink: "appsink".into(),
             device: None,

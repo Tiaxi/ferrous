@@ -117,7 +117,7 @@ fn saved_position(state: &BridgeState) -> Option<SavedPosition> {
     Some(SavedPosition {
         position: playback.position,
         duration: Some(playback.duration).filter(|duration| !duration.is_zero()),
-        file: playback.current_file?,
+        file: playback.recording_stamp()?,
     })
 }
 
