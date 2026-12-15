@@ -2058,7 +2058,7 @@ impl BridgeLoopRuntime {
                 SnapshotUrgency::None
             }
             BridgeLoopWake::ApplyAlbumArt(event) => {
-                self.handle_apply_album_art_event(&event, event_tx)
+                self.handle_apply_album_art_event(event, event_tx)
             }
             BridgeLoopWake::LastFm(event) => self.handle_lastfm_event(event, event_tx),
             BridgeLoopWake::Persisted(outcome) => {
@@ -2178,11 +2178,12 @@ impl BridgeLoopRuntime {
         result: edit_refresh::RefreshResult,
         event_tx: &Sender<BridgeEvent>,
     ) -> SnapshotUrgency {
-        let refresh = self.edit_refreshes.accept(result);
+        let mut refresh = self.edit_refreshes.accept(result);
         self.forget_applied_rows_once_renames_arrived();
         if let Some(problem) = refresh.problem {
             send_error(event_tx, BridgeError::warning(ErrorCategory::Tags, problem));
         }
+        events::keep_newer_indexed_covers(&self.state, &mut refresh.indexed);
         if !commands::apply_edited_details(
             &mut self.state,
             &refresh.indexed,
@@ -2691,7 +2692,7 @@ impl BridgeLoopRuntime {
 
     fn handle_apply_album_art_event(
         &mut self,
-        event: &ApplyAlbumArtEvent,
+        event: ApplyAlbumArtEvent,
         event_tx: &Sender<BridgeEvent>,
     ) -> SnapshotUrgency {
         let urgency =

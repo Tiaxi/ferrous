@@ -1605,11 +1605,20 @@ pub(super) fn validate_queue_details(
         unknown.push((path.clone(), fingerprint));
     }
 
-    let cached_rows = load_cached(&unknown);
+    let mut cached_rows = load_cached(&unknown);
     unknown.retain(|(path, fingerprint)| {
-        let Some(indexed) = cached_rows.get(path) else {
+        let Some(indexed) = cached_rows.get_mut(path) else {
             return true;
         };
+        // A cover can arrive before the first validation fills in the
+        // tags. External cache rows have no cover stamp or read time.
+        if let Some(known) = state.queue_details.get(path) {
+            if !indexed.cover_read_at.is_not_older_than(known.cover_read_at) {
+                indexed.cover_path.clone_from(&known.cover_path);
+                indexed.cover_stamp = known.cover_stamp;
+                indexed.cover_read_at = known.cover_read_at;
+            }
+        }
         state
             .queue_detail_fingerprints
             .insert(path.clone(), *fingerprint);

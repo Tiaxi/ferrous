@@ -200,6 +200,59 @@ mod tests {
     }
 
     #[test]
+    fn artwork_apply_while_external_tags_are_loading_survives_validation() {
+        use crate::frontend_bridge::{events::process_apply_album_art_event, ApplyAlbumArtEvent};
+        use crate::library::{CoverReadAt, LibraryTrack};
+        use crate::metadata::MetadataService;
+
+        let path = std::env::temp_dir().join(format!(
+            "ferrous-artwork-validator-{}.flac",
+            std::process::id()
+        ));
+        std::fs::write(&path, [0u8; 128]).expect("fixture");
+        let mut state = BridgeState {
+            queue: vec![path.clone()],
+            ..Default::default()
+        };
+        let mut worker = QueueValidationWorker::with_cache(ExternalTrackCache::in_memory);
+        let validate = |worker: &mut QueueValidationWorker, state: &BridgeState| {
+            worker.request(state);
+            worker
+                .results
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .expect("validation")
+        };
+        let stale = validate(&mut worker, &state);
+        let title = stale.details[&path].title.clone();
+        let cover = IndexedTrack::from(&LibraryTrack {
+            cover_path: "cover.png".to_string(),
+            cover_stamp: 42,
+            cover_read_at: CoverReadAt::now(),
+            ..Default::default()
+        });
+        let (metadata, _requests) = MetadataService::new();
+        let (event_tx, _events) = unbounded();
+        process_apply_album_art_event(
+            ApplyAlbumArtEvent {
+                track_path: path.clone(),
+                indexed_by_path: HashMap::from([(path.clone(), cover)]),
+                fingerprints: stale.fingerprints.clone(),
+                error: None,
+            },
+            &metadata,
+            &event_tx,
+            &mut state,
+        );
+        assert_eq!(state.queue_details[&path].cover_stamp, 42);
+        assert_eq!(worker.apply(stale, &mut state), (false, None));
+        let cached = validate(&mut worker, &state);
+        let _ = worker.apply(cached, &mut state);
+        assert_eq!(state.queue_details[&path].title, title);
+        assert_eq!(state.queue_details[&path].cover_stamp, 42);
+        std::fs::remove_file(path).expect("remove fixture");
+    }
+
+    #[test]
     fn worker_validates_changed_files_and_rejects_stale_results() {
         let path = std::env::temp_dir().join(format!(
             "ferrous-queue-validator-{}.ac3",

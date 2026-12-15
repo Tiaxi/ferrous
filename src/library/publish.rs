@@ -70,9 +70,21 @@ impl LibraryChanges {
             upserted_at.insert(track.path.clone(), index);
         }
         let mut readded = HashSet::new();
-        for track in newer.upserted {
+        for mut track in newer.upserted {
             readded.insert(track.path.clone());
             if let Some(&index) = upserted_at.get(&track.path) {
+                // Publication order need not be the order the workers
+                // chose the covers, even within a single bridge batch.
+                let previous = &self.upserted[index];
+                if !track
+                    .cover_read_at
+                    .is_not_older_than(previous.cover_read_at)
+                {
+                    let row = Arc::make_mut(&mut track);
+                    row.cover_path.clone_from(&previous.cover_path);
+                    row.cover_stamp = previous.cover_stamp;
+                    row.cover_read_at = previous.cover_read_at;
+                }
                 self.upserted[index] = track;
             } else {
                 upserted_at.insert(track.path.clone(), self.upserted.len());
@@ -151,7 +163,12 @@ impl LibrarySnapshot {
             match found.split_first() {
                 Some((&first, rest)) => {
                     let existing = &mut self.tracks[first];
-                    if !Arc::ptr_eq(existing, track) && **existing != **track {
+                    // Even when the cover still looks the same, remember a
+                    // later read so an intervening one cannot replace it.
+                    if !Arc::ptr_eq(existing, track)
+                        && (**existing != **track
+                            || existing.cover_read_at.0 < track.cover_read_at.0)
+                    {
                         if existing.root_path == track.root_path {
                             // Same path and root: the same place.
                             *existing = Arc::clone(track);
