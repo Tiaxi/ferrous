@@ -4126,8 +4126,8 @@ void WaveformSmokeTest::hiddenWaveformFetchesTheDetailItsFirstSwitchNeeds_data()
 // spectrogram some 200 ms after the switch's segment flipped, while the
 // waveform decoded the detail of its lanes, which it asked for only once
 // shown; later switches, with that detail kept, a frame.
-// Hidden, it fetches that detail once the track's overview has begun to
-// come, on its worker path, and draws nothing; the first switch then has
+// Hidden, it fetches that detail once the track's overview is complete,
+// on its worker path, and draws nothing. The first switch then has
 // its picture at the click, as later ones, without decoding again. A track
 // change while hidden fetches the new track's.
 void WaveformSmokeTest::hiddenWaveformFetchesTheDetailItsFirstSwitchNeeds() {
@@ -4231,10 +4231,25 @@ void WaveformSmokeTest::hiddenWaveformFetchesTheDetailItsFirstSwitchNeeds() {
     QVERIFY(decodes().isEmpty());
     QVERIFY(waveform->m_readerLease.path().isEmpty());
 
-    // The overview begins to come: hidden, it fetches the detail its
-    // picture needs, once, and draws none of it.
+    // A hidden plot must not start a second decode while the overview
+    // is still building the summaries it can reuse.
     bridge->setProperty("waveformPeaksPacked", QByteArray(512, '\x40'));
+    // A cache hit carries peaks but no fresh detail. Do not fetch it
+    // speculatively on every replay.
+    bridge->setProperty("waveformComplete", true);
+    QTRY_VERIFY(waveform->overviewComplete());
+    QVERIFY(!waveform->m_requestTimer.isActive() && !waveform->m_decodeActive);
+    QVERIFY(waveform->m_readerLease.path().isEmpty());
+    bridge->setProperty("waveformComplete", false);
     bridge->setProperty("waveformCoverageSeconds", 6.0);
+    QTRY_COMPARE(waveform->overviewCoverageSeconds(), 6.0);
+    QVERIFY(!waveform->m_requestTimer.isActive() && !waveform->m_decodeActive);
+    QVERIFY(waveform->m_readerLease.path().isEmpty());
+    bridge->setProperty("waveformCoverageSeconds", 30.0);
+    QVERIFY(!waveform->m_requestTimer.isActive() && !waveform->m_decodeActive);
+    QVERIFY(decodes().isEmpty());
+    bridge->setProperty("waveformCoverageSeconds", 60.0);
+    bridge->setProperty("waveformComplete", true);
     // Frames enough for a request's 40 ms delay: none is due or made.
     if (!fetches) {
         QVERIFY(waitFrames(4));
@@ -4246,10 +4261,6 @@ void WaveformSmokeTest::hiddenWaveformFetchesTheDetailItsFirstSwitchNeeds() {
     QVERIFY(soon([&]() { return !decodes().isEmpty(); }));
     QCOMPARE(decodes(), QStringList{QStringLiteral("/fixture/first.flac")});
     QVERIFY(soon([&]() { return waveform->m_detail.pointCount > 0; }));
-    // More of the overview, and the rest of it, fetch nothing more.
-    bridge->setProperty("waveformCoverageSeconds", 30.0);
-    bridge->setProperty("waveformCoverageSeconds", 60.0);
-    bridge->setProperty("waveformComplete", true);
     QVERIFY(waitFrames(4));
     QVERIFY(!waveform->m_requestTimer.isActive() && !waveform->m_decodeActive);
     QCOMPARE(decodes().size(), 1);

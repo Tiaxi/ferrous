@@ -57,6 +57,7 @@ pub(super) struct PrefillBuilder {
     next_frame: u64,
     /// Its rows, until the store is full.
     rows: Option<TileRows>,
+    first_level: u32,
     /// Its PCM, in case it is the last tile.
     pcm: TilePcm,
     holds_audio: bool,
@@ -92,6 +93,7 @@ impl PrefillBuilder {
         gstreamer: bool,
     ) -> Self {
         let channels = session_channels(channels);
+        let first_level = PyramidTile::prefill_level(channels, usize::MAX);
         let mut builder = Self {
             identity,
             sample_rate: session_sample_rate(rate),
@@ -99,7 +101,8 @@ impl PrefillBuilder {
             gstreamer,
             index: 0,
             next_frame: 0,
-            rows: Some(TileRows::new(0, channels)),
+            rows: Some(TileRows::starting_at(0, channels, first_level)),
+            first_level,
             pcm: TilePcm::default(),
             holds_audio: false,
             estimated_frames: None,
@@ -117,6 +120,16 @@ impl PrefillBuilder {
     /// in case that tile is the last.
     pub(super) fn expecting(mut self, frames: Option<u64>) -> Self {
         self.estimated_frames = frames;
+        if let Some(frames) = frames {
+            let tiles = usize::try_from(frames.div_ceil(TILE_FRAMES))
+                .unwrap_or(usize::MAX)
+                .max(1);
+            let level = PyramidTile::prefill_level(self.channels, self.budget / tiles);
+            if level != self.first_level {
+                self.first_level = level;
+                self.rows = Some(TileRows::starting_at(0, self.channels, level));
+            }
+        }
         self.pcm.keeping = self.may_be_last(self.index);
         self
     }
@@ -203,7 +216,7 @@ impl PrefillBuilder {
         if let Some(rows) = self.rows.take() {
             let mut room = true;
             if self.holds_audio {
-                let (_, coarse) = rows.finish();
+                let coarse = rows.finish_coarse();
                 let bytes = retained_bytes::<PyramidTile>(coarse.bytes());
                 // Past the budget, the service builds the rest itself, as
                 // its store keeps no more.
@@ -214,7 +227,11 @@ impl PrefillBuilder {
                 }
             }
             if room {
-                self.rows = Some(TileRows::new(self.index.saturating_add(1), self.channels));
+                self.rows = Some(TileRows::starting_at(
+                    self.index.saturating_add(1),
+                    self.channels,
+                    self.first_level,
+                ));
             }
         }
         self.pcm
@@ -870,7 +887,7 @@ mod tests {
     }
 
     #[test]
-    fn the_summaries_stay_within_their_budget_and_the_rest_is_decoded() {
+    fn a_tight_budget_covers_the_whole_track_and_finer_windows_still_get_exact_peaks() {
         let tile = usize::try_from(TILE_FRAMES).unwrap();
         let path = wave("budget.wav", &pcm16(10 * tile + 11, 2), 2);
         let whole = overview_prefill(&path, None).expect("summaries");
@@ -878,19 +895,31 @@ mod tests {
         let tile_bytes = store_bytes(&whole) / 11;
         let budget = 3 * tile_bytes + tile_bytes / 2;
         let prefill = overview_prefill(&path, Some(budget)).expect("summaries");
-        let indexes: Vec<_> = prefill.tiles.iter().map(|(index, _)| *index).collect();
-        assert_eq!(indexes, [0, 1, 2], "the first tiles, in order");
+        assert_eq!(prefill.tiles.len(), whole.tiles.len());
         assert!(store_bytes(&prefill) <= budget);
         assert_eq!(prefill.eof_frame, whole.eof_frame);
 
-        // The service decodes the tiles past them, but for the last, whose
-        // PCM it has.
+        // Whole-track views use the compact levels. Zooming in beyond
+        // them must still read the exact extrema of the narrower bins.
         let session = WaveformSession::open(&path).expect("open");
         let mut slot = ServiceSlot::holding(None);
         assert!(slot.offer(prefill).is_none());
         slot.hand_over(&session);
-        decode_window(&session, 0.0, 4.0, 8, &|| false).expect("window");
-        assert_eq!(session.decoded_tiles(), 7);
+        for points in [8, 8, 128] {
+            let reference = WaveformSession::open(&path).unwrap();
+            let expected = decode_window(&reference, 0.0, 4.0, points, &|| false).unwrap();
+            let actual = decode_window(&session, 0.0, 4.0, points, &|| false).unwrap();
+            assert_eq!(actual.extrema, expected.extrema);
+            assert_eq!(actual.downmix_extrema, expected.downmix_extrema);
+            if points == 8 {
+                assert_eq!(session.decoded_tiles(), 0);
+            } else {
+                assert!(session.decoded_tiles() > 0);
+            }
+        }
+        let tiny = overview_prefill(&path, Some(tile_bytes)).expect("summaries");
+        assert!(tiny.tiles.len() < whole.tiles.len());
+        assert!(store_bytes(&tiny) <= tile_bytes);
 
         // Its own budget holds too.
         let session = WaveformSession::open(&path).expect("open");

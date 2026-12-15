@@ -29,9 +29,9 @@ const METER_PCM_CACHE_BYTES: usize = 2 * 1024 * 1024;
 const METER_SUMMARY_CACHE_BYTES: usize = 2 * 1024 * 1024;
 /// Coarse summaries, kept for the session outside the LRU: a whole-track or
 /// zoomed-out window reads every tile of the track, and the fine levels of a
-/// hi-res surround track exceed the LRU's budget. This holds ~26 minutes of
-/// 96 kHz 5.1 audio, ~13 of 192 kHz 5.1, or about two hours of 44.1 kHz
-/// stereo.
+/// hi-res surround track exceed the LRU's budget. At 1,024 frames per
+/// row this holds about 26 minutes of 96 kHz 5.1 audio. The overview
+/// chooses a wider row for longer tracks to keep the whole file covered.
 pub(super) const COARSE_SUMMARY_BYTES: usize = 16 * 1024 * 1024;
 
 // Calls originate on the Qt worker pool: the level meter and the waveform
@@ -641,16 +641,20 @@ impl WaveformSession {
     fn cached_summary(&self, index: u64, frames_per_point: u64) -> Option<Arc<PyramidTile>> {
         let mut caches = self.caches();
         if frames_per_point >= COARSE_SUMMARY_FRAMES {
-            caches.coarse_summaries.get(index).or_else(|| {
-                // The store may be full. Fine rows aggregate exactly
-                // into coarse ones, so the LRU spares a decode.
-                let fine = caches.summaries.get(index)?;
-                let coarse = Arc::new(PyramidTile::coarse_from(&fine));
-                caches
-                    .coarse_summaries
-                    .insert(index, Arc::clone(&coarse), coarse.bytes());
-                Some(coarse)
-            })
+            caches
+                .coarse_summaries
+                .get(index)
+                .filter(|tile| tile.covers(frames_per_point))
+                .or_else(|| {
+                    // The store may be full. Fine rows aggregate exactly
+                    // into coarse ones, so the LRU spares a decode.
+                    let fine = caches.summaries.get(index)?;
+                    let coarse = Arc::new(PyramidTile::coarse_from(&fine));
+                    caches
+                        .coarse_summaries
+                        .insert(index, Arc::clone(&coarse), coarse.bytes());
+                    Some(coarse)
+                })
         } else {
             caches.summaries.get(index)
         }

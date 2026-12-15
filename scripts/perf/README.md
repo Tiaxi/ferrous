@@ -41,7 +41,7 @@ Digits in thread names become `#` so related threads group together.
 | `analysis FILE` | Time to first and final waveform peaks and spectrogram columns. Check `spectral_eof` before comparing whole tracks. |
 | `seek FILE` | How soon playback resumes and spectrogram data arrives. See [seek timings](#seek-timings). |
 | `window FILE` | Repeated and adjacent waveform windows, then jumps around the file. With `--duration SECONDS` it also reads the whole track twice before and once after those windows. |
-| `overview-window FILE` | Cost of decoding the overview, then the first and second whole-track detail queries. Compare `window_ms`, `window_again_ms` and resident memory. |
+| `overview-window FILE` | Cost of decoding the overview, then the first and second whole-track detail queries. Compare `overview_first_ms`, `overview_done_ms`, `overview_process_cpu_ms`, `overview_process_read_bytes`, `window_ms` and `window_again_ms`. The process read counts use Linux `rchar` before the detail queries and the increase over both queries (`windows_process_read_bytes`). They include cached reads and do not measure network traffic. |
 | `idle FILE` | Voluntary context switches per second while paused and stopped. `--hold` sets the sample length in seconds, 10 by default. The driver’s own `perf-sampler` wakes 20 times a second. |
 
 For silent playback, first check that GStreamer can run `fakeaudiosink`.

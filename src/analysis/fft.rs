@@ -366,28 +366,27 @@ impl WaveformAccumulator {
         C: FnMut() -> bool,
     {
         let channels = channels.max(1);
-        for base in (0..samples.len()).step_by(channels) {
-            if base.is_multiple_of(4096) && is_cancelled() {
+        let mut rest = samples;
+        while !rest.is_empty() {
+            if is_cancelled() {
                 return false;
             }
-            let peak = peak_across_channels(samples, base, channels);
-            if !self.push_sample(peak, on_update) {
+            // The loudest channel of the loudest frame is just the largest
+            // magnitude in the interleaved slice. Stop at bucket boundaries
+            // (which may move on a fold), and keep cancellation responsive.
+            let room = usize::try_from(self.block_size - self.bucket_count).unwrap_or(usize::MAX);
+            let frames = room.min(4096).min(rest.len().div_ceil(channels));
+            let (block, tail) = rest.split_at(frames.saturating_mul(channels).min(rest.len()));
+            let peak = peak_magnitude(block);
+            if !self.push_block_at(peak, usize_to_u64(frames), Instant::now, on_update) {
                 return false;
             }
+            rest = tail;
         }
         true
     }
 
-    fn push_sample<F>(&mut self, amp: f32, on_update: &mut F) -> bool
-    where
-        F: FnMut(Vec<f32>, f32, OverviewProgress) -> bool,
-    {
-        self.push_sample_at(amp, Instant::now, on_update)
-    }
-
-    /// [`Self::push_sample`], reading the time from `now` only when a
-    /// preview could be due.
-    fn push_sample_at<F, N>(&mut self, amp: f32, now: N, on_update: &mut F) -> bool
+    fn push_block_at<F, N>(&mut self, amp: f32, frames: u64, now: N, on_update: &mut F) -> bool
     where
         F: FnMut(Vec<f32>, f32, OverviewProgress) -> bool,
         N: FnOnce() -> Instant,
@@ -395,8 +394,8 @@ impl WaveformAccumulator {
         if amp > self.bucket_peak {
             self.bucket_peak = amp;
         }
-        self.bucket_count = self.bucket_count.saturating_add(1);
-        self.covered_frames = self.covered_frames.saturating_add(1);
+        self.bucket_count = self.bucket_count.saturating_add(frames);
+        self.covered_frames = self.covered_frames.saturating_add(frames);
 
         if self.bucket_count < self.block_size {
             return true;
@@ -456,13 +455,21 @@ pub(super) fn ensure_sample_buffer(
         .expect("sample buffer is initialized above")
 }
 
-/// Return the maximum absolute sample value across `channels` interleaved
-/// channels starting at `base` in `samples`.  Used by the waveform decoder
-/// so the seekbar peak represents the loudest channel, not just channel 0.
-fn peak_across_channels(samples: &[f32], base: usize, channels: usize) -> f32 {
-    (0..channels)
-        .map(|ch| samples.get(base + ch).map_or(0.0, |s| s.abs()))
-        .fold(0.0_f32, f32::max)
+/// Positive IEEE floats sort by their bits. An integer maximum lets the
+/// compiler vectorize the reduction while ignoring NaNs as `f32::max` does.
+fn peak_magnitude(samples: &[f32]) -> f32 {
+    let peak = samples
+        .iter()
+        .map(|sample| {
+            if sample.is_nan() {
+                0
+            } else {
+                sample.abs().to_bits()
+            }
+        })
+        .max()
+        .unwrap_or(0);
+    f32::from_bits(peak)
 }
 
 pub(super) fn fold_waveform_peaks(peaks: &[f32]) -> Vec<f32> {
@@ -527,7 +534,7 @@ mod tests {
                 updates.push((peaks.len(), coverage, progress));
                 true
             };
-            assert!(waveform.push_sample_at(0.5, || at, &mut on_update));
+            assert!(waveform.push_block_at(0.5, 1, || at, &mut on_update));
         }
         updates
     }
@@ -663,26 +670,29 @@ mod tests {
     }
 
     #[test]
-    fn peak_across_channels_returns_max_absolute_value() {
-        // 3-channel interleaved: frame at base=0 has channels [0.2, -0.8, 0.5]
-        let samples = [0.2_f32, -0.8, 0.5, 0.1, 0.3, -0.1];
-        assert!((peak_across_channels(&samples, 0, 3) - 0.8).abs() < f32::EPSILON);
-        assert!((peak_across_channels(&samples, 3, 3) - 0.3).abs() < f32::EPSILON);
+    fn overview_batches_keep_every_peak_across_channels_packets_and_folds() {
+        for channels in [1, 3, 6] {
+            let mut samples = vec![0.0; 10_003 * channels];
+            samples[channels - 1] = -0.8;
+            samples[4096 * channels] = f32::NAN;
+            samples[5000 * channels - 1] = 0.9;
+            samples[5000 * channels] = -0.4;
+            samples[9999 * channels] = 0.1;
+            samples[10_002 * channels] = -1.5;
+            let mut waveform = WaveformAccumulator::new(2, 10_000, 1_000);
+            for packet in samples.chunks(4500 * channels) {
+                assert!(waveform.push_frames(packet, channels, &mut |_, _, _| true, &mut || false));
+            }
+            assert_eq!(waveform.covered_frames, 10_003);
+            assert_eq!(waveform.finish(), [0.9, 1.0]);
+        }
     }
 
     #[test]
-    fn peak_across_channels_mono_returns_abs_sample() {
-        let samples = [-0.6_f32, 0.3, -0.9];
-        assert!((peak_across_channels(&samples, 0, 1) - 0.6).abs() < f32::EPSILON);
-        assert!((peak_across_channels(&samples, 2, 1) - 0.9).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn peak_across_channels_handles_out_of_bounds() {
-        let samples = [0.5_f32, 0.3];
-        // Requesting 4 channels but only 2 samples — out-of-bounds channels
-        // should contribute 0.0, not panic.
-        assert!((peak_across_channels(&samples, 0, 4) - 0.5).abs() < f32::EPSILON);
+    fn overview_accepts_an_incomplete_last_frame() {
+        let mut waveform = WaveformAccumulator::new(4, 4, 1);
+        assert!(waveform.push_frames(&[0.5, -0.6], 4, &mut |_, _, _| true, &mut || false));
+        assert_eq!(waveform.finish(), [0.6]);
     }
 
     #[test]

@@ -26,6 +26,7 @@ pub(super) struct PyramidTile {
 /// number of pieces: the decoder's packets, in the order it gives them.
 pub(super) struct TileRows {
     level: Vec<[f32; 2]>,
+    first_level: u32,
     start: u64,
     channels: usize,
     /// Scratch space for whole rows: the minima and maxima of each half,
@@ -40,8 +41,18 @@ const ROW_FRAMES: usize = 64;
 impl TileRows {
     /// Empty rows for tile `index` of a file of `channels` channels.
     pub(super) fn new(index: u64, channels: usize) -> Self {
+        Self::starting_at(index, channels, 0)
+    }
+
+    /// The overview needs only coarse rows. Aggregate directly into the
+    /// finest level it will keep, avoiding construction of the fine pyramid.
+    pub(super) fn starting_at(index: u64, channels: usize, first_level: u32) -> Self {
         Self {
-            level: vec![[f32::INFINITY, f32::NEG_INFINITY]; tile_rows() * (channels + 1)],
+            first_level,
+            level: vec![
+                [f32::INFINITY, f32::NEG_INFINITY];
+                (tile_rows() >> first_level) * (channels + 1)
+            ],
             start: index.saturating_mul(TILE_FRAMES),
             channels,
             minima: Vec::new(),
@@ -71,6 +82,7 @@ impl TileRows {
                 .unwrap_or(usize::MAX)
                 .min(total - done);
             let block = &samples[done * decoded_channels..(done + count) * decoded_channels];
+            let row = row >> self.first_level;
             let extrema = &mut self.level[row * width..(row + 1) * width];
             if count == ROW_FRAMES && decoded_channels == channels {
                 whole_row(
@@ -89,29 +101,54 @@ impl TileRows {
 
     /// The fine levels (spans below `COARSE_SUMMARY_FRAMES`) and the
     /// coarse levels of the tile.
-    pub(super) fn finish(self) -> (PyramidTile, PyramidTile) {
-        let width = self.channels + 1;
-        let mut level = self.level;
-        let coarse_level = coarse_level();
-        let top_level = tile_rows().ilog2();
-        let mut fine = PyramidTile::with_levels(0, coarse_level - 1, self.channels);
-        let mut coarse = PyramidTile::with_levels(coarse_level, top_level, self.channels);
-        for number in 0..=top_level {
-            if number > 0 {
-                level = halve(&level, width);
-            }
-            let part = if number < coarse_level {
-                &mut fine
-            } else {
-                &mut coarse
-            };
-            part.rows.extend_from_slice(&level);
-        }
+    fn finish(self) -> (PyramidTile, PyramidTile) {
+        debug_assert_eq!(self.first_level, 0);
+        let fine = PyramidTile::from_rows(self.channels, self.level, 0, coarse_level() - 1);
+        let coarse = PyramidTile::coarse_from(&fine);
         (fine, coarse)
+    }
+
+    pub(super) fn finish_coarse(self) -> PyramidTile {
+        PyramidTile::from_rows(
+            self.channels,
+            self.level,
+            self.first_level,
+            tile_rows().ilog2(),
+        )
     }
 }
 
 impl PyramidTile {
+    fn from_rows(channels: usize, mut level: Vec<[f32; 2]>, first: u32, last: u32) -> Self {
+        let mut tile = Self::with_levels(first, last, channels);
+        tile.rows.extend_from_slice(&level);
+        for _ in first..last {
+            level = halve(&level, channels + 1);
+            tile.rows.extend_from_slice(&level);
+        }
+        tile
+    }
+
+    /// A window finer than a compact overview tile needs the original
+    /// samples or a finer cached summary.
+    pub(super) fn covers(&self, frames_per_point: u64) -> bool {
+        frames_per_point >= SUMMARY_FRAMES << self.first_level
+    }
+
+    /// Start with the finest coarse level that can cover the entire file
+    /// within the store. A single tile-wide row is the smallest summary.
+    pub(super) fn prefill_level(channels: usize, bytes_per_tile: usize) -> u32 {
+        let last = tile_rows().ilog2();
+        (coarse_level()..last)
+            .find(|&level| {
+                let rows = (tile_rows() >> level) * 2 - 1;
+                let bytes = std::mem::size_of::<Self>()
+                    + rows * (channels + 1) * std::mem::size_of::<[f32; 2]>();
+                super::waveform_service::retained_bytes::<Self>(bytes) <= bytes_per_tile
+            })
+            .unwrap_or(last)
+    }
+
     /// The fine levels of tile `index` (spans below `COARSE_SUMMARY_FRAMES`)
     /// and its coarse levels.
     pub(super) fn build(pcm: &PcmTile, index: u64, channels: usize) -> (Self, Self) {
@@ -124,14 +161,13 @@ impl PyramidTile {
 
     /// The coarse levels of the tile whose fine levels are `fine`.
     pub(super) fn coarse_from(fine: &Self) -> Self {
-        let width = fine.row_width();
-        let mut level = fine.rows(SUMMARY_FRAMES << fine.last_level).0.to_vec();
-        let mut coarse = Self::with_levels(fine.last_level + 1, tile_rows().ilog2(), fine.channels);
-        for _ in coarse.first_level..=coarse.last_level {
-            level = halve(&level, width);
-            coarse.rows.extend_from_slice(&level);
-        }
-        coarse
+        let last = fine.rows(SUMMARY_FRAMES << fine.last_level).0;
+        Self::from_rows(
+            fine.channels,
+            halve(last, fine.row_width()),
+            fine.last_level + 1,
+            tile_rows().ilog2(),
+        )
     }
 
     fn with_levels(first_level: u32, last_level: u32, channels: usize) -> Self {

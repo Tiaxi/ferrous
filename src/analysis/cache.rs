@@ -13,7 +13,9 @@ use crate::playback::{remap_path, PathRenames};
 use crate::raw_audio::is_raw_surround_file;
 
 pub(super) const MAX_WAVEFORM_CACHE_TRACKS: usize = 256;
-pub(super) const PERSISTENT_WAVEFORM_CACHE_MAX_ROWS: usize = 4096;
+// Keep up to 128 MiB of peak data (1,024 f32s per track) on disk so
+// cycling a large library need not repeatedly scan the same remote files.
+pub(super) const PERSISTENT_WAVEFORM_CACHE_MAX_ROWS: usize = 32_768;
 pub(super) const PERSISTENT_WAVEFORM_CACHE_PRUNE_INTERVAL: usize = 24;
 // Version 2 preserves every sample peak; version 1 could omit transients.
 // Version 3 cuts an MP3's encoder delay and padding. A build before it
@@ -360,8 +362,8 @@ pub(super) fn prune_persistent_waveform_cache(
     conn.execute(
         r"
         DELETE FROM waveform_cache
-        WHERE path IN (
-            SELECT path
+        WHERE rowid IN (
+            SELECT rowid
             FROM waveform_cache
             ORDER BY updated_at DESC
             LIMIT -1 OFFSET ?1
