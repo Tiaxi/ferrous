@@ -4600,7 +4600,11 @@ mod tests {
         fs::create_dir_all(folder).expect("create folder");
         let settings = config::settings_path().expect("settings path");
         fs::write(&settings, [0xff]).expect("unreadable settings");
-        let invalid = r#"{"queue":false}"#;
+        // Skipping the null row would cue C instead of B and lose the Play Next mark.
+        let invalid = r#"{
+            "queue":["a.flac",null,"b.flac","c.flac"],
+            "current_path":"b.flac","current_queue_index":2,"play_next":[3]
+        }"#;
         fs::write(&session, invalid).expect("invalid session");
         let (tx, _rx) = unbounded();
         let mut runtime = BridgeLoopRuntime::new(
@@ -4610,6 +4614,7 @@ mod tests {
             },
             None,
         );
+        assert!(runtime.state.queue.is_empty());
         assert!(!runtime.flush_persistence(&tx));
         assert_eq!(fs::read_to_string(&session).expect("original"), invalid);
         let backup = folder.with_extension("backup");
