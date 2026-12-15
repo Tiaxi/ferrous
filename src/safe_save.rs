@@ -61,7 +61,7 @@ const ACCESS_ACL: &CStr = c"system.posix_acl_access";
 /// The version of a file an edit started from. The identity catches a
 /// replacement even if the size and dates were preserved. The change time
 /// also catches in-place changes whose modification time was restored.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FileRevision {
     identity: FileId,
     len: u64,
@@ -100,6 +100,34 @@ impl FileRevision {
         )
     }
 
+    /// A chmod also changes ctime. Keep the specific read/write error
+    /// when access to the loaded file was taken away.
+    pub(crate) fn for_tag_edit(path: &Path, loaded: &str) -> Result<Self, EditFailure> {
+        let current = Self::read(path)?;
+        if current.token() == loaded {
+            return Ok(current);
+        }
+        let (device, inode) = current.identity.numbers();
+        if loaded.starts_with(&format!("{device}:{inode}:")) {
+            File::open(path).map_err(|err| {
+                let message = format!("failed to read tag data for {}: {err}", path.display());
+                EditFailure::io(EditStep::OpenToRead, &err, message)
+            })?;
+            Writable::open(path)?;
+        }
+        Err(EditFailure::file_changed())
+    }
+
+    /// A rename changes ctime, but must preserve the file and its contents.
+    pub(crate) fn after_rename(self, path: &Path) -> Option<Self> {
+        let current = Self::read(path).ok()?;
+        (Self {
+            changed: current.changed,
+            ..self
+        } == current)
+            .then_some(current)
+    }
+
     fn check(self, current: Self) -> io::Result<()> {
         if self != current {
             return Err(io::Error::other(
@@ -110,7 +138,15 @@ impl FileRevision {
     }
 }
 
-/// Replace `path` with an edited copy of itself.
+#[cfg(test)]
+pub(crate) fn rewrite_via_temp_copy<F>(path: &Path, edit: F) -> Result<(), EditFailure>
+where
+    F: FnOnce(&mut File) -> Result<(), EditFailure>,
+{
+    rewrite_if_unchanged(path, FileRevision::read(path)?, edit).map(|_| ())
+}
+
+/// Replace `path` with an edited copy of `expected`, returning its new revision.
 ///
 /// The original is copied to a new, owner-only file in its own directory and
 /// `edit` receives that copy, positioned at the start. After `edit` succeeds,
@@ -129,30 +165,19 @@ impl FileRevision {
 /// not writable, its directory does not allow new files, or `edit`, the copy,
 /// carrying over its metadata, the flush, or the rename fails. The save is
 /// refused if the original changed while the copy was being edited.
-pub(crate) fn rewrite_via_temp_copy<F>(path: &Path, edit: F) -> Result<(), EditFailure>
-where
-    F: FnOnce(&mut File) -> Result<(), EditFailure>,
-{
-    rewrite_if_unchanged(path, None, edit)
-}
-
-/// As `rewrite_via_temp_copy`, checking that the file opened for copying
-/// still matches the one whose tags the caller read.
 pub(crate) fn rewrite_if_unchanged(
     path: &Path,
-    expected: Option<FileRevision>,
+    expected: FileRevision,
     edit: impl FnOnce(&mut File) -> Result<(), EditFailure>,
-) -> Result<(), EditFailure> {
+) -> Result<FileRevision, EditFailure> {
     let Writable {
         target,
         mut original,
         metadata,
     } = Writable::open(path)?;
-    if let Some(expected) = expected {
-        expected
-            .check(metadata.revision)
-            .map_err(|error| error.to_string())?;
-    }
+    expected
+        .check(metadata.revision)
+        .map_err(|error| error.to_string())?;
     let mut temp = TempSibling::create_private(&target)?;
     io::copy(&mut original, &mut temp.file).map_err(|err| {
         let message = format!(
@@ -167,16 +192,22 @@ pub(crate) fn rewrite_if_unchanged(
         .seek(SeekFrom::Start(0))
         .map_err(|err| format!("failed to rewind {}: {err}", temp.path.display()))?;
     edit(&mut temp.file)?;
-    temp.commit(&target, Some(&metadata))
+    temp.commit(&target, Some(&metadata))?;
+    // The rename changes ctime. Read the committed file, even if another
+    // writer has already put a different file at the same path.
+    temp.file
+        .metadata()
+        .map(|metadata| FileRevision::of(&metadata))
+        .map_err(|err| format!("failed to read metadata for {}: {err}", target.display()).into())
 }
 
 /// Replace the contents of the existing file `path` with `bytes`, keeping
 /// its owner, extended attributes, and permissions. Links are resolved as in
-/// [`rewrite_via_temp_copy`], and the file is unchanged when any step fails.
+/// [`rewrite_if_unchanged`], and the file is unchanged when any step fails.
 ///
 /// # Errors
 ///
-/// Returns a message naming the failed step, as [`rewrite_via_temp_copy`]
+/// Returns a message naming the failed step, as [`rewrite_if_unchanged`]
 /// does, including when the existing file changed during the write.
 pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let Writable {
@@ -340,7 +371,7 @@ impl std::fmt::Display for WriteFileError {
     }
 }
 
-/// Check, without changing anything, that [`rewrite_via_temp_copy`] could
+/// Check, without changing anything, that [`rewrite_if_unchanged`] could
 /// replace `path` now: the file opens for writing, its metadata can be read,
 /// and its directory accepts the temporary copy.
 ///
@@ -668,7 +699,11 @@ impl TempSibling {
 
     /// Flush the file and rename it to `target`, with the metadata of the
     /// file it replaces if given.
-    fn commit(mut self, target: &Path, replaced: Option<&KeptMetadata>) -> Result<(), EditFailure> {
+    fn commit(
+        &mut self,
+        target: &Path,
+        replaced: Option<&KeptMetadata>,
+    ) -> Result<(), EditFailure> {
         let replacement = replaced
             .map(|replaced| {
                 replaced.apply(&self.file, target, &System)?;

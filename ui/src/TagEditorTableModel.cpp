@@ -283,14 +283,15 @@ void TagEditorTableModel::clearErrors() {
 
 void TagEditorTableModel::applySaveResults(
     const QHash<QString, QString> &errorsByPath,
-    const QSet<QString> &successPaths)
+    const QHash<QString, QString> &savedRevisions)
 {
     const bool wasDirty = hasDirtyRows();
     for (int row = 0; row < static_cast<int>(m_rows.size()); ++row) {
         TagEditorRowState &item = m_rows[static_cast<size_t>(row)];
-        const bool success = successPaths.contains(item.path);
+        const bool success = savedRevisions.contains(item.path);
         const QString error = errorsByPath.value(item.path);
         if (success) {
+            item.fileRevision = savedRevisions.value(item.path);
             for (const EditableField &field : kEditableFields) {
                 if (fieldChanged(item, field)) {
                     // The save wrote this field's one value over all of them.
@@ -318,10 +319,12 @@ void TagEditorTableModel::applySaveResults(
 
 void TagEditorTableModel::applyRenameResults(
     const QHash<QString, QString> &newPathsByPath,
-    const QHash<QString, QString> &errorsByPath)
+    const QHash<QString, QString> &errorsByPath,
+    const QHash<QString, QString> &revisions)
 {
     for (int row = 0; row < static_cast<int>(m_rows.size()); ++row) {
         TagEditorRowState &item = m_rows[static_cast<size_t>(row)];
+        item.fileRevision = revisions.value(item.path, item.fileRevision);
         const auto renamed = newPathsByPath.constFind(item.path);
         if (renamed != newPathsByPath.constEnd()) {
             item.path = renamed.value();

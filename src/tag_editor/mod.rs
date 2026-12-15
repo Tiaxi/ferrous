@@ -60,6 +60,8 @@ fn lofty_file_type_label(file_type: lofty::file::FileType) -> &'static str {
 #[serde(rename_all = "camelCase")]
 pub struct TagEditorRow {
     pub path: String,
+    #[serde(default)]
+    pub file_revision: String,
     pub file_name: String,
     pub directory: String,
     pub format_kind: String,
@@ -248,6 +250,8 @@ pub(crate) struct LoadResponse {
 #[serde(rename_all = "camelCase")]
 struct SaveResultRow {
     path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file_revision: Option<String>,
     ok: bool,
     error: Option<String>,
     /// Why, where the failure is sure of it; left out otherwise.
@@ -268,7 +272,8 @@ pub(crate) struct SaveResponse {
 pub(crate) struct RenameResultRow {
     pub(crate) path: String,
     pub(crate) new_path: Option<String>,
-    /// Only for a previewed move. Qt returns it with the proposed name.
+    /// For a preview, the source Qt must confirm. After a move, the
+    /// revision of that same file at its new name, for subsequent edits.
     #[serde(skip_serializing_if = "Option::is_none")]
     source_revision: Option<String>,
     pub(crate) ok: bool,
@@ -802,17 +807,20 @@ fn apply_changed_fields(
     Ok(())
 }
 
-fn apply_standard_row_to_tag(
+fn apply_row(
     path: &Path,
     row: &TagEditorRow,
     changed: &HashSet<TagField>,
-) -> Result<(), EditFailure> {
-    if changed.is_empty() {
-        return Ok(());
-    }
+) -> Result<FileRevision, EditFailure> {
     crate::tag_write::check_editable_format(path)?;
     let edit = file_edit_lock::lock(path);
-    let original = FileRevision::read(path)?;
+    let original = FileRevision::for_tag_edit(path, &row.file_revision)?;
+    if changed.is_empty() {
+        return Ok(original);
+    }
+    if is_raw_surround_file(path) {
+        return apply_raw_row(path, row, changed, original);
+    }
     let mut tagged = crate::panic_guard::read_tags(path).map_err(|err| {
         let message = format!(
             "failed to read tag data for {}: {err}",
@@ -871,7 +879,8 @@ fn apply_raw_row(
     path: &Path,
     row: &TagEditorRow,
     changed: &HashSet<TagField>,
-) -> Result<(), EditFailure> {
+    original: FileRevision,
+) -> Result<FileRevision, EditFailure> {
     let target = TagTarget::RAW_APEV2;
     let year = validated_changes(row, changed, target)?;
     let mut edits = Vec::new();
@@ -916,11 +925,7 @@ fn apply_raw_row(
             edits.push((field, ApeValue::Pair { number, total }));
         }
     }
-    if edits.is_empty() {
-        return Ok(());
-    }
-    let _edit = file_edit_lock::lock(path);
-    edit_appended_apev2_text_items(path, &edits)
+    edit_appended_apev2_text_items(path, &edits, original)
 }
 
 pub(crate) fn parse_paths_blob(blob: &[u8]) -> Result<Vec<PathBuf>, String> {
@@ -938,11 +943,21 @@ pub(crate) fn load_rows_for_paths(paths: &[PathBuf]) -> LoadResponse {
     for path in paths {
         // A panic while reading one file fails that file, not the whole load.
         let loaded = panic_guard::catch(&format!("loading '{}'", path.display()), || {
-            if is_raw_surround_file(path) {
-                load_raw_row(path)
+            let _edit = file_edit_lock::lock(path);
+            let revision = FileRevision::read(path)
+                .map_err(|err| format!("failed to read tag data for {}: {err}", path.display()))?;
+            let mut row = if is_raw_surround_file(path) {
+                load_raw_row(path)?
             } else {
-                load_standard_row(path)
+                load_standard_row(path)?
+            };
+            // The edit lock covers Ferrous writers. Also reject a change
+            // made outside Ferrous while reading the displayed values.
+            if FileRevision::read(path)? != revision {
+                return Err("The file changed while reading its tags.".to_string());
             }
+            row.file_revision = revision.token();
+            Ok(row)
         })
         .and_then(|loaded| loaded);
         match loaded {
@@ -989,19 +1004,16 @@ pub(crate) fn save_rows(request: SaveRequest) -> SaveResponse {
         // A panic while saving one file fails that file, and the others are
         // still saved and reported.
         let result = panic_guard::catch(&format!("saving '{}'", path.display()), || {
-            if is_raw_surround_file(&path) {
-                apply_raw_row(&path, &row, &changed)
-            } else {
-                apply_standard_row_to_tag(&path, &row, &changed)
-            }
+            apply_row(&path, &row, &changed)
         })
         .map_err(EditFailure::from)
         .and_then(|result| result);
         match result {
-            Ok(()) => {
+            Ok(revision) => {
                 successful_paths.push(row.path.clone());
                 results.push(SaveResultRow {
                     path: row.path,
+                    file_revision: Some(revision.token()),
                     ok: true,
                     error: None,
                     cause: None,
@@ -1010,6 +1022,7 @@ pub(crate) fn save_rows(request: SaveRequest) -> SaveResponse {
             Err(failure) => {
                 results.push(SaveResultRow {
                     path: row.path,
+                    file_revision: None,
                     ok: false,
                     cause: failure.cause(),
                     error: Some(failure.into()),
@@ -1032,23 +1045,30 @@ pub(crate) fn rename_rows(request: RenameRequest) -> RenameResponse {
 /// What renaming `rows` would do: the rows refused or left as they are,
 /// with their results, and the renames to make.
 struct RenamePlan {
+    revisions: HashMap<String, FileRevision>,
     results: Vec<RenameResultRow>,
     renames: Vec<(PathBuf, PathBuf)>,
     renamed_pairs: Vec<(String, String)>,
 }
 
-fn occupied_target(path: String, target: String) -> RenameResultRow {
+fn refused_rename(path: String, new_path: Option<String>, error: EditFailure) -> RenameResultRow {
     RenameResultRow {
         path,
-        error: Some(format!("target already exists: {target}")),
-        new_path: Some(target),
+        new_path,
         source_revision: None,
         ok: false,
-        cause: None,
+        cause: error.cause(),
+        error: Some(error.into()),
     }
 }
 
+fn occupied_target(path: String, target: String) -> RenameResultRow {
+    let error = format!("target already exists: {target}");
+    refused_rename(path, Some(target), error.into())
+}
+
 fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
+    let mut revisions = HashMap::new();
     let mut results = Vec::new();
     let mut renames = Vec::new();
     let source_paths = rows
@@ -1062,14 +1082,7 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
         let target_path = match rename_target_path_for_row(row) {
             Ok(path) => path,
             Err(error) => {
-                results.push(RenameResultRow {
-                    path: row.path.clone(),
-                    new_path: None,
-                    source_revision: None,
-                    ok: false,
-                    error: Some(error),
-                    cause: None,
-                });
+                results.push(refused_rename(row.path.clone(), None, error.into()));
                 continue;
             }
         };
@@ -1085,16 +1098,11 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
             continue;
         }
         if let Some(previous_owner) = claimed_targets.get(&target_path) {
-            results.push(RenameResultRow {
-                path: row.path.clone(),
-                new_path: Some(target_path.to_string_lossy().into_owned()),
-                source_revision: None,
-                ok: false,
-                error: Some(format!(
-                    "target conflicts with another selected file: {previous_owner}"
-                )),
-                cause: None,
-            });
+            results.push(refused_rename(
+                row.path.clone(),
+                Some(target_path.to_string_lossy().into_owned()),
+                format!("target conflicts with another selected file: {previous_owner}").into(),
+            ));
             continue;
         }
         // A target that is the file itself, in another case on a
@@ -1109,6 +1117,22 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
                 target_path.to_string_lossy().into_owned(),
             ));
             continue;
+        }
+        // A preview can itself come after a replacement. Only move the
+        // loaded source and advance its revision if the same file arrives.
+        match FileRevision::read(&current_path) {
+            Ok(revision) if revision.token() == row.file_revision => {
+                revisions.insert(row.path.clone(), revision);
+            }
+            other => {
+                let error = other.err().unwrap_or_else(EditFailure::file_changed);
+                results.push(refused_rename(
+                    row.path.clone(),
+                    Some(target_path.to_string_lossy().into_owned()),
+                    error,
+                ));
+                continue;
+            }
         }
         claimed_targets.insert(target_path.clone(), row.path.clone());
         renames.push((current_path, target_path));
@@ -1135,6 +1159,7 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
         })
         .collect();
     RenamePlan {
+        revisions,
         results,
         renames,
         renamed_pairs,
@@ -1148,17 +1173,18 @@ pub(crate) fn preview_rename_rows(request: &RenameRequest) -> RenameResponse {
     let mut by_path: HashMap<String, RenameResultRow> = plan
         .results
         .into_iter()
-        .chain(plan.renamed_pairs.into_iter().map(|(path, new_path)| {
-            let revision = FileRevision::read(Path::new(&path));
-            RenameResultRow {
-                path,
-                new_path: Some(new_path),
-                ok: revision.is_ok(),
-                source_revision: revision.as_ref().ok().map(|revision| revision.token()),
-                cause: revision.as_ref().err().and_then(EditFailure::cause),
-                error: revision.err().map(String::from),
-            }
-        }))
+        .chain(
+            plan.renamed_pairs
+                .into_iter()
+                .map(|(path, new_path)| RenameResultRow {
+                    source_revision: Some(plan.revisions[&path].token()),
+                    path,
+                    new_path: Some(new_path),
+                    ok: true,
+                    cause: None,
+                    error: None,
+                }),
+        )
         .map(|result| (result.path.clone(), result))
         .collect();
     let results = request
@@ -1177,6 +1203,7 @@ pub(crate) fn preview_rename_rows(request: &RenameRequest) -> RenameResponse {
 /// renamed files once they are renamed.
 pub(crate) fn rename_rows_with_refresh(request: RenameRequest) -> (RenameResponse, TrackRefresh) {
     let RenamePlan {
+        revisions,
         mut results,
         renames,
         renamed_pairs,
@@ -1186,9 +1213,7 @@ pub(crate) fn rename_rows_with_refresh(request: RenameRequest) -> (RenameRespons
             && renamed_pairs.len() == planned.len()
             && renamed_pairs.iter().all(|(old, new)| {
                 planned.get(old).is_some_and(|expected| {
-                    expected.new_path == *new
-                        && FileRevision::read(Path::new(old))
-                            .is_ok_and(|current| current.token() == expected.source_revision)
+                    expected.new_path == *new && revisions[old].token() == expected.source_revision
                 })
             });
         if !plan_holds {
@@ -1202,10 +1227,23 @@ pub(crate) fn rename_rows_with_refresh(request: RenameRequest) -> (RenameRespons
     }
     let mut successful_paths = Vec::new();
 
+    let moved_revision = |old: &str, new: &str| {
+        revisions
+            .get(old)
+            .and_then(|revision| revision.after_rename(Path::new(new)))
+            .map(FileRevision::token)
+    };
     let refresh = match rename_indexed_metadata_paths(&renames) {
         Ok(refresh) => refresh,
         Err(failed) => {
-            results.extend(failed_rename_results(renamed_pairs, &failed));
+            let mut failures = failed_rename_results(renamed_pairs, &failed);
+            // Undoing a move changes ctime too, even at the original name.
+            for (row, state) in failures.iter_mut().zip(&failed.files) {
+                if *state == FileAfterFailedRename::Restored {
+                    row.source_revision = moved_revision(&row.path, &row.path);
+                }
+            }
+            results.extend(failures);
             edit_log::log_renames(&results);
             let response = RenameResponse {
                 results,
@@ -1230,9 +1268,9 @@ pub(crate) fn rename_rows_with_refresh(request: RenameRequest) -> (RenameRespons
         }
         successful_paths.push(new_path.clone());
         results.push(RenameResultRow {
+            source_revision: moved_revision(&row.path, &new_path),
             path: row.path,
             new_path: Some(new_path),
-            source_revision: None,
             ok: true,
             error: None,
             cause: None,
@@ -1598,7 +1636,12 @@ mod tests {
         let mut row = load_one(&path);
 
         row.year = "1998-06".to_string();
-        assert_saved(&save_json(&[edited(&row, &["year"])]));
+        let saved = save_json(&[edited(&row, &["year"])]);
+        assert_saved(&saved);
+        row.file_revision = saved.results[0]
+            .file_revision
+            .clone()
+            .expect("saved revision");
         assert_eq!(vorbis_values(&path, "DATE"), ["1998-06"]);
         assert!(vorbis_values(&path, "YEAR").is_empty());
         assert_eq!(vorbis_values(&path, "ORIGINALDATE"), ["1995"]);
@@ -1791,27 +1834,29 @@ mod tests {
                 );
             };
 
+            let save = |row: &TagEditorRow, fields: &[&str]| {
+                let saved = save_json(&[edited(row, fields)]);
+                assert_saved(&saved);
+                saved.results[0]
+                    .file_revision
+                    .clone()
+                    .expect("saved revision")
+            };
             numbers.track_no = "02".into();
             numbers.disc_no = "3".into();
-            assert_saved(&save_json(&[edited(&numbers, &["trackNo", "discNo"])]));
+            totals.file_revision = save(&numbers, &["trackNo", "discNo"]);
             totals.total_tracks = "10".into();
             totals.total_discs = "4".into();
-            assert_saved(&save_json(&[edited(
-                &totals,
-                &["totalTracks", "totalDiscs"],
-            )]));
+            numbers.file_revision = save(&totals, &["totalTracks", "totalDiscs"]);
             check(["02", "10", "3", "4"]);
 
             numbers.track_no.clear();
             numbers.disc_no.clear();
-            assert_saved(&save_json(&[edited(&numbers, &["trackNo", "discNo"])]));
+            totals.file_revision = save(&numbers, &["trackNo", "discNo"]);
             check(["", "10", "", "4"]);
             totals.total_tracks.clear();
             totals.total_discs.clear();
-            assert_saved(&save_json(&[edited(
-                &totals,
-                &["totalTracks", "totalDiscs"],
-            )]));
+            save(&totals, &["totalTracks", "totalDiscs"]);
             check(["", "", "", ""]);
         }
         fs::remove_dir_all(dir).expect("remove test dir");

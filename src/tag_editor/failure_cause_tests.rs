@@ -203,6 +203,10 @@ fn a_failure_of_unknown_cause_sends_none() {
     fs::remove_file(&missing).expect("remove track");
     // Its words say permission was denied, which is no cause.
     fs::write(&garbage, b"Permission denied (os error 13)").expect("write garbage");
+    // Exercise the decoder failure, independently of a revision conflict.
+    rows[1].file_revision = super::FileRevision::read(&garbage)
+        .expect("revision")
+        .token();
     rows[2].track_no = "0".to_string();
 
     let response = save_rows(SaveRequest {

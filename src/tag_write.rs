@@ -64,7 +64,7 @@ pub(crate) fn save_tag(
     file_type: FileType,
     tag: &Tag,
     original: FileRevision,
-) -> Result<(), EditFailure> {
+) -> Result<FileRevision, EditFailure> {
     let describe = |err: &LoftyError| format!("failed to save tags for {}: {err}", path.display());
     let mut tag = tag.clone();
     let write_options = if writes_id3v23(path, file_type, tag.tag_type())? {
@@ -97,7 +97,7 @@ pub(crate) fn save_tag(
         )),
         None => None,
     };
-    rewrite_if_unchanged(path, Some(original), |file| {
+    rewrite_if_unchanged(path, original, |file| {
         match edited {
             Some(NativeTag::Vorbis(edited)) => edited.save_to(file, write_options),
             Some(NativeTag::Ape(edited)) => edited.save_to(file, write_options),
@@ -840,7 +840,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn save_tag(path: &Path, file_type: FileType, tag: &Tag) -> Result<(), EditFailure> {
-        super::save_tag(path, file_type, tag, FileRevision::read(path)?)
+        super::save_tag(path, file_type, tag, FileRevision::read(path)?).map(|_| ())
     }
 
     fn test_dir(name: &str) -> PathBuf {

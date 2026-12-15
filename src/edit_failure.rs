@@ -4,8 +4,8 @@
 //!
 //! The message says it in English, for the log and as the system's own text.
 //! What failed is kept apart from it, so that the cause is never read from
-//! the words: [`EditFailure::io`] and [`EditFailure::lofty`] keep the step
-//! and the kind of the error where it happens. A failure made from a message
+//! the words. [`EditFailure::io`] and [`EditFailure::lofty`] derive the cause
+//! from the step and the kind of the error where it happens. A failure made from a message
 //! alone has no cause, and none is guessed for it.
 
 use std::fmt;
@@ -41,6 +41,7 @@ pub(crate) enum FailureCause {
     FileNotWritable,
     FileNotReplaceable,
     FileNotReadable,
+    FileChanged,
     ReadOnlyFileSystem,
     NoSpace,
     RenameNotPermitted,
@@ -56,12 +57,11 @@ pub(crate) enum FailureCause {
     RenameNotUndone,
 }
 
-/// A failed save or rename: its message and, where the system refused a
-/// step, that step and the kind of the error.
+/// A failed save or rename and its cause, where known.
 #[derive(Debug)]
 pub(crate) struct EditFailure {
     message: String,
-    origin: Option<(EditStep, io::ErrorKind)>,
+    cause: Option<FailureCause>,
 }
 
 impl EditFailure {
@@ -69,7 +69,7 @@ impl EditFailure {
     pub(crate) fn io(step: EditStep, error: &io::Error, message: String) -> Self {
         Self {
             message,
-            origin: Some((step, error.kind())),
+            cause: Self::io_cause(step, error.kind()),
         }
     }
 
@@ -94,15 +94,25 @@ impl EditFailure {
     pub(crate) fn map_message(self, change: impl FnOnce(String) -> String) -> Self {
         Self {
             message: change(self.message),
-            origin: self.origin,
+            cause: self.cause,
         }
     }
 
-    /// The cause to tell the user, where the step and error are sure of it.
+    pub(crate) fn file_changed() -> Self {
+        Self {
+            message: "The file changed since its tags were loaded. Reload the tags before editing it again.".into(),
+            cause: Some(FailureCause::FileChanged),
+        }
+    }
+
     pub(crate) fn cause(&self) -> Option<FailureCause> {
+        self.cause
+    }
+
+    fn io_cause(step: EditStep, kind: io::ErrorKind) -> Option<FailureCause> {
         use io::ErrorKind::{PermissionDenied, ReadOnlyFilesystem, StorageFull};
 
-        let cause = match self.origin? {
+        let cause = match (step, kind) {
             (EditStep::OpenToRead, PermissionDenied) => FailureCause::FileNotReadable,
             (EditStep::OpenToWrite, PermissionDenied) => FailureCause::FileNotWritable,
             (EditStep::CreateTemporary, PermissionDenied) => FailureCause::FolderNotWritable,
@@ -123,7 +133,7 @@ impl From<String> for EditFailure {
     fn from(message: String) -> Self {
         Self {
             message,
-            origin: None,
+            cause: None,
         }
     }
 }

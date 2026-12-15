@@ -25,6 +25,14 @@ QString readString(const QJsonObject &object, const char *key) {
     return object.value(QLatin1String(key)).toString();
 }
 
+QString editError(const QJsonObject &item) {
+    if (readString(item, "cause") == QLatin1String("fileChanged")) {
+        return i18nc("@info why a file could not be saved or renamed",
+                     "The file changed since its tags were loaded. Reload the tags before editing it again.");
+    }
+    return readString(item, "error");
+}
+
 QString displayNameForPath(const QString &path) {
     return QFileInfo(path).fileName();
 }
@@ -174,6 +182,7 @@ QString actionDetailsText(const QVariantList &sections) {
 TagEditorRowState rowFromJson(const QJsonObject &object) {
     TagEditorRowState row;
     row.path = readString(object, "path");
+    row.fileRevision = readString(object, "fileRevision");
     row.fileName = readString(object, "fileName");
     row.directory = readString(object, "directory");
     row.formatKind = readString(object, "formatKind");
@@ -215,6 +224,7 @@ TagEditorRowState rowFromJson(const QJsonObject &object) {
 QJsonObject rowToJson(const TagEditorRowState &row) {
     QJsonObject object;
     object.insert(QStringLiteral("path"), row.path);
+    object.insert(QStringLiteral("fileRevision"), row.fileRevision);
     object.insert(QStringLiteral("fileName"), row.fileName);
     object.insert(QStringLiteral("directory"), row.directory);
     object.insert(QStringLiteral("formatKind"), row.formatKind);
@@ -760,7 +770,7 @@ bool TagEditorController::save() {
 
 void TagEditorController::applySaveResult(const QByteArray &response) {
     QHash<QString, QString> errorsByPath;
-    QSet<QString> successPaths;
+    QHash<QString, QString> savedRevisions;
     QString status;
     QStringList successLines;
     QVector<TagEditorFailure> failures;
@@ -771,7 +781,7 @@ void TagEditorController::applySaveResult(const QByteArray &response) {
         status = root.value(QStringLiteral("error")).toString();
         const QJsonArray successArray = root.value(QStringLiteral("successfulPaths")).toArray();
         for (const QJsonValue &value : successArray) {
-            successPaths.insert(value.toString());
+            savedRevisions.insert(value.toString(), {});
         }
         const QJsonArray results = root.value(QStringLiteral("results")).toArray();
         for (const QJsonValue &value : results) {
@@ -784,10 +794,10 @@ void TagEditorController::applySaveResult(const QByteArray &response) {
                 continue;
             }
             if (item.value(QStringLiteral("ok")).toBool()) {
-                successPaths.insert(path);
+                savedRevisions.insert(path, readString(item, "fileRevision"));
                 successLines.push_back(displayNameForPath(path));
             } else {
-                const QString error = item.value(QStringLiteral("error")).toString();
+                const QString error = editError(item);
                 errorsByPath.insert(path, error);
                 const QString targetPath = item.value(QStringLiteral("newPath")).toString();
                 const QString oldName = displayNameForPath(path);
@@ -802,19 +812,19 @@ void TagEditorController::applySaveResult(const QByteArray &response) {
     }
 
     const bool success = document.isObject() && status.isEmpty()
-        && !successPaths.isEmpty() && errorsByPath.isEmpty();
-    m_tableModel.applySaveResults(errorsByPath, successPaths);
-    if (!successPaths.isEmpty() && m_bridge != nullptr) {
-        QStringList paths = successPaths.values();
+        && !savedRevisions.isEmpty() && errorsByPath.isEmpty();
+    m_tableModel.applySaveResults(errorsByPath, savedRevisions);
+    if (!savedRevisions.isEmpty() && m_bridge != nullptr) {
+        QStringList paths = savedRevisions.keys();
         paths.sort();
         m_bridge->refreshEditedPaths(paths);
     }
     if (status.isEmpty()) {
         if (errorsByPath.isEmpty()) {
-            status = i18ncp("@info:status", "Saved %1 file.", "Saved %1 files.", successPaths.size());
+            status = i18ncp("@info:status", "Saved %1 file.", "Saved %1 files.", savedRevisions.size());
         } else {
             status = partialResultText(
-                i18ncp("@info:status", "Saved %1 file", "Saved %1 files", successPaths.size()),
+                i18ncp("@info:status", "Saved %1 file", "Saved %1 files", savedRevisions.size()),
                 errorsByPath.size());
         }
     }
@@ -949,7 +959,7 @@ void TagEditorController::applyRenamePreview(const QByteArray &response,
         const bool ok = item.value(QStringLiteral("ok")).toBool();
         row.insert(QStringLiteral("ok"), ok);
         row.insert(QStringLiteral("unchanged"), ok && newPath == path);
-        row.insert(QStringLiteral("error"), item.value(QStringLiteral("error")).toString());
+        row.insert(QStringLiteral("error"), editError(item));
         rows.push_back(row);
         if (ok && !newPath.isEmpty() && newPath != path) {
             // Keep the backend's revision opaque. Device and inode numbers
@@ -989,6 +999,7 @@ void TagEditorController::applyRenameResult(const QByteArray &response) {
     const QJsonDocument document = QJsonDocument::fromJson(response);
 
     QHash<QString, QString> renamedPaths;
+    QHash<QString, QString> revisions;
     QHash<QString, QString> errorsByPath;
     QString status;
     QStringList renamedLines;
@@ -1007,6 +1018,10 @@ void TagEditorController::applyRenameResult(const QByteArray &response) {
             if (path.isEmpty()) {
                 continue;
             }
+            // The backend can also have moved a file and put it back.
+            if (const QString revision = readString(item, "sourceRevision"); !revision.isEmpty()) {
+                revisions.insert(path, revision);
+            }
             if (item.value(QStringLiteral("ok")).toBool()) {
                 const QString resolvedNewPath = newPath.isEmpty() ? path : newPath;
                 if (resolvedNewPath == path) {
@@ -1020,7 +1035,7 @@ void TagEditorController::applyRenameResult(const QByteArray &response) {
                         ? oldName
                         : QStringLiteral("%1 -> %2").arg(oldName, newName));
             } else {
-                const QString error = item.value(QStringLiteral("error")).toString();
+                const QString error = editError(item);
                 errorsByPath.insert(path, error);
                 // A rename has no cause about the folder to name.
                 failures.push_back({displayNameForPath(path), error, readString(item, "cause"), {}});
@@ -1031,7 +1046,7 @@ void TagEditorController::applyRenameResult(const QByteArray &response) {
     }
 
     const bool failed = !status.isEmpty() || !errorsByPath.isEmpty();
-    m_tableModel.applyRenameResults(renamedPaths, errorsByPath);
+    m_tableModel.applyRenameResults(renamedPaths, errorsByPath, revisions);
     m_loadedPaths = m_tableModel.loadedPaths();
 
     if (status.isEmpty()) {

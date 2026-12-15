@@ -276,6 +276,7 @@ private slots:
     void spectrogramColumnsOfAClearedTrackAreDropped();
     void tagJobsKeepUiResponsiveAndDiscardClosedLoads();
     void tagEditorAsyncFileRoundTrip();
+    void tagEditorKeepsConflictsAndSavesTheOtherFileAgain();
     void tagEditorRenamesThroughTheBridgeGate();
     void tagEditorRenameReachesTheBridgeQueue();
     void tagEditorSaveSendsOnlyChangedFields();
@@ -1123,6 +1124,48 @@ void BridgeClientTest::tagJobsKeepUiResponsiveAndDiscardClosedLoads() {
     QVERIFY(editor.loadedPaths().isEmpty());
 }
 
+static bool writeTrack(const QString &path, const QByteArray &bytes) {
+    QSaveFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+}
+
+void BridgeClientTest::tagEditorKeepsConflictsAndSavesTheOtherFileAgain() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QStringList paths{dir.filePath(QStringLiteral("a.flac")), dir.filePath(QStringLiteral("b.flac"))};
+    for (const QString &path : paths) {
+        QVERIFY(writeTrack(path, flacWithComments({QStringLiteral("TITLE=Old")})));
+    }
+    TagEditorController editor(nullptr);
+    QVERIFY(editor.openForPaths(paths));
+    QTRY_VERIFY(!editor.loading());
+    QCOMPARE(editor.loadedPaths(), paths);
+    editor.setCell(0, QStringLiteral("title"), QStringLiteral("Pending"));
+    const QByteArray replacement = flacWithComments({QStringLiteral("TITLE=Other")});
+    QVERIFY(writeTrack(paths[0], replacement));
+
+    QSignalSpy saved(&editor, &TagEditorController::saveFinished);
+    for (const QString &title : {QStringLiteral("First"), QStringLiteral("Second")}) {
+        editor.setCell(1, QStringLiteral("title"), title);
+        QVERIFY(editor.save());
+        QTRY_COMPARE(saved.size(), 1);
+        QVERIFY(!saved.takeFirst().first().toBool());
+        const auto *conflict = editor.m_tableModel.rowAt(0);
+        QVERIFY(conflict->dirty);
+        QCOMPARE(conflict->title, QStringLiteral("Pending"));
+        QCOMPARE(conflict->originalTitle, QStringLiteral("Old"));
+        QVERIFY(conflict->errorText.contains(QStringLiteral("changed")));
+        QVERIFY(editor.statusDetails().contains(QStringLiteral("Reload")));
+        QVERIFY(!editor.m_tableModel.rowAt(1)->dirty);
+        QFile other(paths[0]);
+        QVERIFY(other.open(QIODevice::ReadOnly));
+        QCOMPARE(other.readAll(), replacement);
+        QFile written(paths[1]);
+        QVERIFY(written.open(QIODevice::ReadOnly));
+        QVERIFY(written.readAll().contains("TITLE=" + title.toUtf8()));
+    }
+}
+
 void BridgeClientTest::tagEditorAsyncFileRoundTrip() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -1694,8 +1737,12 @@ void BridgeClientTest::tagEditorShowsTheCauseOfARealFailure() {
             QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
         }
     });
-    for (const QString &path : paths) {
-        QVERIFY(QFile::setPermissions(path, QFileDevice::Permissions::fromInt(fileMode)));
+    // Changing the file mode also changes the loaded revision. For
+    // folder failures, change only the folder.
+    if (folderMode & QFile::WriteOwner) {
+        for (const QString &path : paths) {
+            QVERIFY(QFile::setPermissions(path, QFileDevice::Permissions::fromInt(fileMode)));
+        }
     }
     QVERIFY(QFile::setPermissions(folder, QFileDevice::Permissions::fromInt(folderMode)));
     const QFileInfo fileInfo(paths.first());
@@ -5948,10 +5995,6 @@ void BridgeClientTest::aConfirmedRenameChecksThePreviewedSources() {
     const QString base = QFileInfo(dir.path()).canonicalFilePath();
     const QStringList paths{base + QStringLiteral("/x.flac"), base + QStringLiteral("/y.flac")};
     const QStringList targets{base + QStringLiteral("/01 - Edited.flac"), base + QStringLiteral("/02 - Two.flac")};
-    const auto writeTrack = [](const QString &path, const QByteArray &bytes) {
-        QSaveFile file(path);
-        return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
-    };
     QByteArray first = flacWithComments({QStringLiteral("TITLE=One"), QStringLiteral("TRACKNUMBER=1")});
     const QByteArray second = flacWithComments({QStringLiteral("TITLE=Two"), QStringLiteral("TRACKNUMBER=2")});
     QVERIFY(writeTrack(paths[0], first));
@@ -5993,6 +6036,18 @@ void BridgeClientTest::aConfirmedRenameChecksThePreviewedSources() {
         QFile file(expected[i]);
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), i == 0 ? first : second);
+    }
+
+    QSignalSpy saved(&editor, &TagEditorController::saveFinished);
+    QVERIFY(editor.save());
+    QTRY_COMPARE(saved.size(), 1);
+    QCOMPARE(saved.first().first().toBool(), !replace);
+    QFile file(expected[0]);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    if (replace) {
+        QCOMPARE(file.readAll(), first);
+    } else {
+        QVERIFY(file.readAll().contains("TITLE=Edited"));
     }
 }
 
