@@ -2213,20 +2213,12 @@ impl BridgeLoopRuntime {
             .renames_sent_after(self.applied_rename_sequence)
     }
 
-    /// Change the queue as `cmd` asked, resolved to `request`.
+    /// Submit in command order, applying any changes already ready.
     fn submit_queue_request(
         &mut self,
-        cmd: &BridgeCommand,
         request: imports::QueueRequest,
         event_tx: &Sender<BridgeEvent>,
     ) -> SnapshotUrgency {
-        if commands::queues_what_is_gone(cmd, &request) {
-            send_error(
-                event_tx,
-                BridgeError::warning(ErrorCategory::Library, commands::GONE_SELECTION_MESSAGE),
-            );
-            return SnapshotUrgency::None;
-        }
         self.imports.include_videos = self.state.settings.include_videos;
         match self.imports.submit(request) {
             Ok(changes) => self.apply_queue_changes(changes, event_tx),
@@ -2245,10 +2237,7 @@ impl BridgeLoopRuntime {
         let mut urgency = SnapshotUrgency::None;
         for change in changes {
             if let Some(warning) = change.warning {
-                send_error(
-                    event_tx,
-                    BridgeError::warning(ErrorCategory::Playback, warning),
-                );
+                send_error(event_tx, warning);
             }
             let Some(command) = change.command else {
                 continue;
@@ -2478,7 +2467,7 @@ impl BridgeLoopRuntime {
                 event_log::debug_command_line(&cmd)
             });
         }
-        let cmd = match cmd {
+        let mut cmd = match cmd {
             BridgeCommand::SaveQueueAsPlaylist { revision, path } => {
                 if let Some(export) = playlist_export::start(&self.state, revision, path, event_tx)
                 {
@@ -2506,8 +2495,8 @@ impl BridgeLoopRuntime {
             }
             cmd => cmd,
         };
-        if let Some(request) = commands::queue_request(&cmd, &self.state) {
-            return self.submit_queue_request(&cmd, request, event_tx);
+        if let Some(request) = commands::queue_request(&mut cmd, &self.state) {
+            return self.submit_queue_request(request, event_tx);
         }
         let cmd = match cmd {
             BridgeCommand::Library(BridgeLibraryCommand::RefreshEditedPaths(paths)) => {
@@ -4093,6 +4082,7 @@ mod tests {
                 BridgeLoopWake::Command(BridgeCommand::Library(command)),
                 &event_tx,
             );
+            apply_next_import_result(runtime, &event_tx);
         };
         // Results shown before the album and the artist were removed.
         let gone_album = || BridgeLibraryCommand::AppendAlbumByKey {
@@ -6310,6 +6300,7 @@ mod tests {
             "the append waits for the track to import"
         );
         apply_next_import_result(&mut runtime, &event_tx);
+        apply_next_import_result(&mut runtime, &event_tx);
 
         let expected = [vec![track.clone()], album.clone()].concat();
         assert_eq!(runtime.state.queue, expected);
@@ -6382,6 +6373,7 @@ mod tests {
         );
         runtime.handle_command(append_album(), &event_tx);
         apply_next_import_result(&mut runtime, &event_tx);
+        apply_next_import_result(&mut runtime, &event_tx);
 
         assert_eq!(
             runtime.state.queue,
@@ -6393,6 +6385,115 @@ mod tests {
             "appends do not start playback"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_empty_library_replacement_preserves_earlier_and_later_appends() {
+        let _guard = test_guard();
+        let (mut runtime, engine, _, _) = queue_order_runtime();
+        let (events, errors) = unbounded();
+        let (dir, first) = import_fixture("empty-replacement");
+        let last = p("/library/last.flac");
+        runtime.imports.gate().rename(|| {
+            runtime.handle_command(
+                BridgeCommand::Library(BridgeLibraryCommand::AddTrack(first.clone())),
+                &events,
+            );
+            runtime.handle_command(
+                BridgeCommand::Library(BridgeLibraryCommand::ReplaceArtistByKey {
+                    artist: "Missing".into(),
+                }),
+                &events,
+            );
+            runtime.handle_command(
+                BridgeCommand::Queue(BridgeQueueCommand::Append(vec![last.clone()])),
+                &events,
+            );
+            // The import waits for the rename. Its queue position matters,
+            // but the stale selection can be reported immediately.
+            apply_next_import_result(&mut runtime, &events);
+            assert_eq!(error_messages(&errors), [commands::GONE_SELECTION_MESSAGE]);
+            assert!(runtime.state.queue.is_empty());
+            ((), PathRenames::default())
+        });
+        apply_next_import_result(&mut runtime, &events);
+        assert_eq!(
+            queued_tracks(&engine),
+            [vec![first.clone()], vec![last.clone()]]
+        );
+        assert_eq!(runtime.state.queue, [first, last]);
+        assert!(error_messages(&errors).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_library_replacement_follows_a_swap_once_and_keeps_the_next_append() {
+        let _guard = test_guard();
+        let (mut runtime, engine, events, _) = queue_order_runtime();
+        let (dir, album) = play_next_library(&mut runtime, "queue-across-swap", 2);
+        let last = p("/library/last.flac");
+        // The rename is already in the channel, but the bridge is still
+        // submitting paths from the library before the swap.
+        runtime.imports.gate().rename(|| {
+            let folder = album[0].parent().unwrap();
+            (
+                (),
+                rename_files(folder, &[("01.flac", "02.flac"), ("02.flac", "01.flac")]),
+            )
+        });
+        runtime.handle_command(
+            BridgeCommand::Library(BridgeLibraryCommand::ReplaceAllTracks),
+            &events,
+        );
+        runtime.handle_command(
+            BridgeCommand::Queue(BridgeQueueCommand::Append(vec![last.clone()])),
+            &events,
+        );
+        apply_next_import_result(&mut runtime, &events);
+        apply_next_import_result(&mut runtime, &events);
+        assert_eq!(
+            runtime.state.queue,
+            [album[1].clone(), album[0].clone(), last]
+        );
+        assert_eq!(queued_tracks(&engine), [vec![p("/library/last.flac")]]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn indexed_play_replaces_a_selection_while_a_rename_blocks_the_file_reader() {
+        let _guard = test_guard();
+        let (mut runtime, engine, events, _) = queue_order_runtime();
+        let (dir, album) = play_next_library(&mut runtime, "queue-past-import", 2);
+        runtime.imports.gate().rename(|| {
+            // The first selection needs a file read, which cannot start
+            // under this rename. The second needs only the index.
+            runtime.handle_command(
+                BridgeCommand::Library(BridgeLibraryCommand::QueueItems {
+                    items: vec![LibraryQueueItem::Artist("Artist".into())],
+                    placement: QueuePlacement::Replace,
+                }),
+                &events,
+            );
+            runtime.handle_command(
+                BridgeCommand::Library(BridgeLibraryCommand::ReplaceAllTracks),
+                &events,
+            );
+            apply_next_import_result(&mut runtime, &events);
+            assert_eq!(runtime.state.queue, album);
+            assert_eq!(queue_ops(&engine), [format!("play {album:?}")]);
+            ((), PathRenames::default())
+        });
+        // A subsequent file read is a barrier for the discarded job.
+        runtime.handle_command(
+            BridgeCommand::Library(BridgeLibraryCommand::AddTrack(album[0].clone())),
+            &events,
+        );
+        apply_next_import_result(&mut runtime, &events);
+        assert_eq!(
+            runtime.state.queue,
+            [album[0].clone(), album[1].clone(), album[0].clone()]
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -6413,7 +6514,11 @@ mod tests {
             }),
             &event_tx,
         );
-        assert_eq!(runtime.state.queue, album);
+        apply_next_import_result(&mut runtime, &event_tx);
+        assert!(
+            runtime.state.queue.is_empty(),
+            "the earlier append waits for the replacement"
+        );
         apply_next_import_result(&mut runtime, &event_tx);
 
         assert_eq!(runtime.state.queue, album, "the append was discarded");
@@ -6424,18 +6529,30 @@ mod tests {
     #[test]
     fn clearing_the_queue_discards_a_pending_import() {
         let _guard = test_guard();
-        let (mut runtime, _engine_rx, event_tx, _album) = queue_order_runtime();
         let (dir, track) = import_fixture("clear-after-add");
-
-        runtime.handle_command(
-            BridgeCommand::Library(BridgeLibraryCommand::AddTrack(track)),
-            &event_tx,
-        );
-        wait_for_import_result(&runtime);
-        runtime.handle_command(BridgeCommand::Queue(BridgeQueueCommand::Clear), &event_tx);
-        apply_next_import_result(&mut runtime, &event_tx);
-
-        assert!(runtime.state.queue.is_empty());
+        for command in [
+            BridgeLibraryCommand::AddTrack(track),
+            BridgeLibraryCommand::ReplaceAlbumByKey {
+                artist: "Artist".into(),
+                album: "Album".into(),
+            },
+        ] {
+            let (mut runtime, _engine_rx, event_tx, _) = queue_order_runtime();
+            runtime.handle_command(BridgeCommand::Library(command), &event_tx);
+            let stale = runtime
+                .imports
+                .results
+                .recv_timeout(Duration::from_secs(5))
+                .expect("result ready before clear");
+            runtime.handle_command(BridgeCommand::Queue(BridgeQueueCommand::Clear), &event_tx);
+            let after = p("/library/after-clear.flac");
+            runtime.handle_command(
+                BridgeCommand::Queue(BridgeQueueCommand::Append(vec![after.clone()])),
+                &event_tx,
+            );
+            runtime.handle_wake(BridgeLoopWake::Import(stale), &event_tx);
+            assert_eq!(runtime.state.queue, [after]);
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -7143,6 +7260,7 @@ mod tests {
             }),
             &event_tx,
         );
+        apply_next_import_result(&mut runtime, &event_tx);
         assert_eq!(runtime.state.queue, album);
         let offer = runtime.state.snapshot(false).queue_undo;
         assert_eq!(offer.kind, Some(QueueUndoKind::Replaced));
@@ -7535,6 +7653,61 @@ mod tests {
         (dir, album)
     }
 
+    #[test]
+    fn queueing_library_rows_and_pausing_do_not_wait_for_cover_discovery() {
+        let _guard = test_guard();
+        let (mut runtime, engine, events, _) = queue_order_runtime();
+        let (dir, album) = play_next_library(&mut runtime, "queue-without-covers", 2);
+        let library = Arc::clone(&runtime.state.library);
+        let root = library.roots[0].path.to_string_lossy().into_owned();
+        let (reads_tx, reads) = unbounded();
+        let (resume, wait) = bounded(0);
+        *library_tree::COVER_PROBE.lock().unwrap() = Some(library_tree::CoverProbe {
+            dir: library.roots[0].path.join("Artist/Album"),
+            reads: reads_tx,
+            resume: Some(wait),
+        });
+        let tree =
+            std::thread::spawn(move || {
+                library_tree::build_library_tree_flat_binary::<
+                    std::collections::hash_map::RandomState,
+                >(&library, LibrarySortMode::Year, None)
+            });
+        reads
+            .recv_timeout(Duration::from_secs(5))
+            .expect("tree is reading the cover");
+        for command in [
+            BridgeLibraryCommand::AppendArtistByKey {
+                artist: "Artist".into(),
+            },
+            BridgeLibraryCommand::AppendRootByPath { root },
+            BridgeLibraryCommand::AppendAllTracks,
+            BridgeLibraryCommand::QueueItems {
+                items: vec![LibraryQueueItem::Artist("Artist".into())],
+                placement: QueuePlacement::Append,
+            },
+        ] {
+            runtime.handle_command(BridgeCommand::Library(command), &events);
+        }
+        runtime.handle_command(
+            BridgeCommand::Playback(BridgePlaybackCommand::Pause),
+            &events,
+        );
+        assert!(matches!(engine.try_recv(), Ok(PlaybackCommand::Pause)));
+        for _ in 0..4 {
+            apply_next_import_result(&mut runtime, &events);
+        }
+        assert_eq!(runtime.state.queue.len(), album.len() * 4);
+        for queued in runtime.state.queue.chunks(album.len()) {
+            assert_eq!(queued, album);
+        }
+        assert!(reads.is_empty(), "only the tree looks for covers");
+        drop(resume);
+        tree.join().unwrap();
+        *library_tree::COVER_PROBE.lock().unwrap() = None;
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     fn play_next_items(
         runtime: &mut BridgeLoopRuntime,
         items: Vec<LibraryQueueItem>,
@@ -7762,6 +7935,7 @@ mod tests {
             }),
             &event_tx,
         );
+        apply_next_import_result(&mut runtime, &event_tx);
         assert_eq!(runtime.state.queue, album);
         // The album's second track plays, and its first is selected.
         runtime.state.playback.current_queue_index = Some(1);

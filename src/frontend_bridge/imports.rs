@@ -2,11 +2,13 @@
 
 //! Queue additions and replacements, applied in the order they arrive.
 //!
-//! Imports expand files, folders, and playlists on a worker thread. Every
+//! The collector orders library tracks from a snapshot. Only requests that
+//! expand files, folders or playlists go on to the file reader. Every
 //! change to the queue's contents waits behind the changes that arrived before
 //! it, so a later append is neither overwritten by an earlier replacement nor
-//! applied ahead of an earlier import. A replacement discards the changes still
-//! waiting, because it would overwrite them. Commands that address queue rows
+//! applied ahead of an earlier import. A replacement discards earlier pending
+//! changes once its selection is known to be nonempty. A missing selection
+//! leaves those changes intact. Commands that address queue rows
 //! by index (play, remove, move, select) are not queued here: they refer to
 //! the queue the user can see, so they apply immediately.
 //!
@@ -17,9 +19,9 @@
 
 use super::commands::{
     expand_import_paths_cancellable, format_import_warning, log_skipped_import_links,
-    ImportExpandOutcome,
+    ImportExpandOutcome, LibrarySelection,
 };
-use super::{BridgeQueueCommand, QueuePlacement};
+use super::{BridgeError, BridgeQueueCommand, ErrorCategory, QueuePlacement};
 use crate::library::{next_file_sequence, IndexedTrack, TrackFileFingerprint};
 use crate::playback::{remap_path, PathRenames};
 use crossbeam_channel::{unbounded, Receiver, Sender};
@@ -32,7 +34,6 @@ use std::sync::{
 };
 
 /// A change to the queue's contents.
-#[derive(Debug, Clone)]
 pub(super) enum QueueRequest {
     /// Files, folders, or playlists for the worker to expand.
     Import { paths: Vec<PathBuf>, replace: bool },
@@ -42,9 +43,11 @@ pub(super) enum QueueRequest {
         paths: Vec<PathBuf>,
         placement: QueuePlacement,
     },
-    /// Library tracks that replace (and start) or extend the queue. A
-    /// selection that matched no tracks leaves the queue unchanged.
-    Tracks { tracks: Vec<PathBuf>, replace: bool },
+    /// Rows to collect from the library as it was at submission.
+    Library {
+        selection: LibrarySelection,
+        placement: QueuePlacement,
+    },
     /// A `Replace` or `Append` queue command.
     Command(BridgeQueueCommand),
 }
@@ -53,7 +56,7 @@ pub(super) enum QueueRequest {
 #[derive(Debug, Clone)]
 pub(super) struct QueueChange {
     pub(super) command: Option<BridgeQueueCommand>,
-    pub(super) warning: Option<String>,
+    pub(super) warning: Option<BridgeError>,
 }
 
 struct PendingChange {
@@ -64,19 +67,60 @@ struct PendingChange {
 
 struct ImportJob {
     include_videos: bool,
+    selection: Option<LibrarySelection>,
     /// The inputs as the filesystem was after rename `base`.
     paths: Vec<PathBuf>,
     placement: QueuePlacement,
     id: u64,
-    generation: u64,
     base: u64,
 }
 
 pub(super) struct ImportResult {
-    outcome: ImportExpandOutcome,
-    placement: QueuePlacement,
     id: u64,
-    generation: u64,
+    replaces: bool,
+    output: ImportOutput,
+}
+
+enum ImportOutput {
+    Expanded(QueuePlacement, ImportExpandOutcome),
+    Ready(QueueChange),
+}
+
+impl ImportResult {
+    fn expanded(id: u64, placement: QueuePlacement, outcome: ImportExpandOutcome) -> Self {
+        Self {
+            id,
+            replaces: placement == QueuePlacement::Replace,
+            output: ImportOutput::Expanded(placement, outcome),
+        }
+    }
+
+    fn into_change(self) -> QueueChange {
+        match self.output {
+            ImportOutput::Ready(change) => change,
+            ImportOutput::Expanded(placement, outcome) => {
+                let action = if self.replaces { "open" } else { "append" };
+                log_skipped_import_links(action, &outcome);
+                let warning = format_import_warning(action, &outcome)
+                    .map(|message| BridgeError::warning(ErrorCategory::Playback, message));
+                QueueChange {
+                    command: tracks_command(outcome.tracks, placement),
+                    warning,
+                }
+            }
+        }
+    }
+
+    fn skipped(id: u64, warning: Option<BridgeError>) -> Self {
+        Self {
+            id,
+            replaces: false,
+            output: ImportOutput::Ready(QueueChange {
+                command: None,
+                warning,
+            }),
+        }
+    }
 }
 
 /// What the import worker's results channel delivers to the bridge.
@@ -129,9 +173,11 @@ pub(crate) struct RenamedDetails {
 /// the import renames its inputs by every map logged since its base or its
 /// previous read, in order and once each. So a file the import was given, or
 /// found during a read that a rename then overlapped, is read again under its
-/// new name. Bases never decrease and the worker imports in order, so the log
-/// drops maps up to a job's base when the job starts, and maps the bridge has
-/// applied while no import is pending.
+/// new name. Indexed selections need no read. The collector sends them
+/// directly, following finished renames under the same gate. Only the file
+/// reader prunes the log when starting a job. By then the collector has
+/// finished every earlier selection, and later jobs have no earlier base.
+/// The bridge also prunes applied maps when nothing is pending.
 ///
 /// Two inputs do not follow renames:
 /// - A playlist's entries are text the app does not rewrite. An entry naming
@@ -172,6 +218,14 @@ struct RenameSequence {
 }
 
 impl RenameSequence {
+    fn maps_after(&self, cursor: u64) -> Vec<Arc<PathRenames>> {
+        self.log
+            .iter()
+            .filter(|(number, _)| *number > cursor)
+            .map(|(_, renames)| Arc::clone(renames))
+            .collect()
+    }
+
     fn renaming(&self) -> bool {
         self.started != self.finished
     }
@@ -307,18 +361,46 @@ impl ImportGate {
             return None;
         }
         // Every logged rename has finished, so none is after `started`.
-        let renames = sequence
-            .log
-            .iter()
-            .filter(|(number, _)| *number > cursor)
-            .map(|(_, renames)| Arc::clone(renames))
-            .collect();
+        let renames = sequence.maps_after(cursor);
         Some((
             Read {
                 after: sequence.started,
             },
             renames,
         ))
+    }
+
+    /// Indexed tracks can pass a blocked file reader. Publish under the
+    /// same lock as rename notifications, following just the maps already
+    /// sent. A rename still in progress will follow this result and the
+    /// bridge will remap its paths. Never walk the paths under the lock.
+    fn send_indexed(&self, mut job: ImportJob, cancelled: &impl Fn() -> bool) {
+        while !cancelled() {
+            let sequence = self.lock();
+            let maps = sequence.maps_after(job.base);
+            if maps.is_empty() {
+                let result = ImportResult {
+                    id: job.id,
+                    replaces: job.placement == QueuePlacement::Replace,
+                    output: ImportOutput::Ready(QueueChange {
+                        command: tracks_command(job.paths, job.placement),
+                        warning: None,
+                    }),
+                };
+                let _ = self.messages.send(ImportMessage::Finished(result));
+                return;
+            }
+            job.base = sequence.finished;
+            drop(sequence);
+            for map in maps {
+                for path in &mut job.paths {
+                    if cancelled() {
+                        return;
+                    }
+                    remap_path(path, &map);
+                }
+            }
+        }
     }
 
     /// Begin a read unless a rename is in progress.
@@ -379,11 +461,14 @@ pub(super) struct ImportWorker {
     gate: Arc<ImportGate>,
     /// The number of the last rename whose map was applied here.
     renamed: u64,
-    /// Advanced when pending changes are discarded, so the worker stops
-    /// expanding them and their results are ignored.
-    generation: Arc<AtomicU64>,
+    /// Highest discarded job ID, advanced by clear, shutdown and replacements.
+    /// A replacement found by the collector must spare later appends.
+    discarded_through: Arc<AtomicU64>,
     next_id: u64,
     pending: VecDeque<PendingChange>,
+    /// Earlier changes wait until we know whether a replacement matched.
+    /// Keep their IDs separately so an append need not scan the backlog.
+    conditional_replacements: HashSet<u64>,
 }
 
 impl ImportWorker {
@@ -391,11 +476,22 @@ impl ImportWorker {
         let (tx, rx) = unbounded::<ImportJob>();
         let (result_tx, results) = unbounded();
         let gate = Arc::new(ImportGate::new(result_tx));
-        let generation = Arc::new(AtomicU64::new(0));
-        let active = Arc::clone(&generation);
+        let discarded_through = Arc::new(AtomicU64::new(0));
+        // Collection runs ahead of file reads so a library replacement
+        // can cancel even a slow folder import. Keep both stages FIFO:
+        // the rename log may drop maps through each successive job's base.
+        let (ready, prepared) = unbounded();
+        let collector = Arc::clone(&gate);
+        let cutoff = Arc::clone(&discarded_through);
+        crate::worker_thread::spawn_worker("ferrous-queue-collection", move || {
+            while let Ok(job) = rx.recv() {
+                prepare_import(job, &collector, &cutoff, &ready);
+            }
+        });
+        let active = Arc::clone(&discarded_through);
         let reader = Arc::clone(&gate);
         crate::worker_thread::spawn_worker("ferrous-import", move || {
-            while let Ok(job) = rx.recv() {
+            while let Ok(job) = prepared.recv() {
                 let include_videos = job.include_videos;
                 let expand = |paths: Vec<PathBuf>, cancelled: &dyn Fn() -> bool| {
                     // A panic fails this import alone, which still completes,
@@ -411,14 +507,14 @@ impl ImportWorker {
                 }
             }
         });
-        Self::with_channels(tx, results, gate, generation)
+        Self::with_channels(tx, results, gate, discarded_through)
     }
 
     fn with_channels(
         tx: Sender<ImportJob>,
         results: Receiver<ImportMessage>,
         gate: Arc<ImportGate>,
-        generation: Arc<AtomicU64>,
+        discarded_through: Arc<AtomicU64>,
     ) -> Self {
         Self {
             tx,
@@ -426,9 +522,10 @@ impl ImportWorker {
             gate,
             include_videos: false,
             renamed: 0,
-            generation,
+            discarded_through,
             next_id: 0,
             pending: VecDeque::new(),
+            conditional_replacements: HashSet::new(),
         }
     }
 
@@ -448,29 +545,38 @@ impl ImportWorker {
     /// apply now, in order.
     pub(super) fn submit(&mut self, request: QueueRequest) -> Result<Vec<QueueChange>, String> {
         let replace = match &request {
-            QueueRequest::Tracks { tracks, .. } if tracks.is_empty() => return Ok(Vec::new()),
-            QueueRequest::Import { replace, .. } | QueueRequest::Tracks { replace, .. } => *replace,
+            QueueRequest::Import { replace, .. } => *replace,
             QueueRequest::Placed { placement, .. } => *placement == QueuePlacement::Replace,
+            QueueRequest::Library { .. } => false,
             QueueRequest::Command(command) => matches!(command, BridgeQueueCommand::Replace { .. }),
         };
         if replace {
             self.discard_pending();
         }
-        self.next_id = self.next_id.wrapping_add(1);
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .ok_or("too many queue requests")?;
         let id = self.next_id;
         let change = match request {
             QueueRequest::Import { paths, replace } => {
-                self.send_job(paths, QueuePlacement::replacing(replace), id)?;
+                self.send_job(paths, None, QueuePlacement::replacing(replace), id)?;
                 None
             }
             QueueRequest::Placed { paths, placement } => {
-                self.send_job(paths, placement, id)?;
+                self.send_job(paths, None, placement, id)?;
                 None
             }
-            QueueRequest::Tracks { tracks, replace } => Some(QueueChange {
-                command: tracks_command(tracks, QueuePlacement::replacing(replace)),
-                warning: None,
-            }),
+            QueueRequest::Library {
+                selection,
+                placement,
+            } => {
+                self.send_job(Vec::new(), Some(selection), placement, id)?;
+                if placement == QueuePlacement::Replace {
+                    self.conditional_replacements.insert(id);
+                }
+                None
+            }
             QueueRequest::Command(command) => Some(QueueChange {
                 command: Some(command),
                 warning: None,
@@ -483,6 +589,7 @@ impl ImportWorker {
     fn send_job(
         &self,
         paths: Vec<PathBuf>,
+        selection: Option<LibrarySelection>,
         placement: QueuePlacement,
         id: u64,
     ) -> Result<(), String> {
@@ -492,7 +599,7 @@ impl ImportWorker {
                 paths,
                 placement,
                 id,
-                generation: self.generation.load(Ordering::Relaxed),
+                selection,
                 base: self.renamed,
             })
             .map_err(|_| "import worker unavailable".to_string())
@@ -500,27 +607,32 @@ impl ImportWorker {
 
     /// Record a finished import and return the changes that can apply now.
     pub(super) fn complete(&mut self, result: ImportResult) -> Vec<QueueChange> {
-        if result.generation != self.generation.load(Ordering::Relaxed) {
-            return Vec::new();
-        }
-        let Some(pending) = self
+        let Ok(index) = self
             .pending
-            .iter_mut()
-            .find(|pending| pending.id == result.id)
+            .binary_search_by_key(&result.id, |pending| pending.id)
         else {
             return Vec::new();
         };
-        let action = if result.placement == QueuePlacement::Replace {
-            "open"
-        } else {
-            "append"
-        };
-        log_skipped_import_links(action, &result.outcome);
-        let warning = format_import_warning(action, &result.outcome);
-        pending.change = Some(QueueChange {
-            command: tracks_command(result.outcome.tracks, result.placement),
-            warning,
-        });
+        self.conditional_replacements.remove(&result.id);
+        // A missing selection has no queue edit to order. Report it even
+        // when an earlier import is still waiting for the filesystem.
+        if !result.replaces
+            && matches!(&result.output, ImportOutput::Ready(change) if change.command.is_none())
+        {
+            self.pending.remove(index);
+            let mut ready = self.take_ready();
+            ready.push(result.into_change());
+            self.forget_renames_if_idle();
+            return ready;
+        }
+        let replaces = result.replaces;
+        let id = result.id;
+        self.pending[index].change = Some(result.into_change());
+        if replaces {
+            self.pending.drain(..index);
+            self.conditional_replacements
+                .retain(|pending| *pending > id);
+        }
         let ready = self.take_ready();
         self.forget_renames_if_idle();
         ready
@@ -528,9 +640,11 @@ impl ImportWorker {
 
     /// Drop every change that has not been applied yet.
     pub(super) fn discard_pending(&mut self) {
-        self.generation.fetch_add(1, Ordering::Relaxed);
+        self.discarded_through
+            .fetch_max(self.next_id, Ordering::Relaxed);
         self.gate.wake_readers();
         self.pending.clear();
+        self.conditional_replacements.clear();
         self.forget_renames_if_idle();
     }
 
@@ -571,6 +685,9 @@ impl ImportWorker {
     /// anything.
     fn take_ready(&mut self) -> Vec<QueueChange> {
         let mut ready = Vec::new();
+        if !self.conditional_replacements.is_empty() {
+            return ready;
+        }
         while let Some(change) = self
             .pending
             .front_mut()
@@ -580,6 +697,58 @@ impl ImportWorker {
             ready.push(change);
         }
         ready
+    }
+}
+
+/// Resolve against the submitted snapshot without holding the rename
+/// gate. Only the file reader needs to wait for an in-progress rename.
+fn prepare_import(
+    mut job: ImportJob,
+    gate: &ImportGate,
+    discarded_through: &AtomicU64,
+    ready: &Sender<ImportJob>,
+) {
+    let id = job.id;
+    let cancelled = || id <= discarded_through.load(Ordering::Relaxed);
+    if cancelled() {
+        return;
+    }
+    if let Some(selection) = job.selection.take() {
+        let result = crate::panic_guard::catch("collecting library tracks", || {
+            selection.collect(&cancelled)
+        })
+        .unwrap_or_else(|error| Err(BridgeError::error(ErrorCategory::Library, error)));
+        if cancelled() {
+            return;
+        }
+        match result {
+            Ok(paths) if !paths.is_empty() => job.paths = paths,
+            empty => {
+                let _ = gate
+                    .messages
+                    .send(ImportMessage::Finished(ImportResult::skipped(
+                        id,
+                        empty.err(),
+                    )));
+                return;
+            }
+        }
+        if job.placement == QueuePlacement::Replace {
+            discarded_through.fetch_max(id - 1, Ordering::Relaxed);
+            gate.wake_readers();
+        }
+        if !selection.expand() {
+            gate.send_indexed(job, &cancelled);
+            return;
+        }
+    }
+    let replaces = job.placement == QueuePlacement::Replace;
+    if ready.send(job).is_err() {
+        let error = BridgeError::error(ErrorCategory::Playback, "import worker unavailable");
+        // Even a failed handoff must release the jobs this replacement cancelled.
+        let mut result = ImportResult::skipped(id, Some(error));
+        result.replaces = replaces;
+        let _ = gate.messages.send(ImportMessage::Finished(result));
     }
 }
 
@@ -597,10 +766,10 @@ fn run_import(
         mut paths,
         placement,
         id,
-        generation,
+        selection: _,
         base,
     } = job;
-    let cancelled = || active.load(Ordering::Relaxed) != generation;
+    let cancelled = || id <= active.load(Ordering::Relaxed);
     // Later jobs start from this base or a later one.
     gate.forget_renames_through(base);
     let mut cursor = base;
@@ -620,12 +789,7 @@ fn run_import(
         if cancelled() {
             break;
         }
-        let result = ImportResult {
-            outcome,
-            placement,
-            id,
-            generation,
-        };
+        let result = ImportResult::expanded(id, placement, outcome);
         match gate.finish_read(read, result) {
             ReadEnd::Sent => break,
             ReadEnd::Overlapped => {}
@@ -657,7 +821,7 @@ fn tracks_command(tracks: Vec<PathBuf>, placement: QueuePlacement) -> Option<Bri
 }
 
 impl QueuePlacement {
-    fn replacing(replace: bool) -> Self {
+    pub(super) fn replacing(replace: bool) -> Self {
         if replace {
             Self::Replace
         } else {
@@ -668,7 +832,8 @@ impl QueuePlacement {
 
 impl Drop for ImportWorker {
     fn drop(&mut self) {
-        self.generation.fetch_add(1, Ordering::Relaxed);
+        self.discarded_through
+            .fetch_max(self.next_id, Ordering::Relaxed);
         self.gate.wake_readers();
     }
 }
@@ -702,12 +867,7 @@ mod tests {
     fn finish(job: &ImportJob, tracks: Vec<PathBuf>) -> ImportResult {
         let mut outcome = ImportExpandOutcome::default();
         outcome.tracks = tracks;
-        ImportResult {
-            outcome,
-            placement: job.placement,
-            id: job.id,
-            generation: job.generation,
-        }
+        ImportResult::expanded(job.id, job.placement, outcome)
     }
 
     /// Expand `job` as the worker does, finding `tracks` on disk.
@@ -772,10 +932,10 @@ mod tests {
             .expect("queued");
         assert!(ready.is_empty(), "the import has not been expanded yet");
         let ready = worker
-            .submit(QueueRequest::Tracks {
-                tracks: vec![p("/album/1.flac"), p("/album/2.flac")],
-                replace: false,
-            })
+            .submit(QueueRequest::Command(BridgeQueueCommand::Append(vec![
+                p("/album/1.flac"),
+                p("/album/2.flac"),
+            ])))
             .expect("queued");
         assert!(ready.is_empty(), "the append waits for the earlier import");
 
@@ -796,23 +956,15 @@ mod tests {
         let (mut worker, _jobs) = manual_worker();
         let applied = commands(
             worker
-                .submit(QueueRequest::Tracks {
-                    tracks: vec![p("/album/1.flac")],
-                    replace: false,
-                })
+                .submit(QueueRequest::Command(BridgeQueueCommand::Append(vec![p(
+                    "/album/1.flac",
+                )])))
                 .expect("applied"),
         );
         assert_eq!(
             applied.iter().map(tracks_of).collect::<Vec<_>>(),
             vec![("append", vec![p("/album/1.flac")])]
         );
-        assert!(worker
-            .submit(QueueRequest::Tracks {
-                tracks: Vec::new(),
-                replace: true,
-            })
-            .expect("no-op")
-            .is_empty());
     }
 
     #[test]
@@ -854,10 +1006,10 @@ mod tests {
         let append = jobs.try_recv().expect("append job");
         let applied = commands(
             worker
-                .submit(QueueRequest::Tracks {
+                .submit(QueueRequest::Command(BridgeQueueCommand::Replace {
                     tracks: vec![p("/album/1.flac")],
-                    replace: true,
-                })
+                    autoplay: true,
+                }))
                 .expect("applied"),
         );
         assert_eq!(
@@ -870,9 +1022,8 @@ mod tests {
                 .is_empty(),
             "the discarded append must not land after the replacement"
         );
-        assert_ne!(
-            append.generation,
-            worker.generation.load(Ordering::Relaxed),
+        assert!(
+            append.id <= worker.discarded_through.load(Ordering::Relaxed),
             "the worker stops expanding discarded imports"
         );
     }
@@ -887,10 +1038,9 @@ mod tests {
             })
             .expect("queued");
         worker
-            .submit(QueueRequest::Tracks {
-                tracks: vec![p("/album/1.flac")],
-                replace: false,
-            })
+            .submit(QueueRequest::Command(BridgeQueueCommand::Append(vec![p(
+                "/album/1.flac",
+            )])))
             .expect("queued");
         worker
             .submit(QueueRequest::Import {
@@ -922,19 +1072,18 @@ mod tests {
             )])))
             .expect("queued");
         let job = jobs.try_recv().expect("job");
-        let mut result = finish(&job, Vec::new());
-        result.outcome = super::super::commands::expand_import_paths_cancellable(
+        let outcome = super::super::commands::expand_import_paths_cancellable(
             vec![p("/definitely/missing/ferrous-import.flac")],
             false,
             &|| false,
         );
-        let changes = worker.complete(result);
+        let changes = worker.complete(ImportResult::expanded(job.id, job.placement, outcome));
         assert_eq!(changes.len(), 2);
         assert!(changes[0].command.is_none());
         assert!(changes[0]
             .warning
-            .as_deref()
-            .is_some_and(|warning| warning.contains("1 missing")));
+            .as_ref()
+            .is_some_and(|warning| warning.message.contains("1 missing")));
         assert!(matches!(
             &changes[1].command,
             Some(BridgeQueueCommand::Append(tracks)) if tracks == &vec![p("/later.flac")]
@@ -943,7 +1092,7 @@ mod tests {
 
     #[test]
     fn renames_reach_changes_waiting_behind_an_import() {
-        let (mut worker, _jobs) = manual_worker();
+        let (mut worker, jobs) = manual_worker();
         worker
             .submit(QueueRequest::Import {
                 paths: vec![p("/slow.m3u")],
@@ -951,22 +1100,45 @@ mod tests {
             })
             .expect("queued");
         worker
-            .submit(QueueRequest::Tracks {
-                tracks: vec![p("/album/old.flac"), p("/album/other.flac")],
-                replace: false,
-            })
+            .submit(QueueRequest::Command(BridgeQueueCommand::Append(vec![
+                p("/album/old.flac"),
+                p("/album/other.flac"),
+            ])))
             .expect("queued");
-        rename_on_disk(&worker, &[("/album/old.flac", "/album/new.flac")]);
+        // A collected selection can also arrive before a rename finishes.
+        // Its change waits behind the same import and follows the same map.
+        submit_import(&mut worker, &["/album/old.flac", "/album/other.flac"]);
+        let _slow = jobs.try_recv().unwrap();
+        let indexed = jobs.try_recv().unwrap();
+        let gate = worker.gate();
+        let rename = gate.begin_rename();
+        gate.send_indexed(indexed, &|| false);
+        assert!(deliver(&mut worker).is_empty());
+        assert!(worker.pending.back().unwrap().change.is_some());
+        rename.finish(
+            renames(&[("/album/old.flac", "/album/new.flac")]),
+            RenamedDetails::default(),
+        );
         assert!(deliver(&mut worker).is_empty(), "waits for the slow import");
-        let waiting = worker
-            .pending
-            .back()
-            .and_then(|pending| pending.change.clone());
-        assert!(matches!(
-            waiting.and_then(|change| change.command),
-            Some(BridgeQueueCommand::Append(tracks))
-                if tracks == vec![p("/album/new.flac"), p("/album/other.flac")]
-        ));
+        for pending in worker.pending.iter().skip(1) {
+            assert!(matches!(
+                pending.change.as_ref().and_then(|change| change.command.as_ref()),
+                Some(BridgeQueueCommand::Append(tracks))
+                    if tracks == &[p("/album/new.flac"), p("/album/other.flac")]
+            ));
+        }
+    }
+
+    #[test]
+    fn cancelling_while_following_a_rename_drops_the_indexed_result() {
+        let (mut worker, jobs) = manual_worker();
+        submit_import(&mut worker, &["/old.flac"]);
+        let job = jobs.try_recv().unwrap();
+        rename_on_disk(&worker, &[("/old.flac", "/new.flac")]);
+        assert!(deliver(&mut worker).is_empty());
+        let started = std::cell::Cell::new(false);
+        worker.gate.send_indexed(job, &|| started.replace(true));
+        assert!(worker.results.is_empty());
     }
 
     #[test]
@@ -1203,10 +1375,10 @@ mod tests {
         let (done_tx, done) = unbounded();
         let reader = {
             let gate = Arc::clone(&gate);
-            let active = Arc::clone(&worker.generation);
+            let active = Arc::clone(&worker.discarded_through);
             std::thread::spawn(move || {
                 let read = gate.begin_read(0, &|| {
-                    let cancelled = active.load(Ordering::Relaxed) != job.generation;
+                    let cancelled = job.id <= active.load(Ordering::Relaxed);
                     let _ = checked_tx.send(cancelled);
                     cancelled
                 });
@@ -1298,7 +1470,7 @@ mod tests {
     ) -> Vec<Vec<PathBuf>> {
         let job = jobs.try_recv().expect("job");
         let mut reads = Vec::new();
-        let flow = run_import(&worker.gate, job, &worker.generation, |paths, _| {
+        let flow = run_import(&worker.gate, job, &worker.discarded_through, |paths, _| {
             reads.push(paths);
             expand(&reads)
         });
