@@ -907,12 +907,21 @@ impl Default for BridgeSettings {
     }
 }
 
+/// Only the bridge changes these preferences. Save the latest choices
+/// even if playback is still reporting an earlier command at quit.
+#[derive(Debug, Clone, Default)]
+struct PlaybackPreferences {
+    repeat_mode: RepeatMode,
+    shuffle_enabled: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct BridgeState {
     audio_devices: Arc<[AudioDevice]>,
     queue_detail_generation: u64,
     queue_detail_validation_requested: bool,
     playback: PlaybackSnapshot,
+    playback_preferences: PlaybackPreferences,
     analysis: AnalysisSnapshot,
     metadata: TrackMetadata,
     library: Arc<LibrarySnapshot>,
@@ -4439,6 +4448,41 @@ mod tests {
         // Move B to the end while stopped. Save before the engine replies.
         queue_command(&mut runtime, BridgeQueueCommand::Move { from: 1, to: 3 });
         check_restore(&runtime.state, 1);
+    }
+
+    #[test]
+    fn quitting_saves_repeat_and_shuffle_before_playback_replies() {
+        let _guard = test_guard();
+        let _config = crate::paths::TestConfigDir::new();
+        let mut runtime = BridgeLoopRuntime::new(
+            BridgeRuntimeOptions {
+                persisted_state_enabled: true,
+                ..BridgeRuntimeOptions::default()
+            },
+            None,
+        );
+        let (event_tx, _event_rx) = unbounded();
+        for command in [
+            BridgePlaybackCommand::SetRepeatMode(RepeatMode::All),
+            BridgePlaybackCommand::SetRepeatMode(RepeatMode::One),
+            BridgePlaybackCommand::SetShuffle(true),
+        ] {
+            runtime.handle_command(BridgeCommand::Playback(command), &event_tx);
+        }
+        // Only the first command's reply has reached the bridge at quit.
+        runtime.handle_playback_event(
+            PlaybackEvent::Snapshot(PlaybackSnapshot {
+                repeat_mode: RepeatMode::All,
+                ..PlaybackSnapshot::default()
+            }),
+            &event_tx,
+        );
+        assert!(runtime.shutdown(&event_tx));
+        let saved = load_session_snapshot().expect("load").expect("session");
+        assert_eq!(
+            (saved.repeat_mode, saved.shuffle_enabled),
+            (RepeatMode::One, true)
+        );
     }
 
     #[test]
