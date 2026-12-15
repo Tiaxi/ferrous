@@ -5110,18 +5110,32 @@ mod tests {
     }
 
     #[test]
-    fn queue_save_replaces_the_file_without_leaving_a_temporary_file() {
+    fn queue_save_replaces_only_the_queue_file() {
         let dir = scratch_dir("atomic-save");
         let queue_path = dir.join("lastfm_queue.json");
+        let sibling = dir.join("lastfm_queue.json.tmp");
+        fs::write(&sibling, b"keep").expect("write marker");
         queue_file::save(&queue_path, &entries(0..2)).expect("first save");
         queue_file::save(&queue_path, &entries(0..3)).expect("second save");
 
         assert_eq!(read_queue_file(&queue_path), entries(0..3));
-        let names = fs::read_dir(&dir)
-            .expect("list directory")
-            .map(|item| item.expect("entry").file_name())
-            .collect::<Vec<_>>();
-        assert_eq!(names, vec![std::ffi::OsString::from("lastfm_queue.json")]);
+        assert_eq!(fs::read(sibling).expect("marker"), b"keep");
+        assert_eq!(fs::read_dir(dir).expect("list directory").count(), 2);
+    }
+
+    #[test]
+    fn queue_save_preserves_the_sibling_when_the_rename_fails() {
+        let dir = scratch_dir("failed-rename");
+        let queue_path = dir.join("lastfm_queue.json");
+        fs::create_dir(&queue_path).expect("block the rename");
+        let sibling = dir.join("lastfm_queue.json.tmp");
+        fs::write(&sibling, b"keep").expect("write marker");
+
+        queue_file::save(&queue_path, &[entry(0)]).expect_err("cannot replace a directory");
+
+        assert!(queue_path.is_dir());
+        assert_eq!(fs::read(sibling).expect("marker"), b"keep");
+        assert_eq!(fs::read_dir(dir).expect("list directory").count(), 2);
     }
 
     #[test]
