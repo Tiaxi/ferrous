@@ -54,7 +54,31 @@ impl FileId {
     }
 }
 
-#[cfg(any(test, feature = "gst"))]
+/// A file and the contents a reader found there. A rename can change
+/// ctime, but an in-place rewrite that changes size or mtime breaks the
+/// chain of saves even if the inode is still the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileVersion {
+    pub id: FileId,
+    pub len: u64,
+    pub modified: (i64, i64),
+}
+
+impl FileVersion {
+    pub(crate) fn of(metadata: &Metadata) -> Self {
+        Self {
+            id: FileId::of(metadata),
+            len: metadata.len(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+        }
+    }
+
+    pub(crate) fn read(path: &Path) -> Option<Self> {
+        std::fs::metadata(path).ok().map(|m| Self::of(&m))
+    }
+}
+
+#[cfg(feature = "gst")]
 /// Identity of the file at `path` now, or `None` when there is none.
 pub(crate) fn file_id(path: &Path) -> Option<FileId> {
     std::fs::metadata(path)
@@ -105,14 +129,14 @@ struct Registry {
 struct Replacement {
     number: u64,
     path: PathBuf,
-    old: FileId,
-    new: FileId,
+    old: FileVersion,
+    new: FileVersion,
 }
 
 #[cfg(any(test, feature = "gst"))]
 impl Replacement {
     /// The identity that a watch of `file` at `path` has after this.
-    fn apply(&self, path: &Path, file: FileId) -> FileId {
+    fn apply(&self, path: &Path, file: FileVersion) -> FileVersion {
         if file == self.old && path == self.path {
             self.new
         } else {
@@ -127,7 +151,7 @@ impl Replacement {
 struct Watch {
     key: u64,
     path: PathBuf,
-    file: FileId,
+    file: FileVersion,
 }
 
 #[cfg(any(test, feature = "gst"))]
@@ -149,7 +173,7 @@ pub(crate) fn since_now() -> Since {
 
 /// A save replaced the file `old` at `path`, resolved, with its edited copy
 /// `new`. Watches of `old` at `path` become `new`.
-pub(crate) fn replaced(path: &Path, old: FileId, new: FileId) {
+pub(crate) fn replaced(path: &Path, old: FileVersion, new: FileVersion) {
     // Only the engine watches files.
     #[cfg(not(any(test, feature = "gst")))]
     let _ = (path, old, new);
@@ -176,7 +200,7 @@ pub(crate) fn replaced(path: &Path, old: FileId, new: FileId) {
 #[cfg(any(test, feature = "gst"))]
 /// A file that a reader opened. Its identity follows the replacements by
 /// saves while this is kept.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct WatchedFile {
     key: u64,
 }
@@ -186,7 +210,7 @@ impl WatchedFile {
     /// Watch `found`, an identity read at `path` after `since` was taken. A
     /// save that replaced `found` there after that, while it was read, is
     /// followed too.
-    pub(crate) fn new(path: ResolvedPath, found: FileId, since: Since) -> Self {
+    pub(crate) fn new(path: ResolvedPath, found: FileVersion, since: Since) -> Self {
         let mut registry = registry();
         let file = registry
             .recent
@@ -204,7 +228,7 @@ impl WatchedFile {
     }
 
     /// Identity of the file now, after the saves that replaced it.
-    pub(crate) fn current(&self) -> Option<FileId> {
+    pub(crate) fn current(&self) -> Option<FileVersion> {
         registry()
             .watches
             .iter()
@@ -237,10 +261,11 @@ mod tests {
 
     /// Identities no file has, so tests running at the same time cannot
     /// replace them.
-    fn fake(inode: u64) -> FileId {
-        FileId {
-            device: u64::MAX,
-            inode,
+    fn fake(inode: u64) -> FileVersion {
+        FileVersion {
+            id: FileId::from_numbers(u64::MAX, inode),
+            len: 1,
+            modified: (0, 0),
         }
     }
 
@@ -249,7 +274,7 @@ mod tests {
         Path::new("/nonexistent/ferrous-file-identity").join(name)
     }
 
-    fn watch(name: &str, found: FileId, since: Since) -> WatchedFile {
+    fn watch(name: &str, found: FileVersion, since: Since) -> WatchedFile {
         WatchedFile::new(ResolvedPath(entry(name)), found, since)
     }
 

@@ -4,11 +4,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
 
 use crate::analysis::AnalysisCommand;
+use crate::file_identity::FileVersion;
 
 pub mod clock;
 pub mod output_device;
@@ -81,11 +82,17 @@ impl FileStamp {
     /// it has no modification time.
     #[must_use]
     pub fn of(path: &Path) -> Option<Self> {
-        let metadata = std::fs::metadata(path).ok()?;
-        let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+        Self::from_version(FileVersion::read(path)?)
+    }
+
+    fn from_version(file: FileVersion) -> Option<Self> {
+        let (seconds, nanos) = file.modified;
         Some(Self {
-            size: metadata.len(),
-            modified_ns: u64::try_from(modified.as_nanos()).ok()?,
+            size: file.len,
+            modified_ns: u64::try_from(seconds)
+                .ok()?
+                .checked_mul(1_000_000_000)?
+                .checked_add(u64::try_from(nanos).ok()?)?,
         })
     }
 }
@@ -126,6 +133,16 @@ pub enum StereoMix {
 }
 
 impl PlaybackSnapshot {
+    /// The bridge can save a paused snapshot long after its last poll.
+    /// Follow the same stream's confirmed saves without reading its path.
+    pub(crate) fn recording_stamp(&self) -> Option<FileStamp> {
+        #[cfg(feature = "gst")]
+        if let Some(recording) = &self.recording {
+            return FileStamp::from_version(recording.version()?);
+        }
+        self.current_file
+    }
+
     pub(crate) fn pan_channels(&self) -> u8 {
         match self.stereo_mix {
             StereoMix::Unpositioned(count) => count,
@@ -215,6 +232,21 @@ impl PlaybackSnapshot {
     }
 }
 
+/// Shared with the stream, whose open can still be recorded after a
+/// gapless handover. Every stream, including a repeat, has its own watch.
+#[cfg(feature = "gst")]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Recording {
+    watch: Arc<OnceLock<Option<crate::file_identity::WatchedFile>>>,
+}
+
+#[cfg(feature = "gst")]
+impl Recording {
+    fn version(&self) -> Option<FileVersion> {
+        self.watch.get()?.as_ref()?.current()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PlaybackSnapshot {
     pub audio_track: u32,
@@ -239,6 +271,8 @@ pub struct PlaybackSnapshot {
     pub current: Option<PathBuf>,
     /// The stamp of `current`'s file when it became the current track.
     pub current_file: Option<FileStamp>,
+    #[cfg(feature = "gst")]
+    pub(crate) recording: Option<Recording>,
     pub current_queue_index: Option<usize>,
     pub current_bitrate_kbps: Option<u32>,
     /// Volume level requested by the user; see [`volume_level_to_gain`].
