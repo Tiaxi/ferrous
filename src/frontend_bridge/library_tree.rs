@@ -589,6 +589,36 @@ fn track_place(root: &LibraryRoot, track: &LibraryTrack) -> Option<TrackPlace> {
     })
 }
 
+/// Files for Edit Tags in library order. Use the same grouping and disc
+/// sections as the album row's play paths, including nested section tracks.
+pub(crate) fn tag_selection_paths(
+    library: &LibrarySnapshot,
+    kind: &str,
+    key: &str,
+) -> Vec<PathBuf> {
+    library
+        .tracks
+        .iter()
+        .filter_map(|track| {
+            let root = pick_root_for_track(&library.roots, track)?;
+            let place = track_place(root, track)?;
+            let root_key = path_key(&root.path);
+            let artist = &place.artist_name;
+            let album = place.album_folder.as_deref()?;
+            let section = place.section.as_deref();
+            let matches = match kind {
+                "album" => {
+                    tree_key_is(key, kind, &[&root_key, artist, album])
+                        && section.is_none_or(super::is_main_album_disc_section)
+                }
+                "section" => tree_key_is(key, kind, &[&root_key, artist, album, section?]),
+                _ => false,
+            };
+            matches.then(|| track.path.clone())
+        })
+        .collect()
+}
+
 /// The keys of the tree rows that hold `track`, outermost first: its
 /// library folder's (a row only with several folders), its artist's, and
 /// its album's and section's when it has them. Empty for a track outside
