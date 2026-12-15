@@ -151,7 +151,7 @@ bool isNewerSeq(quint32 seq, quint32 last) {
     return static_cast<qint32>(seq - last) > 0;
 }
 
-QString normalizeLocalPathArg(const QString &path) {
+QString normalizeLocalPathArg(const QString &path, quint64 *coverStamp = nullptr) {
     QString trimmed = path.trimmed();
     if (trimmed.isEmpty()) {
         return {};
@@ -164,6 +164,9 @@ QString normalizeLocalPathArg(const QString &path) {
     constexpr QLatin1StringView coversPrefix("image://covers/");
     if (trimmed.startsWith(coversPrefix)) {
         QString localPath = trimmed.mid(coversPrefix.size());
+        if (coverStamp) {
+            *coverStamp = CoverImageProvider::stampForId(localPath);
+        }
         const int queryPos = localPath.indexOf(QLatin1Char('?'));
         const int fragmentPos = localPath.indexOf(QLatin1Char('#'));
         int endPos = localPath.size();
@@ -196,6 +199,12 @@ QString normalizeLocalPathArg(const QString &path) {
     }
 
     return trimmed;
+}
+
+std::pair<QString, quint64> imageFileKey(const QString &source) {
+    quint64 stamp = 0;
+    const QString path = normalizeLocalPathArg(source, &stamp);
+    return {path, stamp};
 }
 
 QString normalizeRootNameArg(const QString &name) {
@@ -1290,7 +1299,7 @@ void BridgeClient::applyItunesArtworkAssetJobResult(ItunesArtworkAssetJobResult 
         return;
     }
 
-    cacheImageFileDetails(result.normalizedPath, result.imageDetails);
+    cacheImageFileDetails({result.normalizedPath, 0}, {++m_imageFileDetailsGeneration, result.imageDetails});
     row.insert(QStringLiteral("previewSource"), cacheOnlyLocalFileUrl(result.normalizedPath));
     row.insert(QStringLiteral("normalizedPath"), result.normalizedPath);
     row.insert(QStringLiteral("normalizedUrl"), cacheOnlyLocalFileUrl(result.normalizedPath));
@@ -4853,78 +4862,78 @@ QVariantMap BridgeClient::itunesArtworkResultAt(int index) const {
 }
 
 void BridgeClient::requestImageFileDetails(const QString &path) {
-    const QString normalizedPath = normalizeLocalPathArg(path);
-    if (normalizedPath.isEmpty()) {
-        return;
-    }
-    if (m_imageFileDetailsCache.contains(normalizedPath)
-        || m_pendingImageFileDetailsPaths.contains(normalizedPath)) {
+    const auto key = imageFileKey(path);
+    if (key.first.isEmpty() || m_imageFileDetailsCache.contains(key)) {
         return;
     }
 
-    m_pendingImageFileDetailsPaths.insert(normalizedPath);
+    const quint64 generation = ++m_imageFileDetailsGeneration;
+    cacheImageFileDetails(key, {generation, std::nullopt});
     const QPointer<BridgeClient> self(this);
-    std::thread([self, normalizedPath]() {
-        QVariantMap details = readImageFileDetails(normalizedPath);
+    std::thread([self, key, generation]() {
+        QVariantMap details = readImageFileDetails(key.first);
         QCoreApplication *app = QCoreApplication::instance();
         if (app == nullptr) {
             return;
         }
         QMetaObject::invokeMethod(
             app,
-            [self, normalizedPath, details = std::move(details)]() mutable {
+            [self, key, generation, details = std::move(details)]() mutable {
                 if (!self) {
                     return;
                 }
-                self->applyImageFileDetailsResult(normalizedPath, std::move(details));
+                self->applyImageFileDetailsResult(key, generation, std::move(details));
             },
             Qt::QueuedConnection);
     }).detach();
 }
 
 QVariantMap BridgeClient::cachedImageFileDetails(const QString &path) const {
-    const QString normalizedPath = normalizeLocalPathArg(path);
-    if (normalizedPath.isEmpty()) {
-        return {};
-    }
-    const auto it = m_imageFileDetailsCache.constFind(normalizedPath);
-    if (it == m_imageFileDetailsCache.constEnd()) {
-        return {};
-    }
-    return it.value();
+    const auto it = m_imageFileDetailsCache.constFind(imageFileKey(path));
+    return it != m_imageFileDetailsCache.cend() && it->details ? *it->details : QVariantMap{};
 }
 
-void BridgeClient::applyImageFileDetailsResult(const QString &requestedPath, QVariantMap details) {
-    m_pendingImageFileDetailsPaths.remove(requestedPath);
-    cacheImageFileDetails(requestedPath, details);
-    emit imageFileDetailsChanged(requestedPath);
-
+void BridgeClient::applyImageFileDetailsResult(
+    const ImageFileKey &key, quint64 generation, QVariantMap details) {
+    const auto it = m_imageFileDetailsCache.constFind(key);
+    if (it == m_imageFileDetailsCache.cend() || it->generation != generation) {
+        return;
+    }
     const QString resolvedPath = details.value(QStringLiteral("path")).toString().trimmed();
-    if (!resolvedPath.isEmpty() && resolvedPath != requestedPath) {
+    cacheImageFileDetails(key, {generation, std::move(details)});
+    emit imageFileDetailsChanged(key.first);
+    if (!resolvedPath.isEmpty() && resolvedPath != key.first) {
         emit imageFileDetailsChanged(resolvedPath);
     }
 }
 
-void BridgeClient::cacheImageFileDetails(const QString &requestedPath, const QVariantMap &details) {
-    const QString normalizedRequestPath = normalizeLocalPathArg(requestedPath);
-    if (!normalizedRequestPath.isEmpty()) {
-        m_imageFileDetailsCache.insert(normalizedRequestPath, details);
+void BridgeClient::cacheImageFileDetails(const ImageFileKey &key, const ImageFileDetailsEntry &entry) {
+    // The viewer and the search dialog can show different revisions of
+    // one file. Only the newest request may update the unversioned paths.
+    const auto store = [this, &entry](const ImageFileKey &alias) {
+        const auto it = m_imageFileDetailsCache.constFind(alias);
+        if (it == m_imageFileDetailsCache.cend() || it->generation <= entry.generation) {
+            m_imageFileDetailsCache.insert(alias, entry);
+        }
+    };
+    store(key);
+    if (key.second != 0) {
+        store({key.first, 0});
     }
-
-    const QString resolvedPath = details.value(QStringLiteral("path")).toString().trimmed();
-    if (!resolvedPath.isEmpty()) {
-        m_imageFileDetailsCache.insert(resolvedPath, details);
+    if (!entry.details) {
+        return;
     }
-
+    const QString resolvedPath = entry.details->value(QStringLiteral("path")).toString().trimmed();
+    if (!resolvedPath.isEmpty() && resolvedPath != key.first) {
+        store({resolvedPath, key.second});
+        if (key.second != 0) {
+            store({resolvedPath, 0});
+        }
+    }
     if (m_imageFileDetailsCache.size() > 4096) {
-        QHash<QString, QVariantMap> retained;
-        if (!normalizedRequestPath.isEmpty()) {
-            retained.insert(normalizedRequestPath, details);
-        }
-        if (!resolvedPath.isEmpty()) {
-            retained.insert(resolvedPath, details);
-        }
-        m_imageFileDetailsCache = std::move(retained);
+        m_imageFileDetailsCache.removeIf([&entry](const auto &it) {
+            return it.value().details && it.value().generation < entry.generation;
+        });
     }
 }
 

@@ -163,8 +163,8 @@ QtObject {
             root.albumArtViewerFileInfo = ({})
             return
         }
-        root.uiBridge.requestImageFileDetails(infoSource)
-        root.albumArtViewerFileInfo = root.uiBridge.cachedImageFileDetails(infoSource) || ({})
+        root.uiBridge.requestImageFileDetails(root.albumArtViewerSource)
+        root.albumArtViewerFileInfo = root.uiBridge.cachedImageFileDetails(root.albumArtViewerSource) || ({})
     }
 
     function openAlbumArtViewer() {
@@ -425,7 +425,7 @@ QtObject {
             if (!root.albumArtViewerOpen || infoSource.length <= 0 || path !== infoSource) {
                 return
             }
-            root.albumArtViewerFileInfo = root.uiBridge.cachedImageFileDetails(infoSource) || ({})
+            root.albumArtViewerFileInfo = root.uiBridge.cachedImageFileDetails(root.albumArtViewerSource) || ({})
         }
     }
 }

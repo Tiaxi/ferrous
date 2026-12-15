@@ -14,7 +14,7 @@ public:
 private slots:
     void albumArtTileKeepsHeightInsideColumnLayout();
     void libraryPreferencesToggleWatchingAndShowUnwatchedRoots();
-    void albumArtViewerInfoUsesImageProviderLocalPath();
+    void albumArtViewerInfoFollowsCoverStamp();
     void diagnosticsLogUsesLowercaseAppDir();
     void replacingAlbumArtAsksFirstWhenTheTrackHasArt();
     void clearingDiagnosticsAsksFirst();
@@ -224,7 +224,7 @@ Item {
     QVERIFY2(tile->property("height").toReal() > 0.0, "AlbumArtTile collapsed to zero height");
 }
 
-void PreferencesSmokeTest::albumArtViewerInfoUsesImageProviderLocalPath() {
+void PreferencesSmokeTest::albumArtViewerInfoFollowsCoverStamp() {
     QQmlApplicationEngine engine;
     const QUrl baseUrl = QUrl::fromLocalFile(
         QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/QmlSmokeHarness.qml"));
@@ -248,7 +248,7 @@ Item {
 
     QtObject {
         id: bridge
-        property string currentTrackCoverPath: "image://covers//tmp/Front%20Cover.png#w=600&r=4"
+        property string currentTrackCoverPath: "image://covers//tmp/Front%20Cover.png#v=4"
         property bool embedded: false
         signal imageFileDetailsChanged(string path)
         signal trackIdentityChanged()
@@ -259,7 +259,7 @@ Item {
         }
 
         function cachedImageFileDetails(path) {
-            if (path !== "/tmp/Front Cover.png") {
+            if (path !== bridge.currentTrackCoverPath) {
                 return ({})
             }
             return ({
@@ -267,7 +267,7 @@ Item {
                 resolutionText: "300 x 200",
                 fileSizeText: "12 KiB",
                 embeddedCover: bridge.embedded,
-                path: path
+                path: "/tmp/Front Cover.png"
             })
         }
     }
@@ -290,7 +290,7 @@ Item {
     QCOMPARE(
         controller->property("albumArtViewerInfoSource").toString(),
         QStringLiteral("/tmp/Front Cover.png"));
-    QCOMPARE(root->property("requestedPath").toString(), QStringLiteral("/tmp/Front Cover.png"));
+    QCOMPARE(root->property("requestedPath").toString(), QStringLiteral("image://covers//tmp/Front%20Cover.png#v=4"));
     QCOMPARE(root->property("requestCount").toInt(), 1);
     QCOMPARE(controller->property("albumArtInfoVisible").toBool(), true);
     QCOMPARE(root->property("focusCalled").toBool(), true);
@@ -309,8 +309,13 @@ Item {
         }
     }
     QVERIFY(bridge != nullptr);
+    const QString replacement = QStringLiteral("image://covers//tmp/Front%20Cover.png#v=5");
+    bridge->setProperty("currentTrackCoverPath", replacement);
+    QVERIFY(QMetaObject::invokeMethod(controller, "handleSnapshotChanged"));
+    QCOMPARE(root->property("requestedPath").toString(), replacement);
     bridge->setProperty("embedded", true);
-    QVERIFY(QMetaObject::invokeMethod(controller, "refreshAlbumArtFileInfo"));
+    QVERIFY(QMetaObject::invokeMethod(bridge, "imageFileDetailsChanged",
+                                      Q_ARG(QString, QStringLiteral("/tmp/Front Cover.png"))));
     QCOMPARE(controller->property("albumArtSourceKind").toString(), QStringLiteral("embedded"));
 }
 
