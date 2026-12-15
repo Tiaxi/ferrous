@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::path_key::path_key;
+use crate::path_key::{native_path, path_key};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -47,7 +47,7 @@ macro_rules! profile_eprintln {
 }
 
 pub(super) fn process_apply_album_art_event(
-    event: &ApplyAlbumArtEvent,
+    mut event: ApplyAlbumArtEvent,
     metadata: &MetadataService,
     event_tx: &Sender<BridgeEvent>,
     state: &mut BridgeState,
@@ -61,8 +61,14 @@ pub(super) fn process_apply_album_art_event(
         }
     }
 
+    keep_newer_indexed_covers(state, &mut event.indexed_by_path);
     update_library_cover_paths(state, &event.indexed_by_path);
-    update_queue_cover_paths(state, &event.indexed_by_path, &event.fingerprints);
+    if !state.queue.is_empty() {
+        update_queue_cover_paths(state, &event.indexed_by_path, &event.fingerprints);
+        state.refresh_queue_rows();
+        // An in-flight validation still has the queue details from before the apply.
+        super::sync_queue_details(state);
+    }
 
     // Only the playing track's metadata is shown. An apply that finishes
     // after the track changed asks for nothing of the track before, which
@@ -70,6 +76,7 @@ pub(super) fn process_apply_album_art_event(
     let playing = playing_file(state);
     if let Some(indexed) = playing
         .as_ref()
+        .filter(|path| state.metadata.source_path.as_deref() == Some(path_key(path).as_ref()))
         .and_then(|playing| event.indexed_by_path.get(playing))
     {
         let cover = (indexed.cover_path.clone(), indexed.cover_stamp);
@@ -93,7 +100,7 @@ pub(super) fn drain_apply_album_art_events(
 
     while let Ok(event) = apply_album_art_rx.try_recv() {
         urgency = urgency.max(process_apply_album_art_event(
-            &event, metadata, event_tx, state,
+            event, metadata, event_tx, state,
         ));
     }
 
@@ -113,7 +120,7 @@ pub(super) fn pump_apply_album_art_events(
 
 /// Give the library's tracks the covers in `indexed_by_path`. The library
 /// is found through its path index and copied only if a cover changes.
-pub(super) fn update_library_cover_paths(
+fn update_library_cover_paths(
     state: &mut BridgeState,
     indexed_by_path: &HashMap<PathBuf, IndexedTrack>,
 ) {
@@ -121,7 +128,10 @@ pub(super) fn update_library_cover_paths(
     for (path, indexed) in indexed_by_path {
         for position in state.library_index.positions(&state.library, path) {
             let track = &state.library.tracks[position];
-            if track.cover_path != indexed.cover_path || track.cover_stamp != indexed.cover_stamp {
+            if track.cover_path != indexed.cover_path
+                || track.cover_stamp != indexed.cover_stamp
+                || track.cover_read_at.0 != indexed.cover_read_at.0
+            {
                 updates.push((position, indexed));
             }
         }
@@ -143,24 +153,30 @@ pub(super) fn update_library_cover_paths(
     state.library_index.carry_over(&previous, &state.library);
 }
 
-pub(super) fn update_queue_cover_paths(
+fn update_queue_cover_paths(
     state: &mut BridgeState,
     indexed_by_path: &HashMap<PathBuf, IndexedTrack>,
     fingerprints: &HashMap<PathBuf, TrackFileFingerprint>,
 ) {
     for (path, indexed) in indexed_by_path {
-        let Some(existing) = Arc::make_mut(&mut state.queue_details).get_mut(path) else {
+        if state.library_index.contains(&state.library, path) {
             continue;
-        };
-        if existing.cover_path != indexed.cover_path {
-            existing.cover_path.clone_from(&indexed.cover_path);
         }
-        existing.cover_stamp = indexed.cover_stamp;
-        existing.cover_read_at = indexed.cover_read_at;
-        if let Some(fingerprint) = fingerprints.get(path) {
-            state
-                .queue_detail_fingerprints
-                .insert(path.clone(), *fingerprint);
+        let details = Arc::make_mut(&mut state.queue_details);
+        if let Some(existing) = details.get_mut(path) {
+            existing.cover_path.clone_from(&indexed.cover_path);
+            existing.cover_stamp = indexed.cover_stamp;
+            existing.cover_read_at = indexed.cover_read_at;
+            if let (Some(known), Some(fingerprint)) = (
+                state.queue_detail_fingerprints.get_mut(path),
+                fingerprints.get(path),
+            ) {
+                *known = *fingerprint;
+            }
+        } else {
+            // Validation may still be reading the tags. Leave the fingerprint
+            // unset so the worker fills them in and drops unqueued siblings.
+            details.insert(path.clone(), indexed.clone());
         }
     }
 }
@@ -1335,6 +1351,16 @@ pub(super) fn apply_library_events(
         return applied;
     }
 
+    // A delayed scan can supply new tags, or the first library row for a
+    // queued file, without having the latest cover.
+    for row in &mut changes.upserted {
+        if let Some((path, stamp, read_at)) = newer_cover(state, &row.path, row.cover_read_at) {
+            let row = Arc::make_mut(row);
+            path.clone_into(&mut row.cover_path);
+            row.cover_stamp = stamp;
+            row.cover_read_at = read_at;
+        }
+    }
     if !state.apply_library_changes(&changes).changed {
         return applied;
     }
@@ -1580,27 +1606,65 @@ fn set_metadata_cover(
     state.metadata.cover_read_at = read_at;
 }
 
-/// Keeps the cover the current metadata shows when `metadata`, of the same
-/// track, chose its cover before that one was read; its other fields still
-/// apply. See [`set_metadata_cover`].
-fn keep_newer_cover(state: &BridgeState, metadata: &mut crate::metadata::TrackMetadata) {
+/// A track can move from the external queue into the library while a
+/// scan is in flight. Compare the read with every place that knows the
+/// track, including Now Playing before either row has arrived.
+fn newer_cover<'a>(
+    state: &'a BridgeState,
+    path: &Path,
+    read_at: CoverReadAt,
+) -> Option<(&'a str, u64, CoverReadAt)> {
+    let library = state.library_index.position(&state.library, path).map(|i| {
+        let row = &state.library.tracks[i];
+        (row.cover_path.as_str(), row.cover_stamp, row.cover_read_at)
+    });
+    let queued = state
+        .queue_details
+        .get(path)
+        .map(|row| (row.cover_path.as_str(), row.cover_stamp, row.cover_read_at));
     let shown = &state.metadata;
-    if metadata.source_path.is_none()
-        || metadata.source_path != shown.source_path
-        || metadata
-            .cover_read_at
-            .is_not_older_than(shown.cover_read_at)
-    {
-        return;
+    let playing = (shown.source_path.as_deref() == Some(path_key(path).as_ref())).then_some((
+        shown.cover_art_path.as_deref().unwrap_or_default(),
+        shown.cover_art_stamp,
+        shown.cover_read_at,
+    ));
+    [library, queued, playing]
+        .into_iter()
+        .flatten()
+        .filter(|(_, _, at)| !read_at.is_not_older_than(*at))
+        .max_by_key(|(_, _, at)| at.0)
+}
+
+pub(super) fn keep_newer_indexed_covers(
+    state: &BridgeState,
+    tracks: &mut HashMap<PathBuf, IndexedTrack>,
+) {
+    for (path, track) in tracks {
+        if let Some((cover, stamp, at)) = newer_cover(state, path, track.cover_read_at) {
+            cover.clone_into(&mut track.cover_path);
+            track.cover_stamp = stamp;
+            track.cover_read_at = at;
+        }
     }
-    metadata.cover_art_path.clone_from(&shown.cover_art_path);
-    metadata.cover_art_stamp = shown.cover_art_stamp;
-    metadata.cover_read_at = shown.cover_read_at;
+}
+
+fn keep_newer_cover(state: &BridgeState, metadata: &mut crate::metadata::TrackMetadata) {
+    let Some(source) = metadata.source_path.as_deref() else {
+        return;
+    };
+    if let Some((cover, stamp, at)) =
+        newer_cover(state, &native_path(source), metadata.cover_read_at)
+    {
+        metadata.cover_art_path = (!cover.is_empty()).then(|| cover.to_owned());
+        metadata.cover_art_stamp = stamp;
+        metadata.cover_read_at = at;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frontend_bridge::queue_relay::{QueueBatch, QueueRelay};
     use crate::lastfm::{self, Command as LastFmCommand};
     use crate::playback::MonotonicTime;
     use std::path::PathBuf;
@@ -3749,8 +3813,14 @@ mod tests {
         let (metadata, _requests) = MetadataService::new();
         let (event_tx, _events) = bounded(8);
         let current = p("/music/Artist/Album/01.flac");
+        state.queue = vec![current.clone(), current.clone()];
+        Arc::make_mut(&mut state.queue_details)
+            .insert(current.clone(), IndexedTrack::from(&delayed_scan));
+        let mut relay = QueueRelay::default();
+        relay.apply(&state.snapshot(false), &mut None);
+        state.queue_sync.mark_sent(None);
         process_apply_album_art_event(
-            &ApplyAlbumArtEvent {
+            ApplyAlbumArtEvent {
                 track_path: current.clone(),
                 indexed_by_path: HashMap::from([(current, applied)]),
                 fingerprints: HashMap::new(),
@@ -3765,10 +3835,79 @@ mod tests {
         apply_library_events([library_event(vec![delayed_scan], Vec::new())], &mut state);
         assert_eq!(state.metadata.cover_art_path.as_deref(), Some(new));
         assert_eq!(state.metadata.cover_art_stamp, 2);
+        assert_eq!(state.library.tracks[0].cover_path, new);
+        assert_eq!(state.library.tracks[0].cover_stamp, 2);
+        let mut batch = None;
+        relay.apply(&state.snapshot(false), &mut batch);
+        assert!(matches!(batch, Some(QueueBatch::Delta { op_count: 2, .. })));
+        for row in relay.rows() {
+            assert_eq!(row.cover_path, new);
+            assert_eq!(row.cover_stamp, 2);
+        }
         // 5. The metadata read after the apply arrives, and agrees.
         process_metadata_event(MetadataEvent::Loaded(Box::new(reread)), &mut state);
         assert_eq!(state.metadata.cover_art_path.as_deref(), Some(new));
         assert_eq!(state.metadata.cover_art_stamp, 2);
+    }
+
+    #[test]
+    fn artwork_apply_refreshes_queued_library_and_external_covers_before_any_reread() {
+        let base = Instant::now();
+        let mut state = BridgeState::default();
+        let row = covered_row("cover.jpg", 1, read_at(base, 0));
+        let inside = row.path.clone();
+        let outside = p("/music/Artist/Album/02.flac");
+        state.queue = vec![inside.clone(), outside.clone(), outside.clone()];
+        Arc::make_mut(&mut state.queue_details).insert(outside.clone(), IndexedTrack::from(&row));
+        apply_library_events([library_event(vec![row], Vec::new())], &mut state);
+        let mut relay = QueueRelay::default();
+        relay.apply(&state.snapshot(false), &mut None);
+        state.queue_sync.mark_sent(None);
+
+        let (metadata, _requests) = MetadataService::new();
+        let (event_tx, _events) = bounded(8);
+        let apply = |state: &mut BridgeState, stamp, millis| {
+            let cover = IndexedTrack::from(&covered_row("cover.jpg", stamp, read_at(base, millis)));
+            process_apply_album_art_event(
+                ApplyAlbumArtEvent {
+                    track_path: inside.clone(),
+                    indexed_by_path: HashMap::from([
+                        (inside.clone(), cover.clone()),
+                        (outside.clone(), cover),
+                    ]),
+                    fingerprints: HashMap::new(),
+                    error: None,
+                },
+                &metadata,
+                &event_tx,
+                state,
+            );
+        };
+        apply(&mut state, 2, 20);
+        let mut batch = None;
+        relay.apply(&state.snapshot(false), &mut batch);
+        assert!(matches!(batch, Some(QueueBatch::Delta { op_count: 3, .. })));
+        assert!(relay.rows().iter().all(|row| row.cover_stamp == 2));
+
+        // Even a read that confirms the visible cover supersedes an older one.
+        apply(&mut state, 2, 40);
+        apply(&mut state, 1, 30);
+        assert_eq!(state.library.tracks[0].cover_stamp, 2);
+        assert_eq!(state.queue_details[&outside].cover_stamp, 2);
+        let scan = |stamp, millis| {
+            library_event(
+                vec![covered_row("cover.jpg", stamp, read_at(base, millis))],
+                Vec::new(),
+            )
+        };
+        apply_library_events([scan(3, 50), scan(1, 30)], &mut state);
+        assert_eq!(state.library.tracks[0].cover_stamp, 3);
+        apply_library_events([scan(3, 55)], &mut state);
+        apply_library_events([scan(1, 52)], &mut state);
+        assert_eq!(state.library.tracks[0].cover_stamp, 3);
+        apply(&mut state, 4, 60);
+        assert_eq!(state.library.tracks[0].cover_stamp, 4);
+        assert_eq!(state.queue_details[&outside].cover_stamp, 4);
     }
 
     #[test]
