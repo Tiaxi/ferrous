@@ -345,7 +345,12 @@ impl Events {
             roots: self.mirror.snapshot.roots.clone(),
             tracks: self.mirror.snapshot.tracks.clone(),
             scan_in_progress: self.mirror.status.scan_in_progress,
-            last_error: self.mirror.status.last_error.clone(),
+            last_error: self
+                .mirror
+                .status
+                .last_error
+                .as_ref()
+                .map(ToString::to_string),
             loaded: self.mirror.status.loaded,
         }
     }

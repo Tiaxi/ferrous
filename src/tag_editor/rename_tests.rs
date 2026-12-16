@@ -654,6 +654,9 @@ fn each_file_of_a_stopped_rename_says_what_became_of_it() {
         .collect();
 
     let results = failed_rename_results(pairs, &failed);
+    let sent = serde_json::to_value(&results).expect("rename payload");
+    assert_eq!(sent[2]["code"], "renameStranded");
+    assert_eq!(sent[2]["location"], "/fixture/.ferrous-rename-1.tmp");
 
     let expected = [
         (

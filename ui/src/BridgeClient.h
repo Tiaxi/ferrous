@@ -1181,7 +1181,8 @@ private:
                      const QString &subject = {},
                      BinaryBridgeCodec::ErrorSeverity severity =
                          BinaryBridgeCodec::ErrorSeverityError,
-                     const QString &detail = {}, bool failedToPlay = false);
+                     const QString &detail = {}, bool failedToPlay = false,
+                     const QString &diagnostic = {});
     void sendPathListCommand(quint16 cmdId, const QStringList &paths,
                              const KLocalizedString &tooLargeMessage);
     void sendLibraryItems(

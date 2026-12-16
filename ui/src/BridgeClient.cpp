@@ -8,6 +8,7 @@
 #include "FerrousBridgeFfi.h"
 #include "ItunesPreviewImageProvider.h"
 #include "LastFmStatusText.h"
+#include "BackendErrorText.h"
 #include "SpectrogramItem.h"
 #include "SpectrogramViewFollow.h"
 #include "SpectrogramSeekTrace.h"
@@ -444,13 +445,9 @@ QString playbackStateText(int state, const QString &fallback) {
     }
 }
 
-// Import and scan summaries can both carry this reason (src/mogg.rs).
-constexpr QLatin1StringView unsupportedMogg("[unsupported-mogg]");
-
+// Import summaries can carry a format-specific reason (src/mogg.rs).
 QString translatedFileProblem(QString message) {
-    if (message == QLatin1StringView("[scrub-failed]")) {
-        return i18nc("@info", "Couldn’t scrub this track.");
-    }
+    constexpr QLatin1StringView unsupportedMogg("[unsupported-mogg]");
     constexpr QLatin1StringView noAudio("[video-no-audio]");
     if (message.endsWith(noAudio)) {
         message.chop(noAudio.size());
@@ -6160,14 +6157,15 @@ bool BridgeClient::openUrlInFileBrowser(const QString &path, bool containingFold
 
 void BridgeClient::reportError(BinaryBridgeCodec::ErrorCategory category, const QString &message,
                                const QString &subject, BinaryBridgeCodec::ErrorSeverity severity,
-                               const QString &detail, bool failedToPlay) {
+                               const QString &detail, bool failedToPlay, const QString &diagnostic) {
     // The log keeps every error Recent Issues shows, with the system's text
     // and what it concerns.
     QString line = QStringLiteral("%1: %2").arg(
         severity == BinaryBridgeCodec::ErrorSeverityWarning ? QStringLiteral("warning")
                                                             : QStringLiteral("error"),
-        message);
+        diagnostic.isEmpty() ? message : diagnostic);
     if (!detail.isEmpty()) {
+        if (!diagnostic.isEmpty() && line.endsWith(QLatin1Char('.'))) line.chop(1);
         line += QStringLiteral(": %1").arg(detail);
     }
     if (!subject.isEmpty()) {
@@ -6341,10 +6339,13 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
     }
 
     if (!snapshot.errorMessage.trimmed().isEmpty()) {
+        const QString translated = BackendErrorText::message(snapshot.errorText, snapshot.errorSubject);
         reportError(static_cast<BinaryBridgeCodec::ErrorCategory>(snapshot.errorCategory),
-                    translatedFileProblem(snapshot.errorMessage), snapshot.errorSubject,
+                    translated.isEmpty() ? translatedFileProblem(snapshot.errorMessage) : translated,
+                    snapshot.errorSubject,
                     static_cast<BinaryBridgeCodec::ErrorSeverity>(snapshot.errorSeverity),
-                    snapshot.errorDetail, snapshot.errorFailedToPlay);
+                    snapshot.errorDetail, snapshot.errorFailedToPlay,
+                    snapshot.errorText.isEmpty() ? QString() : snapshot.errorMessage);
         return false;
     }
 
@@ -7508,15 +7509,18 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
                 trimmedName.isEmpty() ? root.path : trimmedName);
             entry.insert(QStringLiteral("searchLabel"), rootSearchLabel(root.path, trimmedName));
             entry.insert(QStringLiteral("unwatchedReason"), root.unwatchedReason);
-            const QString scanProblem = translatedFileProblem(root.scanProblem);
+            const QString scanProblem = root.scanMessages.isEmpty() ? root.scanProblem
+                                                                    : BackendErrorText::scan(root.scanMessages);
             entry.insert(QStringLiteral("scanProblem"), scanProblem);
             entry.insert(QStringLiteral("trackCount"), root.trackCount);
             rootEntries.push_back(entry);
             // Told once per root and reason; the preferences show it while it
             // lasts. An expected one, a network or FUSE file system, is only logged.
             const QString prefix = root.path + QLatin1Char('\n');
-            if (root.scanProblem == unsupportedMogg && !m_reportedRootWarnings.contains(prefix + root.scanProblem)) {
-                m_reportedRootWarnings.insert(prefix + root.scanProblem);
+            const QString code = root.scanMessages.isEmpty() ? QString()
+                : root.scanMessages.first().toObject().value("code").toString();
+            if (code == QLatin1String("unsupportedMogg") && !m_reportedRootWarnings.contains(prefix + code)) {
+                m_reportedRootWarnings.insert(prefix + code);
                 reportError(BinaryBridgeCodec::ErrorCategoryLibrary, scanProblem,
                             root.path, BinaryBridgeCodec::ErrorSeverityWarning);
             }
@@ -7548,7 +7552,10 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
     if (m_libraryLastError != libraryLastError) {
         m_libraryLastError = libraryLastError;
         if (!m_libraryLastError.trimmed().isEmpty()) {
-            reportError(BinaryBridgeCodec::ErrorCategoryLibrary, m_libraryLastError);
+            const auto &messages = snapshot.library.lastErrorMessages;
+            reportError(BinaryBridgeCodec::ErrorCategoryLibrary,
+                        messages.isEmpty() ? m_libraryLastError : BackendErrorText::scan(messages), {},
+                        BinaryBridgeCodec::ErrorSeverityError, {}, false, m_libraryLastError);
         }
         librarySignalChanged = true;
     }

@@ -383,11 +383,11 @@ pub enum AnalysisEvent {
     PrecomputedSpectrogramChunk(PrecomputedSpectrogramChunk),
     /// Part of the analysis stopped working; the message is for the user.
     WorkerFailed(String),
-    /// The overview decode found the file at `path` cut off; the message is
-    /// for the user.
+    /// The overview decode found the file at `path` cut off at this point.
     FileEndsEarly {
         path: PathBuf,
-        message: String,
+        frames: Option<&'static str>,
+        seconds: f32,
     },
 }
 
@@ -2748,7 +2748,8 @@ impl AnalysisRuntimeState {
         if let (Some(cut), Some(path)) = (ends_early, self.active_track_path.as_deref()) {
             let _ = event_tx.send(AnalysisEvent::FileEndsEarly {
                 path: path.to_path_buf(),
-                message: ends_early_message(path, cut.frames, cut.seconds()),
+                frames: cut.frames,
+                seconds: cut.seconds(),
             });
         }
         // A decode stopped by an error shows what it covered, and the next
@@ -3297,7 +3298,7 @@ pub(crate) fn ends_early_message(path: &Path, frames: Option<&str>, seconds: f32
 }
 
 /// `seconds` as the UI shows a time in a track: `4:02`, or `1:02:03`.
-fn format_track_time(seconds: f32) -> String {
+pub(crate) fn format_track_time(seconds: f32) -> String {
     let whole = f64_to_u64_saturating(f64::from(seconds).floor());
     let (hours, minutes, secs) = (whole / 3600, whole / 60 % 60, whole % 60);
     if hours > 0 {
@@ -3576,7 +3577,7 @@ mod tests {
                 ),
                 AnalysisEvent::Snapshot(_) => "snapshot".to_string(),
                 AnalysisEvent::WorkerFailed(message) => format!("failed({message})"),
-                AnalysisEvent::FileEndsEarly { message, .. } => format!("ends-early({message})"),
+                AnalysisEvent::FileEndsEarly { path, .. } => format!("ends-early({path:?})"),
             })
             .collect::<Vec<_>>()
             .join("\n")
@@ -8985,12 +8986,23 @@ mod tests {
         let reports: Vec<_> = events
             .iter()
             .filter_map(|event| match event {
-                AnalysisEvent::FileEndsEarly { path, message } => Some((path, message)),
+                AnalysisEvent::FileEndsEarly {
+                    path,
+                    frames,
+                    seconds,
+                } => Some((path, *frames, *seconds)),
                 _ => None,
             })
             .collect();
         assert_eq!(reports.len(), 1, "{events:?}");
-        assert_eq!(reports[0].0, Path::new("/music/04 - Static.flac"));
+        assert_eq!(
+            reports[0],
+            (
+                &PathBuf::from("/music/04 - Static.flac"),
+                Some("FLAC"),
+                242.0
+            )
+        );
         assert!(events.iter().any(|event| matches!(
             event,
             AnalysisEvent::Snapshot(snapshot) if snapshot.waveform_ends_early

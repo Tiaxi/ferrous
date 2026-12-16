@@ -157,6 +157,10 @@ private slots:
     void javaScriptLibrariesTranslate();
     void channelLayoutIconFollowsTheLayoutNotItsText();
     void albumArtRefusalsAreTranslated();
+    void failedPlaybackNamesTheFileInTheTranslation();
+    void failedScanNamesTheFolderInTheTranslation();
+    void tagFailuresAreTranslated();
+    void backendCountsAndPathsAreTranslated();
     void backendStopWithoutAReasonIsTranslated();
     void backendStartFailureIsTranslated();
     void lastFmStatusIsTranslated();
@@ -301,6 +305,94 @@ void TranslationTest::albumArtRefusalsAreTranslated() {
     QCOMPARE(errors.takeFirst().first().toString(),
              pseudo(QStringLiteral("The album art was not applied because the track or "
                                    "its cover couldn’t be checked. Search again.")));
+}
+
+void TranslationTest::failedPlaybackNamesTheFileInTheTranslation() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    TestUserDirectories directories(dir.path());
+    QVERIFY(directories.isValid());
+    QFile file(dir.filePath(QStringLiteral("Ääni %1.flac")));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("not audio");
+    file.close();
+
+    BridgeClient client;
+    QSignalSpy errors(&client, &BridgeClient::bridgeError);
+    client.replaceWithPaths({file.fileName()});
+    const auto failed = [&]() {
+        for (const auto &error : errors) {
+            if (error.at(5).toBool() && error.at(3).toString() == file.fileName()) return error;
+        }
+        return QList<QVariant>{};
+    };
+    QTRY_VERIFY(!failed().isEmpty());
+    QCOMPARE(failed().first().toString(), pseudo(QStringLiteral("Couldn’t play “Ääni %1.flac”. Playback stopped.")));
+    QVERIFY(!failed().at(4).toString().isEmpty());
+}
+
+void TranslationTest::failedScanNamesTheFolderInTheTranslation() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    TestUserDirectories directories(dir.path());
+    QVERIFY(directories.isValid());
+    const QString folder = dir.filePath(QStringLiteral("Missing %1"));
+    BridgeClient client;
+    QSignalSpy errors(&client, &BridgeClient::bridgeError);
+    client.addLibraryRoot(folder);
+    QTRY_VERIFY(!errors.isEmpty());
+    QCOMPARE(errors.first().first().toString(), pseudo(QStringLiteral("Couldn’t add “%1” to the library.").arg(folder)));
+}
+
+void TranslationTest::backendCountsAndPathsAreTranslated() {
+    BridgeClient client;
+    isolateBridgeClient(client);
+    QSignalSpy errors(&client, &BridgeClient::bridgeError);
+    BinaryBridgeCodec::DecodedSnapshot event;
+    event.errorCategory = BinaryBridgeCodec::ErrorCategoryPlayback;
+    event.errorSubject = QStringLiteral("/fixture/Track %2.flac");
+    event.errorMessage = QStringLiteral("log only");
+    event.errorText = {{"code", "stoppedAfterFailures"}, {"count", 3}};
+    client.processBinarySnapshot(event);
+    QCOMPARE(errors.size(), 1);
+    QCOMPARE(errors.takeFirst().first().toString(),
+             pseudo(QStringLiteral("Couldn’t play “Track %2.flac”. Playback stopped after 3 tracks in a row failed.")));
+
+    BinaryBridgeCodec::DecodedSnapshot snapshot;
+    snapshot.library.present = true;
+    BinaryBridgeCodec::DecodedLibraryRoot root;
+    root.path = QStringLiteral("/fixture/Musiikki");
+    root.scanProblem = QStringLiteral("diagnostic");
+    root.scanMessages = {QJsonObject{{"code", "offline"}, {"root", root.path}, {"count", 1}}};
+    snapshot.library.rootEntries = {root};
+    snapshot.library.lastError = root.scanProblem;
+    snapshot.library.lastErrorMessages = root.scanMessages;
+    client.processBinarySnapshot(snapshot);
+    const QString message = pseudo(QStringLiteral(
+        "Found no audio files in “/fixture/Musiikki”. Kept 1 indexed track in case the folder is offline. "
+        "Remove the folder from the library to remove the track."));
+    QCOMPARE(errors.size(), 1);
+    QCOMPARE(errors.first().first().toString(), message);
+    QCOMPARE(client.libraryRootEntries().first().toMap().value("scanProblem").toString(), message);
+}
+
+void TranslationTest::tagFailuresAreTranslated() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QFile file(dir.filePath(QStringLiteral("Rikki %1.flac")));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("not audio");
+    file.close();
+    TagEditorController editor(nullptr);
+    QVERIFY(editor.openForPaths({file.fileName()}));
+    QTRY_VERIFY(!editor.loading());
+    QVERIFY2(editor.statusDetails().contains(QStringLiteral("Rikki %1.flac: ⟦Couldn’t read the tags.⟧")),
+             qPrintable(editor.statusDetails()));
+
+    editor.applySaveResult(R"({"results":[{"path":"/fixture/a.flac","code":"saveTags","system":"EACCES",
+                            "cause":"folderNotWritable","error":"log only","ok":false}]})");
+    QVERIFY(editor.statusDetails().contains(pseudo(QStringLiteral("Couldn’t create a temporary file in /fixture: EACCES"))));
+    QVERIFY(!editor.statusDetails().contains(QStringLiteral("log only")));
 }
 
 void TranslationTest::backendStopWithoutAReasonIsTranslated() {

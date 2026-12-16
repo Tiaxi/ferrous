@@ -230,10 +230,76 @@ impl RenameRequestEnvelope {
     }
 }
 
+/// The editor translates these alongside the file's name and any known
+/// system cause. Keep the original error for the diagnostics log.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "code", rename_all = "camelCase")]
+enum TagMessage {
+    ReadTags,
+    ChangedWhileReading,
+    ReadOnlyFormat {
+        format: String,
+    },
+    SaveTags {
+        system: Option<String>,
+    },
+    InvalidYear {
+        value: String,
+        id3v23: bool,
+    },
+    InvalidNumber {
+        field: TagField,
+        value: String,
+        max: u32,
+        labels: bool,
+    },
+    SeparateTotal {
+        field: TagField,
+    },
+    MissingFolder,
+    MissingExtension,
+    MissingTrack,
+    MissingTitle,
+    TargetExists,
+    TargetConflict {
+        other: String,
+    },
+    RenameFile,
+    RenameRestored,
+    RenameStranded {
+        location: String,
+    },
+    RenamePlanChanged,
+}
+
+struct SaveFailure {
+    failure: EditFailure,
+    text: TagMessage,
+}
+
+impl From<EditFailure> for SaveFailure {
+    fn from(failure: EditFailure) -> Self {
+        Self {
+            text: TagMessage::SaveTags {
+                system: failure.system_reason(),
+            },
+            failure,
+        }
+    }
+}
+
+fn read_only_format(path: &Path) -> TagMessage {
+    TagMessage::ReadOnlyFormat {
+        format: crate::metadata::format_label_for_extension(path),
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LoadFailure {
     path: String,
+    #[serde(flatten)]
+    text: TagMessage,
     error: String,
 }
 
@@ -250,6 +316,8 @@ pub(crate) struct LoadResponse {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SaveResultRow {
+    #[serde(flatten)]
+    text: Option<TagMessage>,
     path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     file_revision: Option<String>,
@@ -271,6 +339,8 @@ pub(crate) struct SaveResponse {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RenameResultRow {
+    #[serde(flatten)]
+    text: Option<TagMessage>,
     pub(crate) path: String,
     pub(crate) new_path: Option<String>,
     /// For a preview, the source Qt must confirm. After a move, the
@@ -289,6 +359,8 @@ pub(crate) struct RenameResultRow {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RenameResponse {
+    #[serde(flatten)]
+    text: Option<TagMessage>,
     pub(crate) results: Vec<RenameResultRow>,
     pub(crate) successful_paths: Vec<String>,
     pub(crate) error: Option<String>,
@@ -347,7 +419,6 @@ fn text_value(tag: &Tag, key: ItemKey) -> String {
 }
 
 fn load_standard_row(path: &Path) -> Result<TagEditorRow, String> {
-    crate::tag_write::check_editable_format(path)?;
     let tagged = crate::panic_guard::read_tags(path).map_err(|err| {
         format!(
             "failed to read tag data for {}: {err}",
@@ -564,12 +635,12 @@ fn sanitized_filename_part(text: &str) -> String {
     out.trim().to_string()
 }
 
-fn rename_target_path_for_row(row: &TagEditorRow) -> Result<PathBuf, String> {
+fn rename_target_path_for_row(row: &TagEditorRow) -> Result<PathBuf, (TagMessage, String)> {
     let current_path = native_path(&row.path);
     let parent = current_path.parent().ok_or_else(|| {
-        format!(
-            "missing parent directory for {}",
-            current_path.to_string_lossy()
+        (
+            TagMessage::MissingFolder,
+            format!("missing parent directory for {}", current_path.display()),
         )
     })?;
     let suffix = current_path
@@ -577,23 +648,23 @@ fn rename_target_path_for_row(row: &TagEditorRow) -> Result<PathBuf, String> {
         .and_then(|value| value.to_str())
         .map(str::to_ascii_lowercase)
         .ok_or_else(|| {
-            format!(
-                "missing file extension for {}",
-                current_path.to_string_lossy()
+            (
+                TagMessage::MissingExtension,
+                format!("missing file extension for {}", current_path.display()),
             )
         })?;
     let track = sanitized_filename_part(&padded_number_text(&row.track_no, &row.total_tracks, 2));
     if track.is_empty() {
-        return Err(format!(
-            "missing track number for {}",
-            current_path.to_string_lossy()
+        return Err((
+            TagMessage::MissingTrack,
+            format!("missing track number for {}", current_path.display()),
         ));
     }
     let title = sanitized_filename_part(&row.title);
     if title.is_empty() {
-        return Err(format!(
-            "missing title for {}",
-            current_path.to_string_lossy()
+        return Err((
+            TagMessage::MissingTitle,
+            format!("missing title for {}", current_path.display()),
         ));
     }
     Ok(parent.join(format!("{track} - {title}.{suffix}")))
@@ -661,16 +732,26 @@ fn validated_changes(
     row: &TagEditorRow,
     changed: &HashSet<TagField>,
     target: TagTarget,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, SaveFailure> {
     for field in NUMBER_FIELDS {
         if changed.contains(&field) {
-            target.validated_number(field, number_value(row, field))?;
+            let value = number_value(row, field);
+            target
+                .validated_number(field, value)
+                .map_err(|error| SaveFailure {
+                    failure: error.into(),
+                    text: target.number_error(field, value),
+                })?;
         }
     }
     changed
         .contains(&TagField::Year)
         .then(|| target.validated_year(&row.year))
         .transpose()
+        .map_err(|error| SaveFailure {
+            failure: error.into(),
+            text: target.year_error(&row.year),
+        })
 }
 
 /// Write the changed fields of `row` into `tag`, leaving every other item
@@ -680,7 +761,7 @@ fn apply_changed_fields(
     row: &TagEditorRow,
     changed: &HashSet<TagField>,
     target: TagTarget,
-) -> Result<(), String> {
+) -> Result<(), SaveFailure> {
     let year = validated_changes(row, changed, target)?;
     for field in TagField::ALL {
         if !changed.contains(&field) {
@@ -713,8 +794,11 @@ fn apply_row(
     path: &Path,
     row: &TagEditorRow,
     changed: &HashSet<TagField>,
-) -> Result<FileRevision, EditFailure> {
-    crate::tag_write::check_editable_format(path)?;
+) -> Result<FileRevision, SaveFailure> {
+    crate::tag_write::check_editable_format(path).map_err(|error| SaveFailure {
+        failure: error.into(),
+        text: read_only_format(path),
+    })?;
     let edit = file_edit_lock::lock(path);
     let original = FileRevision::for_tag_edit(path, &row.file_revision)?;
     if changed.is_empty() {
@@ -742,10 +826,10 @@ fn apply_row(
     {
         existing
     } else {
-        return Err(format!(
+        return Err(EditFailure::from(format!(
             "no writable tag type available for {}",
             path.to_string_lossy()
-        )
+        ))
         .into());
     };
 
@@ -759,22 +843,22 @@ fn apply_row(
         tagged.insert_tag(seeded);
     }
     let Some(tag) = tagged.tag_mut(writable_type) else {
-        return Err(format!(
+        return Err(EditFailure::from(format!(
             "failed to create writable tag for {}",
             path.to_string_lossy()
-        )
+        ))
         .into());
     };
     let target = TagTarget::for_tag(
         writable_type,
-        writes_id3v23(path, file_type, writable_type)?,
+        writes_id3v23(path, file_type, writable_type).map_err(EditFailure::from)?,
     );
     apply_changed_fields(tag, row, changed, target)?;
     #[cfg(test)]
     edit.checkpoint();
     let saved = save_tag(path, file_type, tag, original);
     drop(edit);
-    saved
+    saved.map_err(Into::into)
 }
 
 fn apply_raw_row(
@@ -782,7 +866,7 @@ fn apply_raw_row(
     row: &TagEditorRow,
     changed: &HashSet<TagField>,
     original: FileRevision,
-) -> Result<FileRevision, EditFailure> {
+) -> Result<FileRevision, SaveFailure> {
     let target = TagTarget::RAW_APEV2;
     let year = validated_changes(row, changed, target)?;
     let mut edits = Vec::new();
@@ -827,7 +911,7 @@ fn apply_raw_row(
             edits.push((field, ApeValue::Pair { number, total }));
         }
     }
-    edit_appended_apev2_text_items(path, &edits, original)
+    edit_appended_apev2_text_items(path, &edits, original).map_err(Into::into)
 }
 
 pub(crate) fn parse_paths_blob(blob: &[u8]) -> Result<Vec<PathBuf>, String> {
@@ -848,28 +932,46 @@ pub(crate) fn load_rows_for_paths(paths: &[PathBuf]) -> LoadResponse {
         // A panic while reading one file fails that file, not the whole load.
         let loaded = panic_guard::catch(&format!("loading '{}'", path.display()), || {
             let _edit = file_edit_lock::lock(path);
-            let revision = FileRevision::read(path)
-                .map_err(|err| format!("failed to read tag data for {}: {err}", path.display()))?;
+            let read_failed = |error| (TagMessage::ReadTags, error);
+            let revision = FileRevision::read(path).map_err(|err| {
+                read_failed(format!(
+                    "failed to read tag data for {}: {err}",
+                    path.display()
+                ))
+            })?;
             let mut row = if is_raw_surround_file(path) {
-                load_raw_row(path)?
+                load_raw_row(path).map_err(read_failed)?
             } else {
-                load_standard_row(path)?
+                crate::tag_write::check_editable_format(path)
+                    .map_err(|e| (read_only_format(path), e))?;
+                load_standard_row(path).map_err(read_failed)?
             };
             // The edit lock covers Ferrous writers. Also reject a change
             // made outside Ferrous while reading the displayed values.
-            if FileRevision::read(path)? != revision {
-                return Err("The file changed while reading its tags.".to_string());
+            if FileRevision::read(path).map_err(|e| read_failed(e.into()))? != revision {
+                return Err((
+                    TagMessage::ChangedWhileReading,
+                    "The file changed while reading its tags.".to_string(),
+                ));
             }
             row.file_revision = revision.token();
             Ok(row)
         })
+        .map_err(|error| (TagMessage::ReadTags, error))
         .and_then(|loaded| loaded);
         match loaded {
             Ok(row) => rows.push(row),
-            Err(error) => failures.push(LoadFailure {
-                path: path_key(path).into_owned(),
-                error,
-            }),
+            Err((text, error)) => {
+                crate::frontend_bridge::log_warning(
+                    crate::frontend_bridge::ErrorCategory::Tags,
+                    &error,
+                );
+                failures.push(LoadFailure {
+                    path: path_key(path).into_owned(),
+                    text,
+                    error,
+                });
+            }
         }
     }
     LoadResponse {
@@ -910,12 +1012,13 @@ pub(crate) fn save_rows(request: SaveRequest) -> SaveResponse {
         let result = panic_guard::catch(&format!("saving '{}'", path.display()), || {
             apply_row(&path, &row, &changed)
         })
-        .map_err(EditFailure::from)
+        .map_err(|error| SaveFailure::from(EditFailure::from(error)))
         .and_then(|result| result);
         match result {
             Ok(revision) => {
                 successful_paths.push(row.path.clone());
                 results.push(SaveResultRow {
+                    text: None,
                     path: row.path,
                     file_revision: Some(revision.token()),
                     ok: true,
@@ -923,8 +1026,9 @@ pub(crate) fn save_rows(request: SaveRequest) -> SaveResponse {
                     cause: None,
                 });
             }
-            Err(failure) => {
+            Err(SaveFailure { failure, text }) => {
                 results.push(SaveResultRow {
+                    text: Some(text),
                     path: row.path,
                     file_revision: None,
                     ok: false,
@@ -955,8 +1059,14 @@ struct RenamePlan {
     renamed_pairs: Vec<(String, String)>,
 }
 
-fn refused_rename(path: String, new_path: Option<String>, error: EditFailure) -> RenameResultRow {
+fn refused_rename(
+    path: String,
+    new_path: Option<String>,
+    error: EditFailure,
+    text: TagMessage,
+) -> RenameResultRow {
     RenameResultRow {
+        text: Some(text),
         path,
         new_path,
         source_revision: None,
@@ -968,7 +1078,7 @@ fn refused_rename(path: String, new_path: Option<String>, error: EditFailure) ->
 
 fn occupied_target(path: String, target: String) -> RenameResultRow {
     let error = format!("target already exists: {target}");
-    refused_rename(path, Some(target), error.into())
+    refused_rename(path, Some(target), error.into(), TagMessage::TargetExists)
 }
 
 fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
@@ -985,13 +1095,14 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
         let current_path = native_path(&row.path).into_owned();
         let target_path = match rename_target_path_for_row(row) {
             Ok(path) => path,
-            Err(error) => {
-                results.push(refused_rename(row.path.clone(), None, error.into()));
+            Err((text, error)) => {
+                results.push(refused_rename(row.path.clone(), None, error.into(), text));
                 continue;
             }
         };
         if target_path == current_path {
             results.push(RenameResultRow {
+                text: None,
                 path: row.path.clone(),
                 new_path: Some(row.path.clone()),
                 source_revision: None,
@@ -1006,6 +1117,9 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
                 row.path.clone(),
                 Some(path_key(&target_path).into_owned()),
                 format!("target conflicts with another selected file: {previous_owner}").into(),
+                TagMessage::TargetConflict {
+                    other: previous_owner.clone(),
+                },
             ));
             continue;
         }
@@ -1034,6 +1148,7 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
                     row.path.clone(),
                     Some(path_key(&target_path).into_owned()),
                     error,
+                    TagMessage::RenameFile,
                 ));
                 continue;
             }
@@ -1076,6 +1191,7 @@ pub(crate) fn preview_rename_rows(request: &RenameRequest) -> RenameResponse {
             plan.renamed_pairs
                 .into_iter()
                 .map(|(path, new_path)| RenameResultRow {
+                    text: None,
                     source_revision: Some(plan.revisions[&path].token()),
                     path,
                     new_path: Some(new_path),
@@ -1092,6 +1208,7 @@ pub(crate) fn preview_rename_rows(request: &RenameRequest) -> RenameResponse {
         .filter_map(|row| by_path.remove(&row.path))
         .collect();
     RenameResponse {
+        text: None,
         results,
         successful_paths: Vec::new(),
         error: None,
@@ -1119,6 +1236,7 @@ pub(crate) fn rename_rows_with_refresh(request: RenameRequest) -> (RenameRespons
             let response = RenameResponse {
                 results: Vec::new(),
                 successful_paths: Vec::new(),
+                text: Some(TagMessage::RenamePlanChanged),
                 error: Some(RENAME_PLAN_CHANGED_MESSAGE.to_string()),
             };
             return (response, TrackRefresh::default());
@@ -1145,6 +1263,7 @@ pub(crate) fn rename_rows_with_refresh(request: RenameRequest) -> (RenameRespons
             results.extend(failures);
             edit_log::log_renames(&results);
             let response = RenameResponse {
+                text: None,
                 results,
                 successful_paths: Vec::new(),
                 error: None,
@@ -1167,6 +1286,7 @@ pub(crate) fn rename_rows_with_refresh(request: RenameRequest) -> (RenameRespons
         }
         successful_paths.push(new_path.clone());
         results.push(RenameResultRow {
+            text: None,
             source_revision: moved_revision(&row.path, &new_path),
             path: row.path,
             new_path: Some(new_path),
@@ -1178,6 +1298,7 @@ pub(crate) fn rename_rows_with_refresh(request: RenameRequest) -> (RenameRespons
 
     edit_log::log_renames(&results);
     let response = RenameResponse {
+        text: None,
         results,
         successful_paths,
         error: None,
@@ -1228,6 +1349,13 @@ fn failed_rename_results(
                 source_revision: None,
                 ok: false,
                 error: Some(error),
+                text: Some(match file {
+                    FileAfterFailedRename::Unchanged => TagMessage::RenameFile,
+                    FileAfterFailedRename::Restored => TagMessage::RenameRestored,
+                    FileAfterFailedRename::Stranded(location) => TagMessage::RenameStranded {
+                        location: location.display().to_string(),
+                    },
+                }),
                 cause,
             }
         })
@@ -1279,7 +1407,7 @@ pub(crate) fn serialize_rename_response(response: &RenameResponse) -> Result<Vec
 /// A response that reports `message` instead of any file's result, for a
 /// request that failed as a whole.
 pub(crate) fn serialize_error_response(message: &str) -> Vec<u8> {
-    serde_json::json!({ "error": message })
+    serde_json::json!({ "error": message, "code": "requestFailed" })
         .to_string()
         .into_bytes()
 }
@@ -1592,6 +1720,9 @@ mod tests {
         assert!(response.successful_paths.is_empty());
         let error = response.results[0].error.as_deref().unwrap_or_default();
         assert!(error.contains("invalid year"), "{error}");
+        let sent = serde_json::to_value(&response.results[0]).expect("error payload");
+        assert_eq!(sent["code"], "invalidYear");
+        assert_eq!(sent["value"], "May 1998");
         assert_eq!(fs::read(&path).expect("read fixture"), before);
         assert_eq!(dir_entries(&dir), ["song.flac"]);
         fs::remove_dir_all(dir).expect("remove test dir");
@@ -1845,6 +1976,10 @@ mod tests {
 
         assert!(response.successful_paths.is_empty());
         assert!(!response.results[0].ok);
+        assert_eq!(
+            response.results[0].cause,
+            Some(FailureCause::CannotPreserveTags)
+        );
         let error = response.results[0].error.as_deref().unwrap_or_default();
         assert!(
             error.ends_with(

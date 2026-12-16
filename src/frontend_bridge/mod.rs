@@ -66,6 +66,7 @@ use config::{
 };
 #[cfg(test)]
 pub(crate) use errors::test_log;
+use errors::ErrorText;
 pub(crate) use errors::{
     log_debug, log_info, log_position, log_undelivered, log_warning, quoted_path,
 };
@@ -2177,7 +2178,8 @@ impl BridgeLoopRuntime {
                     ErrorCategory::Tags,
                     "The library could not be updated with the saved tag edits; \
                      a rescan of the library will show them.",
-                ),
+                )
+                .translated(ErrorText::RefreshTags),
             );
         }
     }
@@ -2190,7 +2192,11 @@ impl BridgeLoopRuntime {
         let mut refresh = self.edit_refreshes.accept(result);
         self.forget_applied_rows_once_renames_arrived();
         if let Some(problem) = refresh.problem {
-            send_error(event_tx, BridgeError::warning(ErrorCategory::Tags, problem));
+            send_error(
+                event_tx,
+                BridgeError::warning(ErrorCategory::Tags, problem)
+                    .translated(ErrorText::RefreshTags),
+            );
         }
         events::keep_newer_indexed_covers(&self.state, &mut refresh.indexed);
         if !commands::apply_edited_details(
@@ -2356,7 +2362,16 @@ impl BridgeLoopRuntime {
                 worker.feature()
             )
         };
-        send_error(event_tx, BridgeError::error(worker.category(), message));
+        let error = BridgeError::error(worker.category(), message);
+        let error = match worker {
+            Worker::Playback => error.translated(ErrorText::PlaybackStopped),
+            Worker::Library => error.translated(ErrorText::LibraryStopped),
+            Worker::EditRefresh => {
+                error.translated(ErrorText::TagRefreshStopped { restarted: restart })
+            }
+            _ => error,
+        };
+        send_error(event_tx, error);
     }
 
     /// Search the queue for `query`; see [`BridgeCommand::QueueSearch`].
@@ -2628,8 +2643,12 @@ impl BridgeLoopRuntime {
                 );
                 SnapshotUrgency::None
             }
-            AnalysisEvent::FileEndsEarly { path, message } => {
-                send_error(event_tx, events::file_ends_early(&path, message));
+            AnalysisEvent::FileEndsEarly {
+                path,
+                frames,
+                seconds,
+            } => {
+                send_error(event_tx, events::file_ends_early(&path, frames, seconds));
                 SnapshotUrgency::None
             }
         }
@@ -3272,7 +3291,8 @@ impl BridgeLoopRuntime {
         if let Some(message) = self.playback.shutdown(PLAYBACK_SHUTDOWN_TIMEOUT).problem() {
             send_error(
                 event_tx,
-                BridgeError::error(ErrorCategory::Playback, message),
+                BridgeError::error(ErrorCategory::Playback, message)
+                    .translated(ErrorText::PlaybackShutdown),
             );
             saved = false;
         }
@@ -4170,7 +4190,8 @@ mod tests {
         let open_error = runtime.state.library_status.last_error.clone();
         assert!(
             open_error
-                .as_deref()
+                .as_ref()
+                .map(|error| error.diagnostic.as_str())
                 .is_some_and(|error| error.contains("could not open the library database")),
             "{open_error:?}"
         );
@@ -4193,7 +4214,7 @@ mod tests {
         library_tx
             .send(LibraryEvent {
                 status: crate::library::LibraryStatus {
-                    last_error: Some("could not open the library database".to_string()),
+                    last_error: Some("could not open the library database".to_string().into()),
                     ..crate::library::LibraryStatus::default()
                 },
                 ..LibraryEvent::default()
@@ -5085,7 +5106,8 @@ mod tests {
         runtime.handle_analysis_event(
             AnalysisEvent::FileEndsEarly {
                 path: PathBuf::from("/music/04 - Static.flac"),
-                message: message.to_string(),
+                frames: Some("FLAC"),
+                seconds: 242.7,
             },
             &event_tx,
         );

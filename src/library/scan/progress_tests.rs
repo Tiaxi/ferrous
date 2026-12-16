@@ -389,7 +389,7 @@ fn a_finished_scan_of_the_whole_root_records_when_it_was_scanned() {
     let before = unix_ts_i64();
     run_scans(&conn, std::slice::from_ref(&root), None, &mut library, &tx).expect("scan");
     assert_eq!(
-        library.status.root_problems[0].problem,
+        library.status.root_problems[0].problem.diagnostic,
         crate::mogg::UNSUPPORTED
     );
     assert!(scanned_at(&conn, &root).is_some());

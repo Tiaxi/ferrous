@@ -3190,6 +3190,14 @@ fn encode_error_section(error: &BridgeError) -> Vec<u8> {
     push_string(&mut payload, &error.message);
     push_string(&mut payload, &error.detail);
     push_u8(&mut payload, u8::from(error.failed_to_play));
+    // Only coded errors have this final field. Keep the diagnostic intact
+    // for the log, independently of the language in which Qt displays it.
+    if let Some(text) = &error.text {
+        push_string(
+            &mut payload,
+            &serde_json::to_string(text).expect("serializable error arguments"),
+        );
+    }
     payload
 }
 
@@ -3524,6 +3532,20 @@ fn push_replay_gain_report(out: &mut Vec<u8>, report: Option<&ReplayGainReport>)
     push_u64(out, report.track_token);
 }
 
+/// A nonempty diagnostic is followed by the list of messages for Qt.
+/// An empty list leaves a non-scan notice (such as database recovery) as is.
+fn push_library_error(out: &mut Vec<u8>, error: Option<&crate::library::LibraryError>) {
+    let Some(error) = error.filter(|e| !e.diagnostic.is_empty()) else {
+        push_string(out, "");
+        return;
+    };
+    push_string(out, &error.diagnostic);
+    push_string(
+        out,
+        &serde_json::to_string(&error.messages).expect("serializable scan arguments"),
+    );
+}
+
 fn encode_library_meta_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
     let mut out = Vec::new();
     let progress = snapshot.library_status.scan_progress.as_ref();
@@ -3541,14 +3563,7 @@ fn encode_library_meta_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
     push_u32(&mut out, clamp_u32(snapshot.library_album_count));
     push_u8(&mut out, u8::from(snapshot.library_status.scan_in_progress));
     push_i32(&mut out, snapshot.settings.library_sort_mode.to_i32());
-    push_string(
-        &mut out,
-        snapshot
-            .library_status
-            .last_error
-            .as_deref()
-            .unwrap_or_default(),
-    );
+    push_library_error(&mut out, snapshot.library_status.last_error.as_ref());
     push_u32(&mut out, roots_completed);
     push_u32(&mut out, roots_total);
     push_u32(&mut out, files_discovered);
@@ -3588,10 +3603,7 @@ fn encode_library_meta_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
             .root_problems
             .iter()
             .find(|problem| problem.path == root.path);
-        push_string(
-            &mut out,
-            problem.map_or("", |problem| problem.problem.as_str()),
-        );
+        push_library_error(&mut out, problem.map(|problem| &problem.problem));
         // The tracks that removing the root takes out of the library.
         push_u32(
             &mut out,
@@ -4412,7 +4424,8 @@ mod error_packet_tests {
         let message = "Couldn't play \u{201c}bad.flac\u{201d} (Resource not found); skipped it.";
         let subject = "/music/bad.flac";
         // A skipped track: a warning, about a track that failed to play.
-        let section = error_section_of(1, 0, [subject, message, ""], true);
+        let mut section = error_section_of(1, 0, [subject, message, ""], true);
+        super::push_string(&mut section, r#"{"code":"skipped"}"#);
         let mut expected = Vec::new();
         expected.extend_from_slice(&0xFE55_0001_u32.to_le_bytes());
         expected.extend_from_slice(&u32::try_from(16 + section.len()).unwrap().to_le_bytes());
@@ -4422,7 +4435,11 @@ mod error_packet_tests {
         expected.extend_from_slice(&section);
         let error = BridgeError {
             failed_to_play: true,
-            ..BridgeError::warning(ErrorCategory::Playback, message).about(subject)
+            ..BridgeError::warning(ErrorCategory::Playback, message)
+                .about(subject)
+                .translated(super::super::ErrorText::Playback(
+                    crate::playback::PlaybackErrorOutcome::Skipped,
+                ))
         };
         assert_eq!(encode_error_event(&error), expected);
     }
@@ -4468,6 +4485,7 @@ mod error_packet_tests {
                     severity,
                     subject: "s".to_string(),
                     message: "m".to_string(),
+                    text: None,
                     detail: String::new(),
                     failed_to_play: false,
                 };
@@ -7289,7 +7307,14 @@ mod tests {
         }];
         snapshot.library_status.root_problems = vec![crate::library::RootProblem {
             path: PathBuf::from("/music"),
-            problem: "could not read 1 folder".to_string(),
+            problem: crate::library::LibraryError {
+                diagnostic: "could not read 1 folder".into(),
+                messages: vec![crate::library::ScanMessage::Unreadable {
+                    root: "/music".into(),
+                    count: 1,
+                    first: "/music/a".into(),
+                }],
+            },
         }];
         snapshot.pre_built_tree_bytes = None;
         snapshot.library_root_track_counts = Arc::new(std::collections::HashMap::from([(
@@ -7317,6 +7342,12 @@ mod tests {
             push_string(&mut tail, reason);
             push_u8(&mut tail, u8::from(expected));
             push_string(&mut tail, problem);
+            if !problem.is_empty() {
+                push_string(
+                    &mut tail,
+                    r#"[{"code":"unreadable","root":"/music","count":1,"first":"/music/a"}]"#,
+                );
+            }
             push_u32(&mut tail, tracks);
         }
         assert!(
@@ -9938,6 +9969,7 @@ mod tests {
             severity,
             subject,
             message,
+            text: None,
             detail,
             failed_to_play,
         }
@@ -10223,6 +10255,7 @@ mod tests {
         let failures = response["failures"].as_array().expect("failures");
         assert_eq!(failures.len(), 1, "{response}");
         assert_eq!(failures[0]["path"], broken.to_str().expect("UTF-8 path"));
+        assert_eq!(failures[0]["code"], "readTags");
         let error = failures[0]["error"].as_str().expect("error");
         assert!(error.contains("malformed tag data"), "{error}");
         let _ = std::fs::remove_dir_all(dir);

@@ -1785,7 +1785,11 @@ pub(super) fn refresh_renamed_paths(
         return false;
     }
     if let Some(problem) = details.problem.take() {
-        send_error(event_tx, BridgeError::warning(ErrorCategory::Tags, problem));
+        send_error(
+            event_tx,
+            BridgeError::warning(ErrorCategory::Tags, problem)
+                .translated(super::ErrorText::RefreshTags),
+        );
     }
 
     let mut changed = false;

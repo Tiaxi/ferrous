@@ -591,7 +591,8 @@ impl PlaybackEvent {
 }
 
 /// What playback did after an error.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "code", content = "count", rename_all = "camelCase")]
 pub enum PlaybackErrorOutcome {
     /// Playback goes on without the failed track.
     Skipped,

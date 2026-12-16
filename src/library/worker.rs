@@ -26,7 +26,7 @@ use super::scan::{
 };
 use super::schema::{load_roots, needs_search_tag_backfill};
 use super::watch::WatchHandle;
-use super::{cover_cache, LibraryCommand, LibraryEvent};
+use super::{cover_cache, LibraryCommand, LibraryError, LibraryEvent, ScanMessage};
 
 /// What the library worker receives, and whom it tells about its roots.
 pub(super) struct Inputs {
@@ -58,7 +58,7 @@ pub(super) fn run(
             // The library was not read, so it is not `loaded`: the UI shows
             // the error, and offers no first run for it. The worker stops
             // having said why, which is no crash to report as well (#774).
-            library.status.last_error = Some(err);
+            library.status.last_error = Some(err.into());
             library.publish_stop(event_tx);
             return;
         }
@@ -137,8 +137,8 @@ fn finish_preparation(
     library.publish(event_tx);
 }
 
-fn joined(problems: &[String]) -> Option<String> {
-    (!problems.is_empty()).then(|| problems.join("; "))
+fn joined(problems: &[String]) -> Option<LibraryError> {
+    (!problems.is_empty()).then(|| problems.join("; ").into())
 }
 
 /// Runs one command on the library worker and publishes what it changed,
@@ -159,7 +159,7 @@ pub(super) fn handle_command(
     if let LibraryCommand::ReadRows(paths) = cmd {
         // Not a user's command: the error shown stays.
         if let Err(err) = library.read_rows(conn, &paths) {
-            library.status.last_error = Some(err);
+            library.status.last_error = Some(LibraryError::new(err, ScanMessage::ReadRows));
         }
         library.publish(event_tx);
         return;
@@ -190,8 +190,11 @@ pub(super) fn handle_command(
         }
         LibraryCommand::ReadRows(_) | LibraryCommand::SetUnwatchedRoots(_) => Ok(()),
     };
-    let errors: Vec<String> = result.err().into_iter().chain(control.finish()).collect();
-    library.status.last_error = joined(&errors);
+    library.status.last_error = result
+        .err()
+        .into_iter()
+        .chain(control.finish())
+        .reduce(LibraryError::and);
     if control.shutting_down {
         // Nothing is left to publish to.
         return;
@@ -239,7 +242,7 @@ pub(super) struct Control {
     /// Roots removed while the command ran, which its scans skip.
     removed: HashSet<PathBuf>,
     /// Failures of the commands run during the command.
-    errors: Vec<String>,
+    errors: Vec<LibraryError>,
     /// Commits of other connections since the snapshot was last read.
     external: ExternalWrites,
 }
@@ -282,7 +285,7 @@ impl Control {
     }
 
     /// The failures of the commands run during the command that ended.
-    fn finish(&mut self) -> Vec<String> {
+    fn finish(&mut self) -> Vec<LibraryError> {
         self.removed.clear();
         std::mem::take(&mut self.errors)
     }
@@ -430,7 +433,9 @@ impl Control {
                 self.removed.insert(root);
             }),
             LibraryCommand::RenameRoot { path, name } => rename_root(conn, &path, &name),
-            LibraryCommand::ReadRows(paths) => library.read_rows(conn, &paths),
+            LibraryCommand::ReadRows(paths) => library
+                .read_rows(conn, &paths)
+                .map_err(|error| LibraryError::new(error, ScanMessage::ReadRows)),
             LibraryCommand::SetUnwatchedRoots(roots) => {
                 library.status.unwatched_roots = roots;
                 Ok(())
@@ -477,7 +482,7 @@ impl ScanControl for Control {
             } else {
                 library.set_roots(load_roots(conn));
             }
-            library.status.last_error = joined(&self.errors);
+            library.status.last_error = self.errors.iter().cloned().reduce(LibraryError::and);
             library.publish(event_tx);
         }
         // An added root is told before it is walked; see `defer_walk`.

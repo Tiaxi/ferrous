@@ -35,7 +35,8 @@ use super::schema::{
 };
 use super::{
     file_id_columns, file_id_from_columns, identity_changed, CoverReadAt, IndexedTrack,
-    LibraryEvent, LibraryScanProgress, LibrarySnapshot, LibraryTrack, TrackFileFingerprint,
+    LibraryError, LibraryEvent, LibraryScanProgress, LibrarySnapshot, LibraryTrack, ScanMessage,
+    TrackFileFingerprint,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -310,11 +311,24 @@ pub(super) fn handle_add_root(
     library: &mut WorkerLibrary,
     event_tx: &Sender<LibraryEvent>,
     control: &mut dyn ScanControl,
-) -> Result<(), String> {
-    let root = canonicalize_root(root)
-        .map_err(|e| format!("cannot add library root '{}': {e}", root.display()))?;
+) -> Result<(), LibraryError> {
+    let root = canonicalize_root(root).map_err(|e| {
+        LibraryError::new(
+            format!("cannot add library root '{}': {e}", root.display()),
+            ScanMessage::AddRoot {
+                root: root.display().to_string(),
+            },
+        )
+    })?;
     reject_nested_root(conn, &root)?;
-    insert_root(conn, &root, name)?;
+    insert_root(conn, &root, name).map_err(|error| {
+        LibraryError::new(
+            error,
+            ScanMessage::AddRoot {
+                root: root.display().to_string(),
+            },
+        )
+    })?;
     // Reflect the newly-added root in UI state immediately, before scan completion.
     library.set_roots(load_roots(conn));
     run_scans_with(
@@ -327,8 +341,15 @@ pub(super) fn handle_add_root(
     )
 }
 
-pub(super) fn rename_root(conn: &Connection, root: &Path, name: &str) -> Result<(), String> {
-    update_root_name(conn, &resolve_root_path(root), name)
+pub(super) fn rename_root(conn: &Connection, root: &Path, name: &str) -> Result<(), LibraryError> {
+    update_root_name(conn, &resolve_root_path(root), name).map_err(|error| {
+        LibraryError::new(
+            error,
+            ScanMessage::RenameRoot {
+                root: root.display().to_string(),
+            },
+        )
+    })
 }
 
 /// The path a command's root is stored under: canonical while the folder
@@ -347,7 +368,7 @@ pub(super) fn handle_rescan_root(
     library: &mut WorkerLibrary,
     event_tx: &Sender<LibraryEvent>,
     control: &mut dyn ScanControl,
-) -> Result<(), String> {
+) -> Result<(), LibraryError> {
     let root = resolve_root_path(root);
     let roots = load_roots(conn)
         .into_iter()
@@ -355,7 +376,12 @@ pub(super) fn handle_rescan_root(
         .map(|known| known.path)
         .collect::<Vec<_>>();
     if roots.is_empty() {
-        return Err(format!("root '{}' is not configured", root.display()));
+        return Err(LibraryError::new(
+            format!("root '{}' is not configured", root.display()),
+            ScanMessage::RootGone {
+                root: root.display().to_string(),
+            },
+        ));
     }
     run_scans_with(
         conn,
@@ -376,7 +402,7 @@ pub(super) fn handle_scan_paths(
     library: &mut WorkerLibrary,
     event_tx: &Sender<LibraryEvent>,
     control: &mut dyn ScanControl,
-) -> Result<(), String> {
+) -> Result<(), LibraryError> {
     let root = resolve_root_path(root);
     if !load_roots(conn).iter().any(|known| known.path == root) {
         return Ok(());
@@ -418,7 +444,7 @@ pub(super) fn handle_rescan_all(
     library: &mut WorkerLibrary,
     event_tx: &Sender<LibraryEvent>,
     control: &mut dyn ScanControl,
-) -> Result<(), String> {
+) -> Result<(), LibraryError> {
     let roots = load_roots(conn)
         .into_iter()
         .map(|root| root.path)
@@ -620,6 +646,7 @@ pub(super) fn run_scans(
     event_tx: &Sender<LibraryEvent>,
 ) -> Result<(), String> {
     run_scans_with(conn, roots, covers, library, event_tx, &mut Uninterrupted)
+        .map_err(|error| error.diagnostic)
 }
 
 /// Scans `roots`, caching embedded pictures in `covers`, then removes the
@@ -632,7 +659,7 @@ pub(super) fn run_scans_with(
     library: &mut WorkerLibrary,
     event_tx: &Sender<LibraryEvent>,
     control: &mut dyn ScanControl,
-) -> Result<(), String> {
+) -> Result<(), LibraryError> {
     if roots.is_empty() {
         return Ok(());
     }
@@ -653,12 +680,12 @@ pub(super) fn run_scans_with(
     for (idx, root) in roots.iter().enumerate() {
         let end = run.scan(root, None, (idx, roots.len()), &roots[idx + 1..]);
         if end.stopped_all {
-            return scan_result(&run.problems);
+            return scan_result(run.problems);
         }
     }
     run.remove_unreferenced_covers();
     run.publish_run_done();
-    scan_result(&run.problems)
+    scan_result(run.problems)
 }
 
 /// Scans the files and folders `scope` of `root`, a configured root, as
@@ -674,7 +701,7 @@ pub(super) fn run_scoped_scan(
     library: &mut WorkerLibrary,
     event_tx: &Sender<LibraryEvent>,
     control: &mut dyn ScanControl,
-) -> Result<(), String> {
+) -> Result<(), LibraryError> {
     let mut run = ScanRun {
         conn,
         covers,
@@ -693,14 +720,14 @@ pub(super) fn run_scoped_scan(
         end.changed = true;
     }
     if end.stopped_all {
-        return scan_result(&run.problems);
+        return scan_result(run.problems);
     }
     // Only a scan that wrote or removed rows can leave a cover unreferenced.
     if end.changed {
         run.remove_unreferenced_covers();
     }
     run.publish_run_done();
-    scan_result(&run.problems)
+    scan_result(run.problems)
 }
 
 /// The scans of one command, and the problems they found.
@@ -710,7 +737,7 @@ struct ScanRun<'a> {
     library: &'a mut WorkerLibrary,
     event_tx: &'a Sender<LibraryEvent>,
     control: &'a mut dyn ScanControl,
-    problems: Vec<String>,
+    problems: Vec<LibraryError>,
     /// The rows each root of the run had when it started, by position; see
     /// [`ScanRun::run_progress`].
     indexed: Vec<usize>,
@@ -908,7 +935,7 @@ impl ScanRun<'_> {
                     self.control.external_writes(conn);
                     self.library.reload(conn);
                 }
-                let problem = format!("failed to scan '{}': {err}", root.display());
+                let problem = scan_failure(root, &err);
                 self.note_root_problem(root, false, Some(problem), false);
             }
         }
@@ -989,7 +1016,7 @@ impl ScanRun<'_> {
         &mut self,
         root: &Path,
         partial: bool,
-        problem: Option<String>,
+        problem: Option<LibraryError>,
         skipped_mogg: bool,
     ) {
         if !partial && problem.is_none() {
@@ -1002,9 +1029,14 @@ impl ScanRun<'_> {
             || problem.is_some()
             || (skipped_mogg && !status.root_problems.iter().any(|entry| entry.path == root))
         {
-            let message = problem
-                .clone()
-                .or_else(|| skipped_mogg.then(|| crate::mogg::UNSUPPORTED.to_owned()));
+            let message = problem.clone().or_else(|| {
+                skipped_mogg.then(|| {
+                    LibraryError::new(
+                        crate::mogg::UNSUPPORTED.to_owned(),
+                        ScanMessage::UnsupportedMogg,
+                    )
+                })
+            });
             status.set_root_problem(root, message);
         }
         self.problems.extend(problem);
@@ -1016,7 +1048,8 @@ impl ScanRun<'_> {
         if let Err(err) =
             super::cover_cache::remove_unreferenced_embedded_covers(self.conn, self.covers)
         {
-            self.problems.push(err);
+            self.problems
+                .push(LibraryError::new(err, ScanMessage::CleanCovers));
         }
     }
 }
@@ -1056,12 +1089,25 @@ fn scan_end_line(
     }
 }
 
-fn scan_result(problems: &[String]) -> Result<(), String> {
-    if problems.is_empty() {
-        Ok(())
-    } else {
-        Err(summarize_scan_problems(problems))
+fn scan_failure(root: &Path, error: &str) -> LibraryError {
+    let root = root.display().to_string();
+    LibraryError::new(
+        format!("failed to scan '{root}': {error}"),
+        ScanMessage::ScanFailed { root },
+    )
+}
+
+fn scan_result(problems: Vec<LibraryError>) -> Result<(), LibraryError> {
+    const SHOWN: usize = 3;
+    let more = problems.len().saturating_sub(SHOWN);
+    let Some(mut error) = problems.into_iter().take(SHOWN).reduce(LibraryError::and) else {
+        return Ok(());
+    };
+    if more > 0 {
+        error.messages.push(ScanMessage::MoreRoots { count: more });
+        let _ = write!(error.diagnostic, "; {more} more library roots had problems");
     }
+    Err(error)
 }
 
 /// Receives what a scan of one root does: its progress, the rows each batch
@@ -1208,25 +1254,6 @@ impl ScanSink for SnapshotSink<'_> {
         self.stopped = Some(directive);
         true
     }
-}
-
-/// Joins per-root scan problems into one message for the library error state.
-fn summarize_scan_problems(problems: &[String]) -> String {
-    const SHOWN: usize = 3;
-    let mut message = problems
-        .iter()
-        .take(SHOWN)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join("; ");
-    if problems.len() > SHOWN {
-        let _ = write!(
-            message,
-            "; {} more library roots had problems",
-            problems.len() - SHOWN
-        );
-    }
-    message
 }
 
 pub(crate) fn track_file_fingerprint(path: &Path) -> Option<TrackFileFingerprint> {
@@ -2592,25 +2619,28 @@ fn canonicalize_root(root: &Path) -> Result<PathBuf, String> {
 
 /// Rejects a root that contains, or lies inside, another configured root.
 /// Overlapping roots would claim the same tracks in turn.
-fn reject_nested_root(conn: &Connection, root: &Path) -> Result<(), String> {
+fn reject_nested_root(conn: &Connection, root: &Path) -> Result<(), LibraryError> {
     for known in load_roots(conn) {
         if known.path == root {
             continue;
         }
-        if root.starts_with(&known.path) {
-            return Err(format!(
-                "cannot add library root '{}': it is inside library root '{}'",
-                root.display(),
-                known.path.display()
-            ));
+        let inside = root.starts_with(&known.path);
+        if !inside && !known.path.starts_with(root) {
+            continue;
         }
-        if known.path.starts_with(root) {
-            return Err(format!(
-                "cannot add library root '{}': it contains library root '{}'; remove that root first",
-                root.display(),
-                known.path.display()
-            ));
-        }
+        let root = root.display().to_string();
+        let other = known.path.display().to_string();
+        return Err(if inside {
+            LibraryError::new(
+                format!("cannot add library root '{root}': it is inside library root '{other}'"),
+                ScanMessage::InsideRoot { root, other },
+            )
+        } else {
+            LibraryError::new(
+                format!("cannot add library root '{root}': it contains library root '{other}'; remove that root first"),
+                ScanMessage::ContainsRoot { root, other },
+            )
+        });
     }
     Ok(())
 }
@@ -2656,7 +2686,18 @@ fn update_root_name(conn: &Connection, root: &Path, name: &str) -> Result<(), St
     Ok(())
 }
 
-pub(super) fn remove_root_and_purge(conn: &Connection, root: &Path) -> Result<(), String> {
+pub(super) fn remove_root_and_purge(conn: &Connection, root: &Path) -> Result<(), LibraryError> {
+    remove_root(conn, root).map_err(|error| {
+        LibraryError::new(
+            error,
+            ScanMessage::RemoveRoot {
+                root: root.display().to_string(),
+            },
+        )
+    })
+}
+
+fn remove_root(conn: &Connection, root: &Path) -> Result<(), String> {
     let root = resolve_root_path(root);
     let root_str = path_key(&root);
 
@@ -3532,7 +3573,7 @@ struct LibraryWalk<'a> {
     /// [`WorkerLibrary::hard_linked`].
     hard_linked: HashSet<PathBuf>,
     read_errors: usize,
-    first_read_error: Option<String>,
+    first_read_error: Option<(String, String)>,
     /// Links skipped because they lead to a folder that holds a root.
     enclosing_links: usize,
     first_enclosing_link: Option<String>,
@@ -3858,7 +3899,7 @@ impl LibraryWalk<'_> {
     fn record_unreadable(&mut self, path: PathBuf, err: &dyn std::fmt::Display) {
         self.read_errors = self.read_errors.saturating_add(1);
         if self.first_read_error.is_none() {
-            self.first_read_error = Some(format!("'{}': {err}", path.display()));
+            self.first_read_error = Some((path.display().to_string(), err.to_string()));
         }
         self.kept.insert(path);
     }
@@ -3922,7 +3963,7 @@ struct RootScanOutcome {
     /// Tracks removed from the index because their files are gone.
     removed: Vec<String>,
     /// A condition that kept the scan from verifying tracks, for the user.
-    problem: Option<String>,
+    problem: Option<LibraryError>,
     /// A format skip is shown on the root without failing the scan.
     skipped_mogg: bool,
     /// What the scan worked around by itself, for the diagnostics log only:
@@ -4697,16 +4738,29 @@ fn scan_root_in(
     scan.report(sink, true);
 
     let walk_problem = match walk.first_read_error {
-        Some(first_error) => Some(format!(
-            "could not read {} in '{}'; kept the tracks indexed there ({first_error})",
-            count_label(walk.read_errors, "folder or file", "folders or files"),
-            root.display()
+        Some((first, error)) => Some(LibraryError::new(
+            format!(
+                "could not read {} in '{}'; kept the tracks indexed there ('{first}': {error})",
+                count_label(walk.read_errors, "folder or file", "folders or files"),
+                root.display()
+            ),
+            ScanMessage::Unreadable {
+                root: root.display().to_string(),
+                count: walk.read_errors,
+                first,
+            },
         )),
-        None if keep_all => Some(format!(
-            "found no audio files in '{}'; kept its {} in case the folder is offline. \
+        None if keep_all => Some(LibraryError::new(
+            format!(
+                "found no audio files in '{}'; kept its {} in case the folder is offline. \
              Remove the root to drop them",
-            root.display(),
-            count_label(previous_track_count, "indexed track", "indexed tracks")
+                root.display(),
+                count_label(previous_track_count, "indexed track", "indexed tracks")
+            ),
+            ScanMessage::Offline {
+                root: root.display().to_string(),
+                count: previous_track_count,
+            },
         )),
         None => None,
     };
@@ -5978,8 +6032,8 @@ mod tests {
         assert_eq!(outcome.removed, [sidecar.to_string_lossy().to_string()]);
         let problem = outcome.problem.expect("the offline root is reported");
         assert!(
-            problem.contains("found no audio files")
-                && problem.contains("kept its 2 indexed tracks"),
+            problem.diagnostic.contains("found no audio files")
+                && problem.diagnostic.contains("kept its 2 indexed tracks"),
             "{problem}"
         );
 
@@ -6045,8 +6099,8 @@ mod tests {
             assert!(outcome.removed.is_empty(), "{:?}", outcome.removed);
             let problem = outcome.problem.expect("the offline root is reported");
             assert!(
-                problem.contains("found no audio files")
-                    && problem.contains("kept its 2 indexed tracks"),
+                problem.diagnostic.contains("found no audio files")
+                    && problem.diagnostic.contains("kept its 2 indexed tracks"),
                 "{problem}"
             );
         }
@@ -6084,8 +6138,8 @@ mod tests {
         assert!(outcome.removed.is_empty(), "{:?}", outcome.removed);
         let problem = outcome.problem.expect("the offline root is reported");
         assert!(
-            problem.contains("found no audio files")
-                && problem.contains("kept its 3 indexed tracks"),
+            problem.diagnostic.contains("found no audio files")
+                && problem.diagnostic.contains("kept its 3 indexed tracks"),
             "{problem}"
         );
     }
@@ -6958,9 +7012,15 @@ mod tests {
         add(&mut snapshot, &base.join("music")).expect("re-adding a root rescans it");
         add(&mut snapshot, &base.join("music-2")).expect("sibling with a shared prefix");
         let inside = add(&mut snapshot, &base.join("music/inner")).expect_err("inside a root");
-        assert!(inside.contains("is inside library root"), "{inside}");
+        assert!(
+            inside.diagnostic.contains("is inside library root"),
+            "{inside}"
+        );
         let contains = add(&mut snapshot, &base).expect_err("contains a root");
-        assert!(contains.contains("contains library root"), "{contains}");
+        assert!(
+            contains.diagnostic.contains("contains library root"),
+            "{contains}"
+        );
 
         let roots: Vec<PathBuf> = load_roots(&conn).into_iter().map(|r| r.path).collect();
         assert_eq!(roots, [base.join("music"), base.join("music-2")]);
@@ -6984,8 +7044,11 @@ mod tests {
 
         assert!(outcome.removed.is_empty());
         let problem = outcome.problem.expect("empty root is reported");
-        assert!(problem.contains("found no audio files"), "{problem}");
-        assert!(problem.contains("1 indexed track"), "{problem}");
+        assert!(
+            problem.diagnostic.contains("found no audio files"),
+            "{problem}"
+        );
+        assert!(problem.diagnostic.contains("1 indexed track"), "{problem}");
         assert_eq!(indexed_paths(&conn), [song]);
 
         let _ = fs::remove_dir_all(root.parent().expect("fixture parent"));
@@ -7039,10 +7102,15 @@ mod tests {
         assert!(outcome.removed.is_empty());
         let problem = outcome.problem.expect("unreadable folder is reported");
         assert!(
-            problem.contains("could not read 1 folder or file"),
+            problem
+                .diagnostic
+                .contains("could not read 1 folder or file"),
             "{problem}"
         );
-        assert!(problem.contains(&locked.display().to_string()), "{problem}");
+        assert!(
+            problem.diagnostic.contains(&locked.display().to_string()),
+            "{problem}"
+        );
         assert_eq!(indexed_paths(&conn), [locked_song, open_song]);
 
         let _ = fs::remove_dir_all(root);
@@ -7082,11 +7150,15 @@ mod tests {
         assert_eq!(outcome.removed, [local_song.to_string_lossy().to_string()]);
         let problem = outcome.problem.expect("dangling link is reported");
         assert!(
-            problem.contains("could not read 1 folder or file"),
+            problem
+                .diagnostic
+                .contains("could not read 1 folder or file"),
             "{problem}"
         );
         assert!(
-            problem.contains(&root.join("linked").display().to_string()),
+            problem
+                .diagnostic
+                .contains(&root.join("linked").display().to_string()),
             "{problem}"
         );
         assert_eq!(
@@ -7165,7 +7237,8 @@ mod tests {
             .expect_err("failure is reported");
 
         assert!(
-            err.contains(&format!("failed to scan '{}'", missing.display())),
+            err.diagnostic
+                .contains(&format!("failed to scan '{}'", missing.display())),
             "{err}"
         );
         let expected = [
@@ -7184,12 +7257,27 @@ mod tests {
 
     #[test]
     fn scan_problems_are_summarized_per_root() {
-        let problems = ["a".to_string(), "b".to_string()];
-        assert_eq!(summarize_scan_problems(&problems), "a; b");
-        let problems: Vec<String> = (1..=5).map(|n| n.to_string()).collect();
+        let problems = (1..=5)
+            .map(|n| {
+                LibraryError::new(
+                    n.to_string(),
+                    ScanMessage::ScanFailed {
+                        root: n.to_string(),
+                    },
+                )
+            })
+            .collect();
+        let error = scan_result(problems).expect_err("the scans failed");
         assert_eq!(
-            summarize_scan_problems(&problems),
+            error.diagnostic,
             "1; 2; 3; 2 more library roots had problems"
+        );
+        assert_eq!(
+            serde_json::to_value(error.messages).unwrap(),
+            serde_json::json!([
+                {"code": "scanFailed", "root": "1"}, {"code": "scanFailed", "root": "2"},
+                {"code": "scanFailed", "root": "3"}, {"code": "moreRoots", "count": 2}
+            ])
         );
     }
 
@@ -7333,8 +7421,8 @@ mod tests {
         assert!(outcome.removed.is_empty(), "{:?}", outcome.removed);
         let problem = outcome.problem.expect("the offline root is reported");
         assert!(
-            problem.contains("found no audio files")
-                && problem.contains("kept its 2 indexed tracks"),
+            problem.diagnostic.contains("found no audio files")
+                && problem.diagnostic.contains("kept its 2 indexed tracks"),
             "{problem}"
         );
         assert_eq!(indexed_paths(&conn), both);
@@ -7410,12 +7498,12 @@ mod tests {
 
         assert!(b_outcome
             .problem
-            .is_some_and(|problem| problem.contains("could not read")));
+            .is_some_and(|problem| problem.diagnostic.contains("could not read")));
         assert!(outcome.removed.is_empty(), "{:?}", outcome.removed);
         let problem = outcome.problem.expect("the offline root is reported");
         assert!(
-            problem.contains("found no audio files")
-                && problem.contains("kept its 1 indexed track"),
+            problem.diagnostic.contains("found no audio files")
+                && problem.diagnostic.contains("kept its 1 indexed track"),
             "{problem}"
         );
         assert_eq!(indexed_paths(&conn), [song]);
@@ -7457,7 +7545,10 @@ mod tests {
 
         assert!(outcome.removed.is_empty(), "{:?}", outcome.removed);
         let problem = outcome.problem.expect("the kept track is reported");
-        assert!(problem.contains("kept its 1 indexed track"), "{problem}");
+        assert!(
+            problem.diagnostic.contains("kept its 1 indexed track"),
+            "{problem}"
+        );
         assert_eq!(indexed_paths(&conn), [song, lookalike]);
         let _ = fs::remove_dir_all(base);
     }
@@ -7533,7 +7624,10 @@ mod tests {
         for outcome in [alone, beside_empty] {
             assert!(outcome.removed.is_empty(), "{:?}", outcome.removed);
             let problem = outcome.problem.expect("the offline root is reported");
-            assert!(problem.contains("kept its 1 indexed track"), "{problem}");
+            assert!(
+                problem.diagnostic.contains("kept its 1 indexed track"),
+                "{problem}"
+            );
         }
         assert_eq!(indexed_paths(&conn), [song]);
         let _ = fs::remove_dir_all(base);
@@ -7621,8 +7715,8 @@ mod tests {
         assert!(outcome.removed.is_empty(), "{:?}", outcome.removed);
         let problem = outcome.problem.expect("the kept tracks are reported");
         assert!(
-            problem.contains("found no audio files")
-                && problem.contains("kept its 2 indexed tracks"),
+            problem.diagnostic.contains("found no audio files")
+                && problem.diagnostic.contains("kept its 2 indexed tracks"),
             "{problem}"
         );
         assert_eq!(indexed_paths(&conn), linked);
@@ -7657,8 +7751,8 @@ mod tests {
         );
         let problem = outcome.problem.expect("the missing track is reported");
         assert!(
-            problem.contains("found no audio files")
-                && problem.contains("kept its 1 indexed track"),
+            problem.diagnostic.contains("found no audio files")
+                && problem.diagnostic.contains("kept its 1 indexed track"),
             "{problem}"
         );
         assert_eq!(
@@ -7903,7 +7997,12 @@ mod tests {
         handle_command(&conn, LibraryCommand::RescanAll, &mut snapshot, &tx);
 
         let published = last_published(&rx);
-        let error = published.status.last_error.as_deref().unwrap_or_default();
+        let error = published
+            .status
+            .last_error
+            .as_ref()
+            .map(|error| error.diagnostic.as_str())
+            .unwrap_or_default();
         assert!(
             error.contains(&format!("failed to scan '{}'", failing.display()))
                 && error.contains("injected write failure"),
@@ -7953,7 +8052,12 @@ mod tests {
         );
 
         let published = last_published(&rx);
-        let error = published.status.last_error.as_deref().unwrap_or_default();
+        let error = published
+            .status
+            .last_error
+            .as_ref()
+            .map(|error| error.diagnostic.as_str())
+            .unwrap_or_default();
         assert!(
             error.contains("injected delete failure"),
             "unexpected error: {error}"

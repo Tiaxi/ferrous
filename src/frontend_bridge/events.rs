@@ -29,9 +29,9 @@ use crate::profile_logging::heartbeat_trace_enabled;
 
 use super::{
     send_error, ApplyAlbumArtEvent, BridgeError, BridgeEvent, BridgeLoopFlags, BridgeState,
-    EndedEarlyPlay, ErrorCategory, ErrorSeverity, LastFmPlaybackTracker, PendingWaveformTrack,
-    PlayScrobble, ScrobbleIndicator, ScrobbleIndicatorState, ScrobbleIneligibility,
-    SettingsSaveTiming, SnapshotUrgency,
+    EndedEarlyPlay, ErrorCategory, ErrorSeverity, ErrorText, LastFmPlaybackTracker,
+    PendingWaveformTrack, PlayScrobble, ScrobbleIndicator, ScrobbleIndicatorState,
+    ScrobbleIneligibility, SettingsSaveTiming, SnapshotUrgency,
 };
 
 #[cfg(feature = "profiling-logs")]
@@ -396,8 +396,18 @@ fn process_track_change(
 
 /// The warning the user is shown for a file that is cut off, about the file:
 /// playback goes on to the next track at the cut.
-pub(super) fn file_ends_early(path: &std::path::Path, message: String) -> BridgeError {
-    BridgeError::warning(ErrorCategory::Playback, message).about(path_key(path))
+pub(super) fn file_ends_early(
+    path: &std::path::Path,
+    frames: Option<&'static str>,
+    seconds: f32,
+) -> BridgeError {
+    let message = crate::analysis::ends_early_message(path, frames, seconds);
+    BridgeError::warning(ErrorCategory::Playback, message)
+        .about(path_key(path))
+        .translated(ErrorText::EndsEarly {
+            frames,
+            at: crate::analysis::format_track_time(seconds),
+        })
 }
 
 /// The error the user is shown for `error`, about its file, with why a
@@ -431,11 +441,8 @@ fn playback_error(error: &crate::playback::PlaybackError) -> BridgeError {
             .as_deref()
             .map(|path| path_key(path).into_owned())
             .unwrap_or_default(),
-        message: if error.outcome == PlaybackErrorOutcome::ScrubFailed {
-            "[scrub-failed]".into()
-        } else {
-            error.message()
-        },
+        message: error.message(),
+        text: Some(Box::new(ErrorText::Playback(error.outcome))),
         detail: error.reason().to_string(),
         failed_to_play,
     }
@@ -792,8 +799,12 @@ pub(super) fn drain_analysis_events(
                     BridgeError::error(ErrorCategory::Analysis, message),
                 );
             }
-            AnalysisEvent::FileEndsEarly { path, message } => {
-                send_error(event_tx, file_ends_early(&path, message));
+            AnalysisEvent::FileEndsEarly {
+                path,
+                frames,
+                seconds,
+            } => {
+                send_error(event_tx, file_ends_early(&path, frames, seconds));
             }
         }
     }
@@ -1714,6 +1725,12 @@ mod tests {
         ] {
             let error = error_for(file, outcome);
             assert!(error.failed_to_play, "{outcome:?}");
+            if let PlaybackErrorOutcome::StoppedAfterFailures(count) = outcome {
+                assert_eq!(
+                    serde_json::to_value(&error.text).unwrap(),
+                    serde_json::json!({"code": "stoppedAfterFailures", "count": count})
+                );
+            }
             assert_eq!(error.severity, severity, "{outcome:?}");
             assert_eq!(error.subject, "/music/a.flac");
         }
@@ -3529,7 +3546,7 @@ mod tests {
             vec![p("/music/Artist 3/Album/3.flac")],
         ));
         scanning.scan_in_progress = false;
-        scanning.last_error = Some("one file could not be read".to_string());
+        scanning.last_error = Some("one file could not be read".to_string().into());
         events.last_mut().expect("event").status = scanning;
 
         let applied = apply_library_events(events, &mut state);
@@ -3547,7 +3564,11 @@ mod tests {
         assert!(applied.status_changed);
         assert!(!state.library_status.scan_in_progress, "the latest status");
         assert_eq!(
-            state.library_status.last_error.as_deref(),
+            state
+                .library_status
+                .last_error
+                .as_ref()
+                .map(|error| error.diagnostic.as_str()),
             Some("one file could not be read")
         );
         assert_eq!(state.library.tracks.len(), 12);
@@ -3601,7 +3622,7 @@ mod tests {
         let mut state = BridgeState::default();
         let failed = LibraryEvent {
             status: crate::library::LibraryStatus {
-                last_error: Some("could not open the library database".to_string()),
+                last_error: Some("could not open the library database".to_string().into()),
                 ..crate::library::LibraryStatus::default()
             },
             ..LibraryEvent::default()
@@ -3615,7 +3636,11 @@ mod tests {
             "a library that was not read is not one without folders"
         );
         assert_eq!(
-            snapshot.library_status.last_error.as_deref(),
+            snapshot
+                .library_status
+                .last_error
+                .as_ref()
+                .map(|error| error.diagnostic.as_str()),
             Some("could not open the library database")
         );
         assert_eq!(

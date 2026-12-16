@@ -185,7 +185,8 @@ fn a_scan_of_changed_paths_in_an_emptied_root_keeps_its_tracks() {
     assert!(library
         .status
         .last_error
-        .as_deref()
+        .as_ref()
+        .map(|error| error.diagnostic.as_str())
         .is_some_and(|error| error.contains("in case the folder is offline")));
 }
 
@@ -275,6 +276,7 @@ fn a_root_keeps_its_scan_problem_until_a_scan_of_the_whole_root_finds_none() {
     assert_eq!(problems[0].path, root);
     assert!(problems[0]
         .problem
+        .diagnostic
         .contains("in case the folder is offline"));
 
     // Another command, and a scan of part of the root that finds nothing
@@ -316,7 +318,7 @@ fn a_root_keeps_its_scan_problem_until_a_scan_of_the_whole_root_finds_none() {
     scan_paths(&conn, &mut library, &tx, &root, &[root.join("a")]);
     assert_eq!(library.status.last_error, None);
     assert_eq!(
-        library.status.root_problems[0].problem,
+        library.status.root_problems[0].problem.diagnostic,
         crate::mogg::UNSUPPORTED
     );
 

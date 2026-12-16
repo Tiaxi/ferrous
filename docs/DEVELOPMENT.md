@@ -193,8 +193,10 @@ Use KI18n’s `ferrous` domain. Give each string a context and use plural forms 
 
 Keep logic independent of displayed text. Pass a code and arguments across the
 bridge and translate them in the UI. See [Last.fm status codes](../src/lastfm/status.rs)
-and [their display text](../ui/src/LastFmStatusText.cpp). Some [backend errors](https://github.com/Tiaxi/ferrous/issues/1127)
-still arrive in English. Keep the system’s diagnostic detail separate.
+and [their display text](../ui/src/LastFmStatusText.cpp). For playback and scan
+errors, see [BackendErrorText.cpp](../ui/src/BackendErrorText.cpp). The
+[tag editor](../ui/src/TagEditorController.cpp) also uses the file’s failure
+cause. Keep the system’s diagnostic detail separate for the log.
 
 Use `./scripts/extract-messages.sh` to regenerate `po/ferrous.pot` locally.
 It calls [KDE’s extraction script](../ui/Messages.sh).
