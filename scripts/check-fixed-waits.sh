@@ -17,6 +17,8 @@
 #   qsleep          QTest::qSleep, in ui/tests
 #   thread-sleep    msleep, usleep and sleep_for, in ui/tests
 #   frames-over     framesOver, which counts real frames, in ui/tests
+#   elapsed-predicate  simple clock-only predicates in Qt qWaitFor/QTRY_VERIFY
+#                      or Rust wait_until, listen_until and wait_for calls
 #   rust-sleep      thread::sleep and sleep(), in Rust test code: the files
 #                   named tests.rs, *_tests.rs or test_*.rs, and the inline
 #                   test-only modules of a file (`#[cfg(test)]` or
@@ -36,13 +38,47 @@ counts="$2"
 
 # Prints "<kind> <file>:<line>" for each site.
 sites() {
+    # Join a wait across lines up to its first semicolon. Match the whole
+    # predicate, not a time comparison inside a condition or a timer that
+    # the body restarts when something changes.
+    local predicates='
+        FNR == 1 { call_start = 0 }
+        function pure_delay(call, rust) {
+            if (rust) {
+                if (!sub(/^.*[(,](move)?\|[^|]*\|\{?/, "", call)) return 0
+                if (!sub(/\}?,?\);$/, "", call)) return 0
+                if (!sub(/^((std::time::)?Instant::now\(\)|[a-zA-Z0-9_]+\.elapsed\(\))>=?/, "", call)) return 0
+                return call ~ /^([a-zA-Z0-9_.:]+\+)?[a-zA-Z0-9_.:]+(\([a-zA-Z0-9_]+\))?$/
+            }
+            if (!sub(/^(qWaitFor\(\[[^]]*\](\(\))?\{return|QTRY_VERIFY2?(_WITH_TIMEOUT)?\()/, "", call)) return 0
+            return call ~ /^[a-zA-Z0-9_]+\.(hasExpired\([a-zA-Z0-9_]*\)|elapsed\(\)>=?[a-zA-Z0-9_]+)[;),]/
+        }
+        function check_predicate(line, rust,    part, start) {
+            if (!call_start && line !~ /wait_until|listen_until|wait_for|qWaitFor|QTRY_VERIFY/) return
+            gsub(/"([^"\\]|\\.)*"/, "", line)
+            gsub(/[ \t]/, "", line)
+            while (line != "") {
+                start = index(line, ";")
+                part = start ? substr(line, 1, start) : line
+                line = start ? substr(line, start + 1) : ""
+                if (match(part, /(wait_until|listen_until|wait_for|qWaitFor|QTRY_VERIFY2?(_WITH_TIMEOUT)?)\(/)) {
+                    call_start = FNR
+                    predicate = substr(part, RSTART)
+                } else if (call_start) predicate = predicate part
+                if (!start || !call_start) continue
+                if (pure_delay(predicate, rust)) print "elapsed-predicate", FILENAME ":" call_start
+                call_start = 0
+            }
+        }
+    '
     local cpp=()
     mapfile -t cpp < <(cd "${repository}" && find ui/tests -type f \( -name '*.cpp' -o -name '*.h' \) | LC_ALL=C sort)
     if [[ ${#cpp[@]} -gt 0 ]]; then
-        (cd "${repository}" && awk '
+        (cd "${repository}" && awk "${predicates}"'
             # Comments do not wait.
             { line = $0; sub(/\/\/.*/, "", line) }
             {
+                check_predicate(line, 0)
                 rest = line
                 while (match(rest, /qWait\([^;]*/)) {
                     call = substr(rest, RSTART, RLENGTH)
@@ -64,7 +100,7 @@ sites() {
     local rust=()
     mapfile -t rust < <(cd "${repository}" && find src -type f -name '*.rs' | LC_ALL=C sort)
     if [[ ${#rust[@]} -gt 0 ]]; then
-        (cd "${repository}" && awk '
+        (cd "${repository}" && awk "${predicates}"'
             FNR == 1 {
                 name = FILENAME
                 sub(/.*\//, "", name)
@@ -79,6 +115,7 @@ sites() {
                 if (line ~ /^[ \t]*#\[cfg\((test|all\(test,.*\))\)\][ \t]*$/) after_cfg_test = 1
                 else if (line !~ /^[ \t]*(#\[.*\])?[ \t]*$/) after_cfg_test = 0
                 in_module = depth != 0
+                if (test_file || in_module) check_predicate(line, 1)
                 if ((test_file || in_module) && line ~ /(thread::sleep|(^|[^A-Za-z0-9_:])sleep)\(/ && line !~ /fn sleep\(/)
                     print "rust-sleep", FILENAME ":" FNR
                 # The module ends at the brace that closes its own, counted
@@ -97,7 +134,7 @@ sites() {
 
 all_sites="$(sites)"
 status=0
-kinds=(qwait-literal qwait-computed qsleep thread-sleep frames-over rust-sleep)
+kinds=(qwait-literal qwait-computed qsleep thread-sleep frames-over rust-sleep elapsed-predicate)
 for kind in "${kinds[@]}"; do
     allowed="$(awk -v kind="${kind}" '$1 == kind { print $2 }' "${counts}")"
     if ! [[ "${allowed}" =~ ^[0-9]+$ ]]; then

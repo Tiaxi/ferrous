@@ -35,6 +35,15 @@ void waits() {
     QThread::msleep(5);
     std::this_thread::sleep_for(1ms);
     QCOMPARE(framesOver(window, 500), 0);
+    QTRY_VERIFY_WITH_TIMEOUT(timer.elapsed() >= 400, 5000);
+    QTest::qWaitFor([&] {
+        return deadline.hasExpired();
+    }, 5000);
+    QTest::qWaitFor([&] { return ready() || timer.elapsed() >= 400; }, 5000);
+    QTest::qWaitFor([&] {
+        if (changed()) timer.restart();
+        return timer.elapsed() >= 400;
+    }, 5000);
 }
 EOF
 cat >repo/ui/tests/TestMotion.h <<'EOF'
@@ -69,33 +78,46 @@ fn production_after_the_tests() {
 pub(crate) mod gst_tests {
     fn waits() {
         std::thread::sleep(Duration::from_millis(5));
+        engine.wait_until("time passed", |_| Instant::now() >= until);
+        engine.wait_until("ready or timeout", |e| e.ready || Instant::now() >= until);
+        engine.wait_until("ready or timeout", |e| {
+            started.elapsed() >= millis(400) || e.ready
+        });
     }
 }
 EOF
 cat >repo/src/a/b_tests.rs <<'EOF'
 fn waits() {
     thread::sleep(Duration::from_millis(5));
+    wait_until("delay", || {
+        started.elapsed() >= Duration::from_millis(400)
+    });
+    engine.wait_until("delay", |_| Instant::now() >= started + millis(400));
+    engine.listen_until("delay", |_: &Engine| Instant::now() >= self.until);
 }
 EOF
 cat >repo/src/a/not_a_test.rs <<'EOF'
 fn waits() {
     thread::sleep(Duration::from_millis(5));
+    wait_until("delay", || {
+        started.elapsed() >= Duration::from_millis(400)
+    });
 }
 EOF
 
 expected="$(printf '%s\n' 'qwait-literal: 2' 'qwait-computed: 2' 'qsleep: 1' 'thread-sleep: 2' \
-    'frames-over: 1' 'rust-sleep: 4')"
+    'frames-over: 1' 'rust-sleep: 4' 'elapsed-predicate: 6')"
 counts() {
     printf '%s\n' "qwait-literal $1" "qwait-computed $2" "qsleep $3" "thread-sleep $4" \
-        "frames-over $5" "rust-sleep $6" >counts.txt
+        "frames-over $5" "rust-sleep $6" "elapsed-predicate $7" >counts.txt
 }
 
-counts 2 2 1 2 1 4
+counts 2 2 1 2 1 4 6
 output="$(bash "${CHECK}" repo counts.txt)" || fail "the check failed at its counts: ${output}"
 [[ "${output}" == "${expected}" ]] || fail "unexpected counts: ${output}"
 
 # More than allowed fails and lists the kind's sites.
-counts 2 2 1 2 1 3
+counts 2 2 1 2 1 3 6
 if bash "${CHECK}" repo counts.txt >out.log 2>&1; then
     fail "the check passed with more Rust sleeps than allowed"
 fi
@@ -104,8 +126,16 @@ grep -qx '  src/a/b_tests.rs:2' out.log || fail "the sites are not listed: $(cat
 grep -qx '  src/a/mod.rs:26' out.log || fail "a cfg(all(test, ...)) module is not counted: $(cat out.log)"
 grep -qE 'src/a/mod.rs:(2|21)$' out.log && fail "a sleep outside the tests was counted: $(cat out.log)"
 
+counts 2 2 1 2 1 4 0
+if bash "${CHECK}" repo counts.txt >out.log 2>&1; then
+    fail "the check passed with pure delays in wait predicates"
+fi
+for site in src/a/mod.rs:27 src/a/b_tests.rs:{3,6,7} ui/tests/tst_one.cpp:12 ui/tests/tst_one.cpp:13; do
+    grep -Fxq "  ${site}" out.log || fail "missing delay at ${site}: $(cat out.log)"
+done
+
 # Fewer passes, and asks for the lower number.
-counts 3 2 1 2 1 4
+counts 3 2 1 2 1 4 6
 output="$(bash "${CHECK}" repo counts.txt)" || fail "the check failed below its counts: ${output}"
 grep -q '^qwait-literal: 2, below the 3 in counts.txt; lower it to 2.$' <<<"${output}" \
     || fail "no request to lower the count: ${output}"

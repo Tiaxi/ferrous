@@ -6,3 +6,4 @@ qsleep 5
 thread-sleep 4
 frames-over 1
 rust-sleep 48
+elapsed-predicate 0
