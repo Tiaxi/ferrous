@@ -8,6 +8,7 @@
 #include <cstring>
 #include <limits>
 
+#include <QJsonDocument>
 #include <QtEndian>
 
 namespace BinaryBridgeCodec {
@@ -121,6 +122,24 @@ public:
         }
         *out = QString::fromUtf8(m_bytes.constData() + m_offset, static_cast<qsizetype>(len));
         m_offset += static_cast<qsizetype>(len);
+        return true;
+    }
+
+    QJsonDocument readJson() {
+        quint32 len = 0;
+        QByteArray bytes;
+        if (!readU32(&len) || !readBytes(len, &bytes)) return {};
+        return QJsonDocument::fromJson(bytes);
+    }
+
+    // push_library_error in ffi.rs follows each nonempty diagnostic with
+    // the messages it represents, one per affected folder.
+    bool readLibraryError(QString *diagnostic, QJsonArray *messages) {
+        if (!readUtf8(diagnostic)) return false;
+        if (diagnostic->isEmpty()) return true;
+        const auto json = readJson();
+        if (!json.isArray()) return false;
+        *messages = json.array();
         return true;
     }
 
@@ -485,7 +504,7 @@ bool decodeLibraryMetaSection(const QByteArray &payload, DecodedLibraryMeta *out
         || !reader.readU32(&albumCount)
         || !reader.readU8(&scanInProgress)
         || !reader.readI32(&sortMode)
-        || !reader.readUtf8(&lastError)
+        || !reader.readLibraryError(&lastError, &out->lastErrorMessages)
         || !reader.readU32(&rootsCompleted)
         || !reader.readU32(&rootsTotal)
         || !reader.readU32(&filesDiscovered)
@@ -511,7 +530,7 @@ bool decodeLibraryMetaSection(const QByteArray &payload, DecodedLibraryMeta *out
         quint32 rootTrackCount = 0;
         if (!reader.readUtf8(&root.path) || !reader.readUtf8(&root.name)
             || !reader.readUtf8(&root.unwatchedReason) || !reader.readU8(&unwatchedExpected)
-            || unwatchedExpected > 1 || !reader.readUtf8(&root.scanProblem)
+            || unwatchedExpected > 1 || !reader.readLibraryError(&root.scanProblem, &root.scanMessages)
             || !reader.readU32(&rootTrackCount)) {
             return false;
         }
@@ -1538,7 +1557,12 @@ bool decodeSnapshotPacket(const QByteArray &packet, DecodedSnapshot *out, QStrin
                 && sectionReader.readU8(&severity) && severity <= ErrorSeverityError
                 && sectionReader.readUtf8(&subject) && sectionReader.readUtf8(&message)
                 && sectionReader.readUtf8(&detail) && sectionReader.readU8(&failedToPlay)
-                && failedToPlay <= 1 && sectionReader.atEnd();
+                && failedToPlay <= 1;
+            if (ok && !sectionReader.atEnd()) {
+                const auto json = sectionReader.readJson();
+                ok = json.isObject() && sectionReader.atEnd();
+                out->errorText = json.object();
+            }
             if (ok) {
                 out->errorCategory = category;
                 out->errorSeverity = severity;

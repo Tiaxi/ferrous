@@ -10,6 +10,7 @@
 
 use std::fmt;
 use std::io;
+use std::num::NonZeroI32;
 
 use lofty::error::{ErrorKind, LoftyError};
 use serde::Serialize;
@@ -42,8 +43,10 @@ pub(crate) enum FailureCause {
     FileNotReplaceable,
     FileNotReadable,
     FileChanged,
+    CannotPreserveTags,
     ReadOnlyFileSystem,
     NoSpace,
+    RenameTargetExists,
     RenameNotPermitted,
     RenameReadOnlyFileSystem,
     RenameNoSpace,
@@ -62,6 +65,8 @@ pub(crate) enum FailureCause {
 pub(crate) struct EditFailure {
     message: String,
     cause: Option<FailureCause>,
+    // The operating system's own reason, without the English diagnostic.
+    errno: Option<NonZeroI32>,
 }
 
 impl EditFailure {
@@ -70,6 +75,7 @@ impl EditFailure {
         Self {
             message,
             cause: Self::io_cause(step, error.kind()),
+            errno: error.raw_os_error().and_then(NonZeroI32::new),
         }
     }
 
@@ -94,7 +100,23 @@ impl EditFailure {
     pub(crate) fn map_message(self, change: impl FnOnce(String) -> String) -> Self {
         Self {
             message: change(self.message),
-            cause: self.cause,
+            ..self
+        }
+    }
+
+    pub(crate) fn target_exists(message: String) -> Self {
+        Self {
+            message,
+            cause: Some(FailureCause::RenameTargetExists),
+            errno: None,
+        }
+    }
+
+    pub(crate) fn cannot_preserve_tags(message: String) -> Self {
+        Self {
+            message,
+            cause: Some(FailureCause::CannotPreserveTags),
+            errno: None,
         }
     }
 
@@ -102,7 +124,13 @@ impl EditFailure {
         Self {
             message: "The file changed since its tags were loaded. Reload the tags before editing it again.".into(),
             cause: Some(FailureCause::FileChanged),
+            errno: None,
         }
+    }
+
+    pub(crate) fn system_reason(&self) -> Option<String> {
+        self.errno
+            .map(|errno| io::Error::from_raw_os_error(errno.get()).to_string())
     }
 
     pub(crate) fn cause(&self) -> Option<FailureCause> {
@@ -134,6 +162,7 @@ impl From<String> for EditFailure {
         Self {
             message,
             cause: None,
+            errno: None,
         }
     }
 }
@@ -224,6 +253,7 @@ mod tests {
         let reworded = EditFailure::io(EditStep::Write, &full, "full".to_string())
             .map_message(|message| format!("{message}; the files keep their original names"));
         assert_eq!(reworded.cause(), Some(FailureCause::NoSpace));
+        assert_eq!(reworded.system_reason(), Some(full.to_string()));
         assert_eq!(
             reworded.to_string(),
             "full; the files keep their original names"
@@ -259,6 +289,8 @@ mod tests {
             (Cause::FileNotReadable, "fileNotReadable"),
             (Cause::ReadOnlyFileSystem, "readOnlyFileSystem"),
             (Cause::NoSpace, "noSpace"),
+            (Cause::CannotPreserveTags, "cannotPreserveTags"),
+            (Cause::RenameTargetExists, "renameTargetExists"),
             (Cause::RenameNotPermitted, "renameNotPermitted"),
             (Cause::RenameReadOnlyFileSystem, "renameReadOnlyFileSystem"),
             (Cause::RenameNoSpace, "renameNoSpace"),

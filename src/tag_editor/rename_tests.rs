@@ -322,6 +322,13 @@ fn a_failed_database_update_puts_swapped_files_back() {
         assert!(!result.ok, "{result:?}");
         let error = result.error.as_deref().unwrap_or_default();
         assert!(error.contains("injected failure"), "{error}");
+        let sent = serde_json::to_value(result).unwrap();
+        assert!(
+            sent["system"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("injected failure")),
+            "{sent}"
+        );
         let restored = super::tests::load_one(Path::new(&result.path));
         assert_eq!(
             result.source_revision.as_ref(),
@@ -654,6 +661,16 @@ fn each_file_of_a_stopped_rename_says_what_became_of_it() {
         .collect();
 
     let results = failed_rename_results(pairs, &failed);
+    let sent = serde_json::to_value(&results).expect("rename payload");
+    assert_eq!(sent[2]["system"], denied.to_string());
+    for i in [0, 1, 3] {
+        assert!(
+            sent[i]["system"].is_null(),
+            "no error attributed to a different file"
+        );
+    }
+    assert_eq!(sent[2]["code"], "renameStranded");
+    assert_eq!(sent[2]["location"], "/fixture/.ferrous-rename-1.tmp");
 
     let expected = [
         (

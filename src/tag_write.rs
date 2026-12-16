@@ -83,7 +83,7 @@ pub(crate) fn save_tag(
             .map_err(refuse)?
             .save_refusal()
         {
-            return Err(refuse(refusal).into());
+            return Err(EditFailure::cannot_preserve_tags(refuse(refusal)));
         }
     }
     let edited = match native {
@@ -92,8 +92,12 @@ pub(crate) fn save_tag(
         }
         Some(NativeTag::Ape(original)) => Some(NativeTag::Ape(edit_ape_tag(original, &tag))),
         Some(NativeTag::Ilst(original)) => Some(NativeTag::Ilst(
-            edit_ilst(original, &tag)
-                .map_err(|err| format!("failed to save tags for {}: {err}", path.display()))?,
+            edit_ilst(original, &tag).map_err(|err| {
+                EditFailure::cannot_preserve_tags(format!(
+                    "failed to save tags for {}: {err}",
+                    path.display()
+                ))
+            })?,
         )),
         None => None,
     };

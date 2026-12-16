@@ -4,6 +4,7 @@
 
 #include "BridgeClient.h"
 #include "FerrousBridgeFfi.h"
+#include "TrackPath.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -25,16 +26,8 @@ QString readString(const QJsonObject &object, const char *key) {
     return object.value(QLatin1String(key)).toString();
 }
 
-QString editError(const QJsonObject &item) {
-    if (readString(item, "cause") == QLatin1String("fileChanged")) {
-        return i18nc("@info why a file could not be saved or renamed",
-                     "The file changed since its tags were loaded. Reload the tags before editing it again.");
-    }
-    return readString(item, "error");
-}
-
 QString displayNameForPath(const QString &path) {
-    return QFileInfo(path).fileName();
+    return QFileInfo(TrackPath::displayPath(path)).fileName();
 }
 
 // "<done>; <failed>.", as in "Saved 2 files; 1 failed."
@@ -80,8 +73,14 @@ QString failureCauseText(const QString &code, bool hasFolder) {
     if (code == QLatin1String("readOnlyFileSystem")) {
         return i18nc("@info why a file could not be saved", "The file system is read-only.");
     }
+    if (code == QLatin1String("cannotPreserveTags")) {
+        return i18nc("@info why a file could not be saved", "Saving would change or delete other data in this file.");
+    }
     if (code == QLatin1String("noSpace")) {
         return i18nc("@info why a file could not be saved", "There isn’t enough free space on the disk.");
+    }
+    if (code == QLatin1String("renameTargetExists")) {
+        return i18nc("@info why a rename stopped", "A file with the new name already exists.");
     }
     if (code == QLatin1String("renameNotPermitted")) {
         return i18nc("@info why the file a batch rename stopped at could not be renamed",
@@ -108,6 +107,108 @@ QString failureCauseText(const QString &code, bool hasFolder) {
                      "Renaming stopped at another file, and this file couldn’t be renamed back.");
     }
     return {};
+}
+
+// TagMessage in src/tag_editor/mod.rs supplies values separately from the
+// diagnostic. Never use a diagnostic, a field label or a path as a code.
+QString editMessage(const QJsonObject &item) {
+    const QString code = readString(item, "code");
+    if (code == QLatin1String("renameStranded")) {
+        return i18nc("@info %1 is the file’s current path",
+                     "Couldn’t restore the original name. The file is now at “%1”.", readString(item, "location"));
+    }
+    if (readString(item, "cause") == QLatin1String("fileChanged")) {
+        return i18nc("@info why a file could not be saved or renamed",
+                     "The file changed since its tags were loaded. Reload the tags before editing it again.");
+    }
+    if (code == QLatin1String("readTags")) {
+        return i18nc("@info", "Couldn’t read the tags.");
+    }
+    if (code == QLatin1String("changedWhileReading")) {
+        return i18nc("@info", "The file changed while its tags were being read. Reload the tags.");
+    }
+    if (code == QLatin1String("readOnlyFormat")) {
+        return i18nc("@info %1 is a file format", "Tags in %1 files are read-only in Ferrous.", readString(item, "format"));
+    }
+    if (code == QLatin1String("saveTags")) {
+        const QString system = readString(item, "system");
+        if (system.isEmpty()) {
+            const QString cause = failureCauseText(readString(item, "cause"), false);
+            return cause.isEmpty() ? i18nc("@info", "Couldn’t save the tags.") : cause;
+        }
+        const QString path = TrackPath::displayPath(readString(item, "path"));
+        if (readString(item, "cause") == QLatin1String("folderNotWritable")) {
+            return i18nc("@info folder path, system error", "Couldn’t create a temporary file in %1: %2",
+                         QFileInfo(path).absolutePath(), system);
+        }
+        return i18nc("@info file path, system error", "Couldn’t save the tags in %1: %2", path, system);
+    }
+    if (code == QLatin1String("invalidYear")) {
+        const QString value = readString(item, "value");
+        return item.value("id3v23").toBool()
+            ? i18nc("@info date entered for an ID3v2.3 tag",
+                    "“%1” isn’t a valid date for ID3v2.3. Use a year from 1000 onwards and the format YYYY, YYYY-MM-DD or YYYY-MM-DDTHH:MM.", value)
+            : i18nc("@info date entered for a tag",
+                    "“%1” isn’t a valid date. Enter a four-digit year or an ISO 8601 date and time.", value);
+    }
+    if (code == QLatin1String("separateTotal")) {
+        return readString(item, "field") == QLatin1String("trackNo")
+            ? i18nc("@info", "Enter the track number under Track and the total under Tracks.")
+            : i18nc("@info", "Enter the disc number under Disc and the total under Discs.");
+    }
+    if (code == QLatin1String("invalidNumber")) {
+        const QString field = readString(item, "field");
+        const QString label = field == QLatin1String("trackNo") ? i18nc("@label tag field", "Track")
+            : field == QLatin1String("discNo") ? i18nc("@label tag field", "Disc")
+            : field == QLatin1String("totalTracks") ? i18nc("@label tag field", "Tracks")
+                                                    : i18nc("@label tag field", "Discs");
+        const QString value = readString(item, "value");
+        const QString max = QString::number(item.value("max").toInteger());
+        return item.value("labels").toBool()
+            ? i18nc("@info value, tag field, largest number",
+                    "“%1” isn’t valid for %2. Enter a whole number from 1 to %3 or a label such as A1.", value, label, max)
+            : i18nc("@info value, tag field, largest number",
+                    "“%1” isn’t valid for %2. Enter a whole number from 1 to %3 or leave it empty.", value, label, max);
+    }
+    if (code == QLatin1String("missingFolder")) {
+        return i18nc("@info", "The file has no parent folder.");
+    }
+    if (code == QLatin1String("missingExtension")) {
+        return i18nc("@info", "The file has no usable extension.");
+    }
+    if (code == QLatin1String("missingTrack")) {
+        return i18nc("@info", "Enter a track number to rename the file.");
+    }
+    if (code == QLatin1String("missingTitle")) {
+        return i18nc("@info", "Enter a title to rename the file.");
+    }
+    if (code == QLatin1String("targetExists")) {
+        return i18nc("@info %1 is a path", "“%1” already exists.", TrackPath::displayPath(readString(item, "newPath")));
+    }
+    if (code == QLatin1String("targetConflict")) {
+        return i18nc("@info %1 is a path", "“%1” would have the same name.", TrackPath::displayPath(readString(item, "other")));
+    }
+    if (code == QLatin1String("renameFile")) {
+        return i18nc("@info", "Couldn’t rename the file.");
+    }
+    if (code == QLatin1String("renameRestored")) {
+        return i18nc("@info", "Renaming failed. The file has its original name.");
+    }
+    if (code == QLatin1String("renamePlanChanged")) {
+        return i18nc("@info", "The files changed after the rename preview, so nothing was renamed. Use Rename Files again to see the new names.");
+    }
+    if (code == QLatin1String("requestFailed")) {
+        return i18nc("@info", "The tag editor couldn’t complete the request.");
+    }
+    return readString(item, "error");
+}
+
+QString editError(const QJsonObject &item) {
+    const QString message = editMessage(item);
+    const QString system = readString(item, "system");
+    // Save errors already include the folder or file and the system reason.
+    if (system.isEmpty() || readString(item, "code") == QLatin1String("saveTags")) return message;
+    return i18nc("@info tag error and system reason", "%1 (%2)", message, system);
 }
 
 // The failures in the order of their lines.
@@ -661,7 +762,7 @@ TagEditorController::LoadResult TagEditorController::parseLoadResponse(const QBy
     const QJsonDocument document = QJsonDocument::fromJson(response);
     if (document.isObject()) {
         const QJsonObject root = document.object();
-        errorText = root.value(QStringLiteral("error")).toString();
+        errorText = editError(root);
         const QJsonArray resolved = root.value(QStringLiteral("resolvedPaths")).toArray();
         if (!resolved.isEmpty()) {
             resolvedPaths.clear();
@@ -679,7 +780,7 @@ TagEditorController::LoadResult TagEditorController::parseLoadResponse(const QBy
         const QJsonArray failures = root.value(QStringLiteral("failures")).toArray();
         for (const QJsonValue &value : failures) {
             const QJsonObject failure = value.toObject();
-            failed.push_back({displayNameForPath(readString(failure, "path")), readString(failure, "error"), {}, {}});
+            failed.push_back({displayNameForPath(readString(failure, "path")), editError(failure), {}, {}});
         }
     } else {
         errorText = i18nc("@info:status", "failed to parse tag load response");
@@ -778,7 +879,7 @@ void TagEditorController::applySaveResult(const QByteArray &response) {
     const QJsonDocument document = QJsonDocument::fromJson(response);
     if (document.isObject()) {
         const QJsonObject root = document.object();
-        status = root.value(QStringLiteral("error")).toString();
+        status = editError(root);
         const QJsonArray successArray = root.value(QStringLiteral("successfulPaths")).toArray();
         for (const QJsonValue &value : successArray) {
             savedRevisions.insert(value.toString(), {});
@@ -802,9 +903,13 @@ void TagEditorController::applySaveResult(const QByteArray &response) {
                 const QString targetPath = item.value(QStringLiteral("newPath")).toString();
                 const QString oldName = displayNameForPath(path);
                 const QString targetName = targetPath.isEmpty() ? QString() : displayNameForPath(targetPath);
+                // A cause used as the message needs no second line.
+                const bool causeIsMessage = readString(item, "code") == QLatin1String("saveTags")
+                    && readString(item, "system").isEmpty();
                 failures.push_back({targetName.isEmpty() ? oldName
                                                          : QStringLiteral("%1 -> %2").arg(oldName, targetName),
-                                    error, readString(item, "cause"), QFileInfo(path).absolutePath()});
+                                    error, causeIsMessage ? QString() : readString(item, "cause"),
+                                    QFileInfo(TrackPath::displayPath(path)).absolutePath()});
             }
         }
     } else {
@@ -939,7 +1044,7 @@ void TagEditorController::applyRenamePreview(const QByteArray &response,
         return;
     }
     const QJsonObject object = document.object();
-    const QString error = object.value(QStringLiteral("error")).toString();
+    const QString error = editError(object);
     QVariantList rows;
     QJsonObject planned;
     const QJsonArray results = object.value(QStringLiteral("results")).toArray();
@@ -1006,7 +1111,7 @@ void TagEditorController::applyRenameResult(const QByteArray &response) {
     QVector<TagEditorFailure> failures;
     if (document.isObject()) {
         const QJsonObject object = document.object();
-        status = object.value(QStringLiteral("error")).toString();
+        status = editError(object);
         const QJsonArray results = object.value(QStringLiteral("results")).toArray();
         for (const QJsonValue &value : results) {
             if (!value.isObject()) {

@@ -3,6 +3,8 @@
 #pragma once
 
 #include <QByteArray>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QMap>
 #include <QPair>
 #include <QString>
@@ -530,6 +532,7 @@ struct DecodedLibraryRoot {
     bool unwatchedExpected{false};
     // What the latest scan of the root could not do; empty if nothing.
     QString scanProblem;
+    QJsonArray scanMessages;
     // The tracks that removing the root takes out of the library.
     int trackCount{0};
 };
@@ -543,6 +546,7 @@ struct DecodedLibraryMeta {
     bool scanInProgress{false};
     int sortMode{0};
     QString lastError;
+    QJsonArray lastErrorMessages;
     int rootsCompleted{0};
     int rootsTotal{0};
     int filesDiscovered{0};
@@ -902,6 +906,7 @@ struct DecodedSnapshot {
     quint16 sectionMask{0};
     bool hasStopped{false};
     QString errorMessage;
+    QJsonObject errorText;
     quint8 errorCategory{ErrorCategorySystem};
     quint8 errorSeverity{ErrorSeverityError};
     QString errorSubject;

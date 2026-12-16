@@ -1424,8 +1424,7 @@ void BridgeClientTest::tagEditorShowsRefusedEditsAndKeepsTheFile() {
     QTRY_COMPARE(saved.size(), 1);
     QVERIFY(!saved.first().first().toBool());
     const QString error = QStringLiteral(
-        "invalid Track '0' for Vorbis comments: a number must be from 1 to 4294967295; any other label, such as A1 "
-        "or Side A, is stored as typed");
+        "“0” isn’t valid for Track. Enter a whole number from 1 to 4294967295 or a label such as A1.");
     QCOMPARE(editor.m_tableModel.rowAt(0)->errorText, error);
     QVERIFY(editor.dirty());
     QCOMPARE(editor.statusText(), QStringLiteral("Saved 0 files; 1 failed."));
@@ -1448,7 +1447,7 @@ void BridgeClientTest::tagEditorShowsRefusedEditsAndKeepsTheFile() {
     QTRY_COMPARE(saved.size(), 2);
     QVERIFY(!saved.last().first().toBool());
     QCOMPARE(editor.m_tableModel.rowAt(0)->errorText,
-             QStringLiteral("invalid year '1997-02-29' for Vorbis comments: February 1997 has no day 29"));
+             QStringLiteral("“1997-02-29” isn’t a valid date. Enter a four-digit year or an ISO 8601 date and time."));
 
     editor.setCell(0, QStringLiteral("year"), QStringLiteral("1997-05"));
     QVERIFY(editor.save());
@@ -1666,6 +1665,8 @@ void BridgeClientTest::tagEditorPutsACauseCodeInWords_data() {
     row("fileNotReadable", QStringLiteral("You don’t have permission to read this file."));
     row("readOnlyFileSystem", QStringLiteral("The file system is read-only."));
     row("noSpace", QStringLiteral("There isn’t enough free space on the disk."));
+    row("cannotPreserveTags", QStringLiteral("Saving would change or delete other data in this file."));
+    row("renameTargetExists", QStringLiteral("A file with the new name already exists."));
     row("renameNotPermitted", QStringLiteral("Renaming stopped: you don’t have permission."));
     row("renameReadOnlyFileSystem", QStringLiteral("Renaming stopped: a file system is read-only."));
     row("renameNoSpace", QStringLiteral("Renaming stopped: there isn’t enough free space."));
@@ -5512,7 +5513,8 @@ void BridgeClientTest::tagEditorPreviewsRenamesWithoutRenaming() {
              qPrintable(first.value(QStringLiteral("newName")).toString()));
     QCOMPARE(second.value(QStringLiteral("newName")), first.value(QStringLiteral("newName")));
     QVERIFY(!second.value(QStringLiteral("ok")).toBool());
-    QVERIFY(second.value(QStringLiteral("error")).toString().contains(QStringLiteral("conflicts")));
+    QCOMPARE(second.value(QStringLiteral("error")).toString(),
+             QStringLiteral("“%1” would have the same name.").arg(paths.first()));
     // Nothing on disk or in the editor changed.
     for (const QString &path : paths) {
         QVERIFY(QFile::exists(path));
@@ -8239,6 +8241,8 @@ void BridgeClientTest::reportedErrorsAreLoggedWithTheirCategoryAndSeverity() {
     snapshot.errorSeverity = BinaryBridgeCodec::ErrorSeverityError;
     snapshot.errorSubject = QStringLiteral("/fixture/bad.flac");
     snapshot.errorMessage = QStringLiteral("Couldn't play \u201cbad.flac\u201d; skipped it.");
+    snapshot.errorText = {{"code", "skipped"}};
+    snapshot.errorDetail = QStringLiteral("Resource not found");
     QVERIFY(!client.processBinarySnapshot(snapshot));
     // Errors from the UI, as QML reports them, the second of a category
     // the bridge does not know.
@@ -8250,8 +8254,9 @@ void BridgeClientTest::reportedErrorsAreLoggedWithTheirCategoryAndSeverity() {
     client.reportUiError(BinaryBridgeCodec::ErrorCategoryTags,
                          BinaryBridgeCodec::ErrorSeverityError, QString(), QStringLiteral("  "));
 
-    // Recent Issues has each, as before.
+    // Recent Issues uses the translation, and the log retains the diagnostic.
     QCOMPARE(errors.count(), 3);
+    QCOMPARE(errors[0][0].toString(), QStringLiteral("Couldn’t play “bad.flac”. Skipped this track."));
     QCOMPARE(errors[0][1].toInt(), int(BinaryBridgeCodec::ErrorCategoryPlayback));
     QCOMPARE(errors[1][0].toString(), QStringLiteral("Saved 1 file; 1 failed.\nfirst.flac: denied"));
     QCOMPARE(errors[1][1].toInt(), int(BinaryBridgeCodec::ErrorCategoryTags));
@@ -8268,7 +8273,7 @@ void BridgeClientTest::reportedErrorsAreLoggedWithTheirCategoryAndSeverity() {
         QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
     QCOMPARE(lines.size(), 3);
     QVERIFY2(lines[0].endsWith(QStringLiteral(
-                 "[playback] error: Couldn't play \u201cbad.flac\u201d; skipped it. "
+                 "[playback] error: Couldn't play \u201cbad.flac\u201d; skipped it: Resource not found "
                  "(/fixture/bad.flac)")),
              qPrintable(lines[0]));
     QVERIFY2(lines[1].endsWith(
@@ -13520,6 +13525,7 @@ void BridgeClientTest::libraryWatchingDecodesFromBinaryPayload() {
     text(QString());
     append(quint8(0));
     text(QStringLiteral("could not read 1 folder"));
+    text(QStringLiteral(R"([{"code":"unreadable","root":"/music","count":1,"first":"/music/a","reason":"denied"}])"));
     append(quint32(1234));
     text(QStringLiteral("/nas"));
     text(QString());
@@ -13540,6 +13546,8 @@ void BridgeClientTest::libraryWatchingDecodesFromBinaryPayload() {
     QCOMPARE(decoded.library.rootEntries[1].unwatchedReason, QStringLiteral("it is on nfs4"));
     QVERIFY(decoded.library.rootEntries[1].unwatchedExpected);
     QCOMPARE(decoded.library.rootEntries[0].scanProblem, QStringLiteral("could not read 1 folder"));
+    QCOMPARE(decoded.library.rootEntries[0].scanMessages.first().toObject().value("first").toString(),
+             QStringLiteral("/music/a"));
     QVERIFY(decoded.library.rootEntries[1].scanProblem.isEmpty());
     QCOMPARE(decoded.library.rootEntries[0].trackCount, 1234);
     QCOMPARE(decoded.library.rootEntries[1].trackCount, 0);
@@ -13672,7 +13680,8 @@ void BridgeClientTest::unwatchedLibraryRootsAreShownAndReportedOnce() {
 
     // A skip belongs to its folder. Refreshing the folder shows it in
     // Preferences without raising an error on every scan.
-    snapshot.library.rootEntries[0].scanProblem = QStringLiteral("[unsupported-mogg]");
+    snapshot.library.rootEntries[0].scanProblem = QStringLiteral("unsupported recording");
+    snapshot.library.rootEntries[0].scanMessages = {QJsonObject{{"code", "unsupportedMogg"}}};
     QVERIFY(client.processBinarySnapshot(snapshot));
     const auto warning = client.libraryRootEntries()[0].toMap().value(QStringLiteral("scanProblem")).toString();
     QVERIFY(warning.contains(QStringLiteral("unencrypted Ogg Vorbis")));

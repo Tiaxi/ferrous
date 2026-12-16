@@ -56,6 +56,26 @@ pub enum ErrorSeverity {
     Error = 1,
 }
 
+/// Arguments for the catalog, alongside the diagnostic. The track is always
+/// the error's subject. See BackendErrorText.cpp for the catalog entries.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "code", rename_all = "camelCase")]
+pub(crate) enum ErrorText {
+    EndsEarly {
+        frames: Option<&'static str>,
+        at: String,
+    },
+    RefreshTags,
+    PlaybackShutdown,
+    PlaybackStopped,
+    LibraryStopped,
+    TagRefreshStopped {
+        restarted: bool,
+    },
+    #[serde(untagged)]
+    Playback(crate::playback::PlaybackErrorOutcome),
+}
+
 /// An error for the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BridgeError {
@@ -66,6 +86,7 @@ pub struct BridgeError {
     /// What went wrong, in a sentence that names no system error; Recent
     /// Issues shows its first sentence as the entry's title.
     pub message: String,
+    pub(crate) text: Option<Box<ErrorText>>,
     /// The system's text for it, such as "failed to replace
     /// /path/settings.txt: Permission denied (os error 13)", which Recent
     /// Issues shows under the title in secondary ink; empty for none. The
@@ -87,6 +108,7 @@ impl BridgeError {
             severity: ErrorSeverity::Error,
             subject: String::new(),
             message: message.into(),
+            text: None,
             detail: String::new(),
             failed_to_play: false,
         }
@@ -98,6 +120,12 @@ impl BridgeError {
             severity: ErrorSeverity::Warning,
             ..Self::error(category, message)
         }
+    }
+
+    #[must_use]
+    pub(crate) fn translated(mut self, text: ErrorText) -> Self {
+        self.text = Some(Box::new(text));
+        self
     }
 
     /// The error, about `subject`.

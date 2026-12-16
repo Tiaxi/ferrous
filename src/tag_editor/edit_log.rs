@@ -151,6 +151,7 @@ mod tests {
             ok,
             error: (!ok).then(|| "the file is read-only".to_string()),
             cause: None,
+            text: None,
         }
     }
 
@@ -187,6 +188,7 @@ mod tests {
                 ok: true,
                 error: None,
                 cause: None,
+                text: None,
             })
             .collect();
         // Left as it was: nothing to log.
@@ -197,6 +199,7 @@ mod tests {
             ok: true,
             error: None,
             cause: None,
+            text: None,
         });
         log_renames(&results);
         let lines = test_log::all();

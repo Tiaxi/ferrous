@@ -8,7 +8,7 @@
 
 use lofty::tag::TagType;
 
-use super::TagField;
+use super::{TagField, TagMessage};
 
 /// The tag an edit is written to, as far as its checks differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +84,26 @@ impl TagTarget {
             },
             TagType::Ape => Self::text("APEv2", u32::MAX),
             _ => Self::text("this tag", u32::MAX),
+        }
+    }
+
+    pub(super) fn year_error(self, value: &str) -> TagMessage {
+        TagMessage::InvalidYear {
+            value: value.trim().to_owned(),
+            id3v23: self.date == DateStorage::Id3v23Frames,
+        }
+    }
+
+    pub(super) fn number_error(self, field: TagField, value: &str) -> TagMessage {
+        let has_total = total_label(field).is_some();
+        if has_total && value.contains('/') {
+            return TagMessage::SeparateTotal { field };
+        }
+        TagMessage::InvalidNumber {
+            field,
+            value: value.trim().to_owned(),
+            max: self.max_number,
+            labels: has_total && self.keeps_labels,
         }
     }
 

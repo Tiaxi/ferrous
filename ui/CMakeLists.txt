@@ -125,6 +125,7 @@ qt_add_library(ferrous_ui_core STATIC
     src/ApplicationFontWatch.cpp
     src/ArtworkDetailsController.cpp
     src/TrackPath.cpp
+    src/BackendErrorText.cpp
     src/BinaryBridgeCodec.cpp
     src/BridgeClient.cpp
     src/ConsoleTee.cpp

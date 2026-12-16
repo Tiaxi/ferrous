@@ -591,7 +591,8 @@ impl PlaybackEvent {
 }
 
 /// What playback did after an error.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "code", content = "count", rename_all = "camelCase")]
 pub enum PlaybackErrorOutcome {
     /// Playback goes on without the failed track.
     Skipped,
@@ -638,9 +639,7 @@ impl PlaybackError {
                 "{}; playback stopped after {count} tracks in a row failed.",
                 failure()
             ),
-            PlaybackErrorOutcome::EngineUnavailable => {
-                format!("Playback is unavailable: {detail}.")
-            }
+            PlaybackErrorOutcome::EngineUnavailable => "Playback is unavailable.".to_string(),
             PlaybackErrorOutcome::ScrubFailed => "Couldn’t scrub this track.".into(),
             PlaybackErrorOutcome::NotResumed => match self.path.as_deref() {
                 // The whole path, which names the drive that may be gone.
@@ -672,12 +671,11 @@ impl PlaybackError {
             PlaybackErrorOutcome::Skipped
             | PlaybackErrorOutcome::Stopped
             | PlaybackErrorOutcome::ScrubFailed
+            | PlaybackErrorOutcome::EngineUnavailable
             | PlaybackErrorOutcome::StoppedAfterFailures(_) => {
                 self.detail.trim().trim_end_matches('.')
             }
-            PlaybackErrorOutcome::EngineUnavailable
-            | PlaybackErrorOutcome::NotReleased
-            | PlaybackErrorOutcome::NotResumed => "",
+            PlaybackErrorOutcome::NotReleased | PlaybackErrorOutcome::NotResumed => "",
         }
     }
 }
@@ -988,24 +986,13 @@ mod shared_tests {
             "Playback failed; playback stopped after 5 tracks in a row failed."
         );
         assert_eq!(in_a_row.reason(), "decoder failed");
-        // The other outcomes give why in their messages.
-        assert_eq!(
-            failed(
-                None,
-                "no audio output",
-                PlaybackErrorOutcome::EngineUnavailable
-            )
-            .reason(),
-            ""
+        let unavailable = failed(
+            None,
+            "no audio output",
+            PlaybackErrorOutcome::EngineUnavailable,
         );
-        assert_eq!(
-            error(
-                None,
-                "no audio output",
-                PlaybackErrorOutcome::EngineUnavailable
-            ),
-            "Playback is unavailable: no audio output."
-        );
+        assert_eq!(unavailable.reason(), "no audio output");
+        assert_eq!(unavailable.message(), "Playback is unavailable.");
         assert_eq!(
             error(
                 Some("/mnt/share/b.flac"),

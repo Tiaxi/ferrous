@@ -202,7 +202,12 @@ fn a_failed_batch_keeps_the_batches_before_it_and_is_reported() {
     );
 
     let published = last_published(&rx);
-    let error = published.status.last_error.as_deref().unwrap_or_default();
+    let error = published
+        .status
+        .last_error
+        .as_ref()
+        .map(|error| error.diagnostic.as_str())
+        .unwrap_or_default();
     assert!(
         error.contains(&format!("failed to scan '{}'", root.display()))
             && error.contains("injected write failure"),

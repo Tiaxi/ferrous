@@ -266,6 +266,93 @@ pub(crate) fn shared_tracks(tracks: Vec<LibraryTrack>) -> Vec<Arc<LibraryTrack>>
     tracks.into_iter().map(Arc::new).collect()
 }
 
+/// The diagnostic and the messages a scan publishes together. A command
+/// can fail for several roots. Each root also keeps its own message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryError {
+    pub diagnostic: String,
+    pub(crate) messages: Vec<ScanMessage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "code", rename_all = "camelCase")]
+pub(crate) enum ScanMessage {
+    AddRoot {
+        root: String,
+        reason: String,
+    },
+    InsideRoot {
+        root: String,
+        other: String,
+    },
+    ContainsRoot {
+        root: String,
+        other: String,
+    },
+    RootGone {
+        root: String,
+    },
+    ScanFailed {
+        root: String,
+        reason: String,
+    },
+    Unreadable {
+        root: String,
+        count: usize,
+        first: String,
+        reason: String,
+    },
+    Offline {
+        root: String,
+        count: usize,
+    },
+    MoreRoots {
+        count: usize,
+    },
+    RenameRoot {
+        root: String,
+        reason: String,
+    },
+    RemoveRoot {
+        root: String,
+        reason: String,
+    },
+    ReadRows,
+    CleanCovers,
+    UnsupportedMogg,
+}
+
+impl LibraryError {
+    fn and(mut self, other: Self) -> Self {
+        self.diagnostic.push_str("; ");
+        self.diagnostic.push_str(&other.diagnostic);
+        self.messages.extend(other.messages);
+        self
+    }
+
+    fn new(diagnostic: String, message: ScanMessage) -> Self {
+        Self {
+            diagnostic,
+            messages: vec![message],
+        }
+    }
+}
+
+impl From<String> for LibraryError {
+    fn from(diagnostic: String) -> Self {
+        Self {
+            diagnostic,
+            messages: Vec::new(),
+        }
+    }
+}
+
+impl std::fmt::Display for LibraryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.diagnostic)
+    }
+}
+
 /// What the library worker is doing, apart from the rows.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LibraryStatus {
@@ -275,7 +362,7 @@ pub struct LibraryStatus {
     pub loaded: bool,
     pub scan_in_progress: bool,
     pub scan_progress: Option<LibraryScanProgress>,
-    pub last_error: Option<String>,
+    pub last_error: Option<LibraryError>,
     /// The roots that changes on disk are not watched for, sorted by path.
     pub unwatched_roots: Vec<UnwatchedRoot>,
     /// The problems the latest scan of each root found, sorted by path.
@@ -285,7 +372,11 @@ pub struct LibraryStatus {
 
 impl LibraryStatus {
     /// Record what the latest scan of `root` found: `problem`, or none.
-    pub(crate) fn set_root_problem(&mut self, root: &std::path::Path, problem: Option<String>) {
+    pub(crate) fn set_root_problem(
+        &mut self,
+        root: &std::path::Path,
+        problem: Option<LibraryError>,
+    ) {
         let index = self
             .root_problems
             .binary_search_by(|known| known.path.as_path().cmp(root));
@@ -316,7 +407,7 @@ impl LibraryStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RootProblem {
     pub path: PathBuf,
-    pub problem: String,
+    pub problem: LibraryError,
 }
 
 /// A library root whose changes on disk the library does not see as they
