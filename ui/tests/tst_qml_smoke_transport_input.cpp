@@ -1323,9 +1323,11 @@ void TransportInputSmokeTest::plotScrubUsesPressTimeAndSignedDisplacement() {
     const QPoint press = sceneRectOf(overlay).center().toPoint();
     const QPoint click = press - QPoint(80, 0);
     auto *marker = overlay->findChild<QQuickItem *>(QStringLiteral("scrubOrigin"));
+    auto *tip = overlay->findChild<QObject *>(QStringLiteral("playbackMarkerToolTip"));
     auto *tick = window->findChild<QQuickItem *>(QStringLiteral("seekPlaybackMarker"));
     auto *clear = window->findChild<QObject *>(QStringLiteral("clearPlaybackMarkerAction"));
-    QVERIFY(marker && tick && clear);
+    QVERIFY(marker && tip && tick && clear);
+    tip->setProperty("delay", 0);
     QVERIFY(!marker->isVisible() && !tick->isVisible() && !clear->property("enabled").toBool());
     const auto marked = [&] { return bridge->property("playbackMarkerSeconds").toDouble(); };
     const double clickedTime = wave->scrubTimeAt(wave->mapFromScene(click).x());
@@ -1345,8 +1347,15 @@ void TransportInputSmokeTest::plotScrubUsesPressTimeAndSignedDisplacement() {
     QTRY_VERIFY(marker->isVisible());
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, press);
     QCOMPARE(marked(), wave->scrubTimeAt(wave->mapFromScene(press).x()));
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, press);
+    // The hand promises that even a click beside the line clears it.
+    const QPoint beside = press + QPoint(2, 0);
+    QTest::mouseMove(window, beside);
+    QTRY_COMPARE(window->cursor().shape(), Qt::PointingHandCursor);
+    QTRY_VERIFY(tip->property("visible").toBool());
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, beside);
     QCOMPARE(marked(), -1.0);
+    QTRY_COMPARE(window->cursor().shape(), Qt::ArrowCursor);
+    QTRY_VERIFY(!tip->property("visible").toBool());
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, click);
     QVERIFY(QMetaObject::invokeMethod(clear, "trigger"));
     QCOMPARE(marked(), -1.0);
@@ -1363,6 +1372,7 @@ void TransportInputSmokeTest::plotScrubUsesPressTimeAndSignedDisplacement() {
     QVERIFY(bridge->property("scrubRate").toDouble() > 0);
     QTest::mouseMove(window, press);
     QTRY_COMPARE(bridge->property("scrubRate").toDouble(), 0.0);
+    QVERIFY(!overlay->property("markerHovered").toBool());
     QTest::mouseMove(window, press - QPoint(60, 0));
     QTRY_VERIFY(bridge->property("scrubRate").toDouble() < 0);
     QCOMPARE(bridge->property("scrubStart").toDouble(), origin);
@@ -4969,6 +4979,10 @@ void TransportInputSmokeTest::plotScrubAfterFullscreenDoubleClick() {
     QVERIFY(marked > 0.0);
     QTest::mouseClick(corner.window, Qt::LeftButton, Qt::NoModifier, click);
     QCOMPARE(bridge->property("playbackMarkerSeconds").toDouble(), marked);
+    QTest::mouseMove(corner.window, click - QPoint(2, 0));
+    QTRY_COMPARE(corner.window->cursor().shape(), Qt::PointingHandCursor);
+    QTest::mouseMove(corner.window, at(0.25));
+    QTRY_COMPARE(corner.window->cursor().shape(), Qt::ArrowCursor);
     QTest::mouseDClick(corner.window, Qt::LeftButton, Qt::NoModifier, at(0.25));
     auto *fullscreen = viewerWindowNamed(engine, QStringLiteral("spectrogramFullscreenWindow"));
     QVERIFY(fullscreen && QTest::qWaitForWindowActive(fullscreen));

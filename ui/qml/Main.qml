@@ -2134,6 +2134,7 @@ ApplicationWindow {
             laneHeadBounds: plotLayer.lowestLaneHeadBounds
             laneHeadsFoot: plotLayer.laneHeadsFoot
             markerSeconds: plotLayer.cutSeconds
+            playbackMarkerHovered: scrub.markerHovered
             crosshairLevel: scrub.engaged ? 0 : plotLayer.crosshairLevel
             uiBridge: root.uiBridge
             uiPalette: root.uiPalette
@@ -2168,6 +2169,7 @@ ApplicationWindow {
             reservedCorner: visualizationSurface.reservedCorner
             laneHeadBounds: plotLayer.lowestLaneHeadBounds
             markerSeconds: plotLayer.cutSeconds
+            playbackMarkerHovered: scrub.markerHovered
             crosshairLevel: scrub.engaged ? 0 : plotLayer.crosshairLevel
             uiBridge: root.uiBridge
             uiPalette: root.uiPalette
@@ -2193,6 +2195,8 @@ ApplicationWindow {
             dark: visualizationSurface.spectrogramShown || waveformSurface._plotIsDark
             topInset: plotLayer.topInset
             cutSeconds: plotLayer.cutSeconds
+            hoverPosition: plotLayer.pointerPosition
+            hoverOnPlot: plotLayer.plotPointerOn && plotLayer.controlsVisible && !plotLayer.plateHovered
             onEngagedChanged: if (engaged) plotLayer.plotSeeked()
         }
 

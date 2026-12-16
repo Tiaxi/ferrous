@@ -89,8 +89,9 @@ Press `Space` to pause as usual. Press it again to play from the marker.
 To listen to the same passage again, pause and play again. Without a marker,
 playback resumes where you paused.
 
-Click elsewhere on the plot to move the marker. Click the line or choose
-**Playback › Clear Playback Marker** to remove it. You can assign a shortcut
+Click elsewhere on the plot to move the marker. Hover near the dotted line
+to highlight the area you can click to clear it. You can also choose
+**Playback › Clear Playback Marker** or assign a shortcut
 to this action in **Configure Keyboard Shortcuts**. Seeking, stopping and
 starting another track or a new repeat also clear the marker. Zooming, panning
 and switching views keep it. In **Rolling** mode it appears only on the seek bar.

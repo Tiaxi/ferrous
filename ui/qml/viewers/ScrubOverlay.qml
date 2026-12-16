@@ -13,6 +13,16 @@ Item {
     required property bool dark
     required property real topInset
     required property real cutSeconds
+    required property point hoverPosition
+    required property bool hoverOnPlot
+    readonly property real markerMargin: 4
+    readonly property bool markerHovered: enabled && !engaged && hoverOnPlot
+        && markerAt(hoverPosition.x)
+
+    function markerAt(x) {
+        return line.visible && x >= 0 && x < width && Math.abs(line.x - x) <= markerMargin
+    }
+
     property real origin: -1
     property int percent: 0
     property bool engaged: false
@@ -87,8 +97,8 @@ Item {
                 root.origin = root.plot.scrubTimeAt(eventPoint.position.x)
                 root.armed = root.origin >= 0
                     && (root.cutSeconds < 0 || root.origin < root.cutSeconds)
-                root.clickable = root.armed
-                root.hitMarker = line.visible && Math.abs(line.x - eventPoint.position.x) <= 4
+                root.hitMarker = root.markerAt(eventPoint.position.x)
+                root.clickable = root.armed || root.hitMarker
             }
         }
         onActiveChanged: if (!active) root.finish()
@@ -120,6 +130,28 @@ Item {
             root.clickedPlay = root.pressedPlay
             root.bridge.setPlaybackMarker(root.hitMarker ? -1 : root.origin)
         }
+    }
+
+    // Show the whole click target without taking hover from the plot.
+    Rectangle {
+        visible: root.markerHovered
+        x: Math.max(0, line.x - root.markerMargin)
+        width: Math.min(root.width, line.x + root.markerMargin) - x
+        height: root.height
+        color: line.ink
+        opacity: 0.22
+    }
+
+    Components.PlainToolTip {
+        objectName: "playbackMarkerToolTip"
+        message: I18n.i18nc("@info:tooltip", "Click to clear playback marker")
+        visible: root.markerHovered && !pointer.active
+        delay: Kirigami.Units.toolTipDelay
+        readonly property real gap: root.markerMargin + Kirigami.Units.largeSpacing
+        x: !root.markerHovered ? 0 : line.x + gap + implicitWidth <= root.width
+            ? line.x + gap : line.x - gap - implicitWidth
+        y: !root.markerHovered ? 0
+            : Math.max(0, Math.min(root.height - implicitHeight, root.hoverPosition.y - implicitHeight / 2))
     }
 
     Components.PlaybackMarker {

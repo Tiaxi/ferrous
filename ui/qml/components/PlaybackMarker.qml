@@ -6,9 +6,10 @@ import QtQuick.Shapes
 Shape {
     id: line
     required property bool dark
+    readonly property color ink: dark ? "#ffdf42" : "#795000"
     width: 1
     ShapePath {
-        strokeColor: line.dark ? "#ffdf42" : "#795000"
+        strokeColor: line.ink
         strokeWidth: 1
         strokeStyle: ShapePath.DashLine
         dashPattern: [1, 3]

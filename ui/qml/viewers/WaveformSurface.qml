@@ -61,12 +61,14 @@ Item {
     readonly property bool panPressed: waveform.panPressed
     // Where, in the scene, it was pressed, or let go.
     readonly property point panScenePosition: waveform.panScenePosition
+    property bool playbackMarkerHovered: false
     // The pointer hides once the overlays have faded out, and stays so.
     // While a pan holds the plot it is a closed hand, as over the album
     // art's.
     readonly property int pointerCursorShape: !root.interactiveOverlaysVisible && root.interactiveOverlaysLevel <= 0
         ? Qt.BlankCursor
-        : root.panning ? Qt.ClosedHandCursor : Qt.ArrowCursor
+        : root.panning ? Qt.ClosedHandCursor
+        : root.playbackMarkerHovered ? Qt.PointingHandCursor : Qt.ArrowCursor
     // The pane's waveform colours, or in a viewer the viewers', dark in both
     // themes (UiPalette's viewerWaveformPlot).
     readonly property var plotColors: root.viewerMode ? root.uiPalette.viewerPlotColors(1) : root.uiPalette.plotColors(1)
