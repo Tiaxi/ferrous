@@ -40,11 +40,9 @@ SpectrogramViewFollow::Snapshot SpectrogramViewFollow::snapshot() const {
     if (m_state.mode == ViewFollow::Mode::Detached && m_panning) {
         snapshot.panPointerSeconds = m_panPointerSeconds;
     }
-    if (m_state.mode == ViewFollow::Mode::Detached && !heldLocked() && playingLocked()) {
-        const ViewFollow::Reattach reattach = reattachPointLocked();
-        snapshot.reattachSeconds = reattach.seconds;
-        snapshot.reattachFraction = reattach.fraction;
-    }
+    const ViewFollow::Reattach reattach = reattachPointLocked();
+    snapshot.reattachSeconds = reattach.seconds;
+    snapshot.reattachFraction = reattach.fraction;
     return snapshot;
 }
 
@@ -151,11 +149,7 @@ void SpectrogramViewFollow::settle(double position) {
         if (m_state.mode == ViewFollow::Mode::Playhead) {
             return;
         }
-        const ViewFollow::Reattach reattach =
-            m_state.mode == ViewFollow::Mode::Detached && !heldLocked() && playingLocked()
-            ? reattachPointLocked()
-            : ViewFollow::Reattach{};
-        const ViewFollow::State next = ViewFollow::advance(m_state, position, reattach);
+        const ViewFollow::State next = ViewFollow::advance(m_state, position, reattachPointLocked());
         if (next.mode == m_state.mode) {
             return;
         }
@@ -216,8 +210,11 @@ void SpectrogramViewFollow::clockChanged(const PlaybackClockState &next, qint64 
                    && (!explicitSeek || (!trackChanged && next.markerPlaySerial != 0))) {
             // The first advancing report can be far enough past the cue
             // to change the clock epoch. A real seek clears the marker.
-            m_state.mode = ViewFollow::Mode::Gliding;
-            placementChanged = true;
+            m_state.mode = ViewFollow::resumeMode(m_state.glideFromFraction);
+            // Commit a crossing even if playback pauses before the next
+            // frame can settle the view and release the decode anchor.
+            m_state = ViewFollow::advance(m_state, next.positionAt(nowNs), reattachPointLocked());
+            placementChanged = m_state.mode != ViewFollow::Mode::Parked;
         } else if (m_state.mode == ViewFollow::Mode::Playhead) {
             return;
         } else {
@@ -285,8 +282,11 @@ double SpectrogramViewFollow::detachedLeftLocked() const {
 }
 
 ViewFollow::Reattach SpectrogramViewFollow::reattachPointLocked() const {
-    if (m_spanSeconds <= 0.0) {
+    if (!ViewFollow::stationary(m_state.mode) || heldLocked() || !playingLocked() || m_spanSeconds <= 0.0) {
         return {};
+    }
+    if (m_state.mode == ViewFollow::Mode::Parked) {
+        return ViewFollow::reattachPoint(detachedLeftLocked(), m_spanSeconds);
     }
     return ViewFollow::reattachOf(m_reattachArm, shownLeftLocked(), m_spanSeconds, m_edge);
 }

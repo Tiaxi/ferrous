@@ -440,7 +440,7 @@ void WaveformEditorItem::clockStateChanged() {
                    && (!explicitSeek || (!trackChanged && state.markerPlaySerial != 0))) {
             // As in SpectrogramViewFollow, a late first advancing report
             // still belongs to the marker start.
-            m_follow = Follow::Gliding;
+            m_follow = ViewFollow::resumeMode(m_glideFromFraction);
         } else if (m_follow != Follow::Playhead) {
             const double position = displayedPositionSecondsLocked(nowNs);
             const auto near = [this](double seconds) {
@@ -1388,12 +1388,17 @@ WaveformEditorItem::FollowState WaveformEditorItem::followStateLocked(
     ViewFollow::Reattach reattach;
     // Paused, or held at a seek, nothing starts to glide back, wherever a
     // sample puts the playhead.
-    if (m_follow == Follow::Detached && m_clockState.advancing()) {
+    const FollowState state{m_follow, m_glideFrom, m_glideFromFraction};
+    if (m_follow == Follow::Parked && m_clockState.advancing()) {
+        const double span = visibleSpanForZoomLocked(zoomLevel);
+        const double start = std::clamp(state.parkedStart(span), 0.0, m_durationSeconds - span);
+        reattach = ViewFollow::reattachPoint(start, span);
+    } else if (m_follow == Follow::Detached && m_clockState.advancing()) {
         const bool handedOver = m_zoomOutHandoffPending
             && std::abs(zoomLevel - m_zoomLevel) >= 0.0001;
         reattach = reattachPointLocked(!handedOver);
     }
-    return ViewFollow::advance({m_follow, m_glideFrom, m_glideFromFraction}, position, reattach);
+    return ViewFollow::advance(state, position, reattach);
 }
 
 double WaveformEditorItem::detachedStartLocked(double span) const {

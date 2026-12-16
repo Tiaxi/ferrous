@@ -619,11 +619,18 @@ void SpectrogramFollowSmokeTest::zoomAfterScrubKeepsThePlayheadAndRefillsTheView
     QCOMPARE(playheadX(), previewX);
     QVERIFY(std::abs((item.m_drawnRange.second - item.m_drawnRange.first) * rate - kWidth) <= 1.0);
 
-    // Resuming playback or starting another scrub right at the parked
-    // position releases the temporary decode anchor.
+    // Keep decoding the parked view until playback reaches its 85% point.
+    // Starting another scrub releases the temporary anchor immediately.
     sample.scrubbing = fraction > 0.5;
     sample.advancing = !sample.scrubbing;
     testClock(item).applySample(sample, false);
+    if (sample.advancing) {
+        QCOMPARE(modeOf(item), ViewFollow::Mode::Parked);
+        QVERIFY(std::isfinite(anchors.last().at(1).toDouble()));
+        time.advance((0.85 - fraction) * kWidth / rate + 1.0 / rate);
+        item.reportFollowGeometry();
+        QCOMPARE(modeOf(item), ViewFollow::Mode::Gliding);
+    }
     QVERIFY(std::isnan(anchors.last().at(1).toDouble()));
 }
 

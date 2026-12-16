@@ -31,7 +31,7 @@ inline double scrubStart(double lastStart, double span, double position,
     return std::clamp(start, position - span + span * right, position - span * left);
 }
 
-// Where in a detached view's width the playhead, moving through it, starts
+// Where in a stationary view's width the playhead, moving through it, starts
 // the glide back to following it.
 inline constexpr double kReattachViewFraction = 0.85;
 // The playback, in seconds of the track, over which the glide brings the
@@ -49,8 +49,7 @@ struct State {
 };
 
 // A released scrub holds the last drawn view, with the playhead at its
-// final fraction. Unlike a pan, it glides as soon as playback resumes.
-// A cue can land a little beyond the last frame at deep zoom.
+// final fraction. A cue can land just beyond that frame at deep zoom.
 inline State parkScrub(double position, double start, double end) {
     if (!(end > start)) return {};
     const double span = end - start;
@@ -58,16 +57,21 @@ inline State parkScrub(double position, double start, double end) {
     return {Mode::Parked, position, (position - start) / span};
 }
 
-// A visible marker starts playback in the view already on screen. If the
-// engine is still cueing, hold it there just as after a scrub. An offscreen
-// marker goes straight to the regular following view.
+// Keep the passage still for repeated listening. Only a start in either
+// outer margin glides immediately. Inside, including at the center, the
+// playhead crosses the parked view until it reaches the usual 85% point.
+inline Mode resumeMode(double fraction) {
+    return 1.0 - fraction > kReattachViewFraction || fraction >= kReattachViewFraction
+        ? Mode::Gliding : Mode::Parked;
+}
+
+// An offscreen marker goes straight to the regular following view.
 inline State playMarker(double marker, double start, double end, double duration, bool advancing) {
     if (!(marker >= start && marker < end) || (duration > 0.0 && end - start >= duration)) {
         return {};
     }
     const double fraction = (marker - start) / (end - start);
-    if (fraction == 0.5) return {};
-    return {advancing ? Mode::Gliding : Mode::Parked, marker, fraction};
+    return {advancing ? resumeMode(fraction) : Mode::Parked, marker, fraction};
 }
 
 // Which point of a detached view glides it back, as the user lets go of it
@@ -99,18 +103,22 @@ struct Edge {
     }
 };
 
-// Where a detached view's playhead starts the glide back: the time, or
+// Where a stationary view's playhead starts the glide back: the time, or
 // infinity for none, and where in the view's width it is then.
 struct Reattach {
     double seconds{std::numeric_limits<double>::infinity()};
     double fraction{kReattachViewFraction};
 };
 
+inline Reattach reattachPoint(double start, double span) {
+    return {start + kReattachViewFraction * span, kReattachViewFraction};
+}
+
 // How a detached view starting at `start`, `span` seconds wide, with its
 // `edge`, is armed as the user lets go of it with the playhead at
 // `position`.
 inline Arm armFor(double position, double start, double span, const Edge &edge) {
-    if (position < start + kReattachViewFraction * span) return Arm::ReattachPoint;
+    if (position < reattachPoint(start, span).seconds) return Arm::ReattachPoint;
     if (position < start + edge.end() * span) return Arm::Edge;
     return Arm::None;
 }
@@ -119,7 +127,7 @@ inline Arm armFor(double position, double start, double span, const Edge &edge) 
 inline Reattach reattachOf(Arm arm, double start, double span, const Edge &edge) {
     switch (arm) {
     case Arm::ReattachPoint:
-        return {start + kReattachViewFraction * span, kReattachViewFraction};
+        return reattachPoint(start, span);
     case Arm::Edge:
         return {start + edge.end() * span, edge.last()};
     case Arm::None:
@@ -203,12 +211,12 @@ inline double glideViewSpeed(double span, double position, const State &state) {
 }
 
 // How a view in `state` is placed with the playhead at `position`, purely
-// from the playhead: a detached view whose playhead has reached `reattach`
+// from the playhead: a stationary view whose playhead has reached `reattach`
 // (infinity for none) glides back from there, and a glide that has taken
 // kReattachGlideSeconds of playback follows. The frame that finds the
 // playhead there glides, whenever the state takes that in.
 inline State advance(State state, double position, Reattach reattach) {
-    if (state.mode == Mode::Detached && position >= reattach.seconds) {
+    if (stationary(state.mode) && position >= reattach.seconds) {
         state = {Mode::Gliding, reattach.seconds, reattach.fraction};
     }
     if (state.mode == Mode::Gliding && position >= state.glideFrom + kReattachGlideSeconds) {
