@@ -1106,6 +1106,41 @@ void SpectrogramPlaybackSmokeTest::scrubReleaseHoldsBothPlotsUntilPlaybackGlides
     sample.positionSeconds = 0.0;
     report();
     checkView(0.0);
+
+    // Zoom out to a track boundary and back. The playhead's fraction
+    // changes when the wider view runs out of track.
+    const auto zoomOutAndBack = [&] {
+        for (double span : {1.6, 0.4}) {
+            wave.setZoomLevel(10.0 / span);
+            spectrum.viewFollow()->setGeometry(span, {400, 400}, 10.0, false, sample.positionSeconds);
+        }
+    };
+    // After clearing the scrub marker, resume at 75% of the new view,
+    // not the original 10%.
+    wave.m_drawnRange = spectrum.m_drawnRange = {9.56, 9.96};
+    sample.positionSeconds = 9.6;
+    sample.scrubbing = true;
+    report();
+    sample.scrubbing = false;
+    report();
+    zoomOutAndBack();
+    checkView(9.3);
+    sample.advancing = true;
+    report();
+    checkView(9.3);
+
+    // Already playing, a zoom that puts the playhead inside the left
+    // margin must not start a glide on the next position report.
+    wave.m_drawnRange = spectrum.m_drawnRange = {0.0, 0.4};
+    sample.markerSeconds = sample.positionSeconds = 0.12;
+    ++sample.markerPlaySerial;
+    report();
+    zoomOutAndBack();
+    checkView(0.09);
+    time.advance(0.05);
+    sample.positionSeconds += 0.05;
+    report();
+    checkView(0.09);
 }
 
 void SpectrogramPlaybackSmokeTest::markerPlayGlidesFromTheDrawnView_data() {

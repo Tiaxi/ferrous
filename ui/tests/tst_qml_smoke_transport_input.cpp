@@ -4952,14 +4952,17 @@ void setSharedPosition(PlaybackClock &clock, double seconds, quint64 token = 0) 
 void TransportInputSmokeTest::plotScrubAfterFullscreenDoubleClick_data() {
     QTest::addColumn<int>("mode");
     QTest::addColumn<bool>("onMeter");
-    QTest::newRow("spectrogram") << 0 << false;
-    QTest::newRow("waveform") << 1 << false;
-    QTest::newRow("level meter") << 1 << true;
+    QTest::addColumn<bool>("pastCut");
+    QTest::newRow("spectrogram") << 0 << false << false;
+    QTest::newRow("waveform") << 1 << false << false;
+    QTest::newRow("level meter") << 1 << true << false;
+    QTest::newRow("past the cut") << 1 << false << true;
 }
 
 void TransportInputSmokeTest::plotScrubAfterFullscreenDoubleClick() {
     QFETCH(int, mode);
     QFETCH(bool, onMeter);
+    QFETCH(bool, pastCut);
     PlaybackClock clock;
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
@@ -4993,6 +4996,12 @@ void TransportInputSmokeTest::plotScrubAfterFullscreenDoubleClick() {
         QVERIFY(meter && meter->isVisible());
         target = sceneRectOf(meter).center().toPoint();
         QVERIFY(target.x() > sceneRectOf(overlay).right());
+    } else if (pastCut) {
+        target = at(0.95);
+        bridge->setProperty("waveformCoverageSeconds", marked * 1.4);
+        bridge->setProperty("waveformEndsEarly", true);
+        QVERIFY(corner.waveform->scrubTimeAt(corner.waveform->mapFromScene(target).x())
+                > overlay->property("cutSeconds").toDouble());
     }
     QTest::mouseDClick(corner.window, Qt::LeftButton, Qt::NoModifier, target);
     auto *fullscreen = viewerWindowNamed(engine, QStringLiteral("spectrogramFullscreenWindow"));

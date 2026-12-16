@@ -214,9 +214,13 @@ void SpectrogramViewFollow::clockChanged(const PlaybackClockState &next, qint64 
             placementChanged = true;
         } else if (m_state.mode == ViewFollow::Mode::Parked && next.advancing()
                    && (!explicitSeek || (!trackChanged && next.markerPlaySerial != 0))) {
-            // The first advancing report can be far enough past the cue
-            // to change the clock epoch. A real seek clears the marker.
-            m_state.mode = ViewFollow::resumeMode(m_state.glideFromFraction);
+            // Only a start in a margin glides immediately. Zoom may have
+            // clamped the parked view to a track boundary since the cue.
+            if (!previous.advancing()) {
+                const double start = detachedLeftLocked();
+                m_state = ViewFollow::playMarker(previous.positionAt(nowNs), start,
+                                                 start + m_spanSeconds, m_endSeconds, true);
+            }
             // Commit a crossing even if playback pauses before the next
             // frame can settle the view and release the decode anchor.
             m_state = ViewFollow::advance(m_state, next.positionAt(nowNs), reattachPointLocked());

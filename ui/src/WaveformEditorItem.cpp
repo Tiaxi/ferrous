@@ -418,6 +418,8 @@ void WaveformEditorItem::clockStateChanged() {
         const auto previousRange = visibleRangeLocked();
         const double previousPosition = displayedPositionSecondsLocked(nowNs);
         const bool markerPlay = state.startsMarkerPlayAfter(m_clockState);
+        const bool resumeParked = m_follow == Follow::Parked && !m_clockState.advancing()
+            && state.advancing() && (!explicitSeek || (!trackChanged && state.markerPlaySerial != 0));
         const bool released = m_clockState.scrubbing && !state.scrubbing
             && !state.advancing() && !explicitSeek;
         if (state.scrubbing != m_clockState.scrubbing || trackChanged) {
@@ -427,20 +429,18 @@ void WaveformEditorItem::clockStateChanged() {
         }
         m_plotPosition.clockChanged(m_clockState, state);
         m_clockState = state;
-        if (markerPlay || released) {
+        if (markerPlay || released || resumeParked) {
             reattachLocked();
-            const auto cue = markerPlay
-                ? ViewFollow::playMarker(state.markerSeconds, m_drawnRange.first, m_drawnRange.second,
-                                         m_durationSeconds, state.advancing())
-                : ViewFollow::parkScrub(state.positionAt(nowNs), m_drawnRange.first, m_drawnRange.second);
+            // Resume from the playhead's place after any zoom, even if
+            // the first advancing sample arrives well past the cue.
+            const auto [left, right] = markerPlay || released ? m_drawnRange : previousRange;
+            const auto cue = released
+                ? ViewFollow::parkScrub(state.positionAt(nowNs), left, right)
+                : ViewFollow::playMarker(markerPlay ? state.markerSeconds : previousPosition,
+                                         left, right, m_durationSeconds, state.advancing());
             m_follow = cue.mode;
             m_glideFrom = cue.glideFrom;
             m_glideFromFraction = cue.glideFromFraction;
-        } else if (m_follow == Follow::Parked && state.advancing()
-                   && (!explicitSeek || (!trackChanged && state.markerPlaySerial != 0))) {
-            // As in SpectrogramViewFollow, a late first advancing report
-            // still belongs to the marker start.
-            m_follow = ViewFollow::resumeMode(m_glideFromFraction);
         } else if (m_follow != Follow::Playhead) {
             const double position = displayedPositionSecondsLocked(nowNs);
             const auto near = [this](double seconds) {

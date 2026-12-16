@@ -125,6 +125,7 @@ Item {
         acceptedButtons: Qt.LeftButton
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         onTapped: {
+            root.clickedPlay = -1
             if (!root.clickable || root.pressedPlay !== root.bridge.currentPlaySerial)
                 return
             root.previousMarker = root.bridge.playbackMarkerSeconds
