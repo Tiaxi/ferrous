@@ -2466,6 +2466,17 @@ void BridgeClient::setBackendFailure(const QString &message) {
     emit backendFailureChanged();
 }
 
+void BridgeClient::togglePlayPause() {
+    sendBinaryCommand(BinaryBridgeCodec::encodeCommandNoPayload(BinaryBridgeCodec::CmdTogglePlayPause));
+}
+
+void BridgeClient::setPlaybackMarker(double seconds) {
+    if (m_currentTrackToken && std::isfinite(seconds) && (seconds == -1.0 || seconds >= 0.0)
+        && (m_durationSeconds <= 0 || seconds <= m_durationSeconds)) {
+        sendBinaryCommand(BinaryBridgeCodec::encodePlaybackMarker(m_currentTrackToken, seconds));
+    }
+}
+
 void BridgeClient::play() {
 #if defined(FERROUS_ENABLE_PROFILE_LOGS) && FERROUS_ENABLE_PROFILE_LOGS
     if (m_profileUiEnabled) {
@@ -2577,8 +2588,6 @@ void BridgeClient::endScrub() {
 }
 
 void BridgeClient::seek(double seconds) {
-    // Play starts a stopped track from its beginning, so a stopped track is
-    // not seekable; the engine ignores such a seek too.
     if (m_playbackState == QStringLiteral("Stopped") || !std::isfinite(seconds)) {
         return;
     }
@@ -6518,6 +6527,11 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
         && !stoppedTransition && !playbackTrackChanged;
 
     if (snapshot.playback.present) {
+        if (m_playbackMarkerSeconds != snapshot.playback.playbackMarkerSeconds) {
+            m_playbackMarkerSeconds = snapshot.playback.playbackMarkerSeconds;
+            emit playbackMarkerSecondsChanged();
+            changed = true;
+        }
         const bool scrub = snapshot.playback.scrubId != 0;
         // A new gesture jumps to the press. Its final paused report can
         // correct a little extrapolation without starting another seek.
@@ -6540,6 +6554,8 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
             sample.trackToken = snapshot.playback.trackToken;
             sample.scrubbing = scrub;
             sample.scrubRate = snapshot.playback.scrubRate;
+            sample.markerPlaySerial = snapshot.playback.markerPlaySerial;
+            sample.markerSeconds = snapshot.playback.playbackMarkerSeconds;
             m_playbackClock->applySample(
                 sample,
                 scrubStarted || stoppedTransition || playbackTrackChanged || seekFinished || reportSeekLanding);

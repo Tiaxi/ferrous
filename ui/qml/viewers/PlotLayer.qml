@@ -411,37 +411,27 @@ Item {
     // layer's, changed one after the other as it ended, and its notice
     // showed between them (H17).
     property int _notice: 0
-    // Whether the hand of a middle press holds the plot: from the press
-    // until the pointer next moves after the release. It holds the plot,
-    // not a lane's buttons, which no lane under it opens meanwhile: from
-    // the drag's threshold alone, the head under it opened on the press,
-    // closed as the pan began and opened again on the release (H20).
-    // A seek on the plot (its right press) holds it as well, from the press
-    // until the pointer next moves from where it pressed: it acts on the
-    // data, not on a lane's buttons. A click that came with its pointer's
-    // move, after a pan, opened lane L's Mute and Solo as the playhead
-    // landed (H22). `_handSeekAt` is that press's place, or null while the
-    // hold is a pan's, which `viewPanLetGoAt` ends.
+    // A middle press or scrub holds the lane controls closed until the
+    // pointer moves again. A right-click seek leaves lane hover alone.
     property bool _handHolds: false
-    property var _handSeekAt: null
+    property var _scrubAt: null
     onViewPanPressedChanged: {
         if (root.viewPanPressed) {
             root._handHolds = true
-            root._handSeekAt = null
+            root._scrubAt = null
         }
     }
-    // The plot seeks where the pointer pressed it.
-    function plotSeeked() {
+    function scrubStarted() {
         root._handHolds = true
-        root._handSeekAt = root.pointerPosition
+        root._scrubAt = root.pointerPosition
     }
     onPointerPositionChanged: {
         if (!root._handHolds || root.viewPanPressed)
             return
-        const at = root._handSeekAt !== null ? root._handSeekAt : root.viewPanLetGoAt
+        const at = root._scrubAt ?? root.viewPanLetGoAt
         if (root.pointerPosition.x !== at.x || root.pointerPosition.y !== at.y) {
             root._handHolds = false
-            root._handSeekAt = null
+            root._scrubAt = null
         }
     }
     // Whether the row stays for a moved view: viewMoved, which the plates

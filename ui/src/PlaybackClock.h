@@ -27,6 +27,8 @@ struct PlaybackSample {
     quint64 trackToken{0};
     bool scrubbing{false};
     double scrubRate{0.0};
+    quint64 markerPlaySerial{0};
+    double markerSeconds{-1.0};
 };
 
 // Where playback is: anchorSeconds at anchorNs, advancing by rate seconds per
@@ -41,6 +43,16 @@ struct PlaybackClockState {
     // or a correction too large to make up gradually.
     quint64 epoch{0};
     bool scrubbing{false};
+
+    // The engine numbers starts from a marker before it cues the audio.
+    // The same number can arrive paused, then advancing, or only advancing.
+    quint64 markerPlaySerial{0};
+    double markerSeconds{-1.0};
+
+    bool startsMarkerPlayAfter(const PlaybackClockState &previous) const {
+        return markerPlaySerial != 0 && markerPlaySerial != previous.markerPlaySerial
+            && trackToken == previous.trackToken && !scrubbing && markerSeconds >= 0.0;
+    }
 
     // Ordinary playback and its forward-only scheduling are suspended
     // during a scrub. The plots still follow the moving audio both ways.

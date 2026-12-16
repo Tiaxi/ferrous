@@ -186,6 +186,8 @@ pub(super) fn playback_snapshot_urgency(
     next: &PlaybackSnapshot,
 ) -> SnapshotUrgency {
     if previous.scrub_id != next.scrub_id
+        || previous.playback_marker != next.playback_marker
+        || previous.marker_play_serial != next.marker_play_serial
         || previous.state != next.state
         || previous.current != next.current
         || previous.current_queue_index != next.current_queue_index

@@ -417,6 +417,12 @@ void WaveformEditorItem::clockStateChanged() {
         const bool explicitSeek = state.epoch != m_clockState.epoch || trackChanged;
         const auto previousRange = visibleRangeLocked();
         const double previousPosition = displayedPositionSecondsLocked(nowNs);
+        const bool markerPlay = state.startsMarkerPlayAfter(m_clockState);
+        // A stall can change the epoch while the same marker play
+        // continues. A user seek clears the marker serial.
+        const bool advancingParked = m_follow == Follow::Parked && state.advancing()
+            && (!explicitSeek || (!trackChanged && state.markerPlaySerial != 0));
+        const bool resumeParked = advancingParked && !m_clockState.advancing();
         const bool released = m_clockState.scrubbing && !state.scrubbing
             && !state.advancing() && !explicitSeek;
         if (state.scrubbing != m_clockState.scrubbing || trackChanged) {
@@ -426,16 +432,19 @@ void WaveformEditorItem::clockStateChanged() {
         }
         m_plotPosition.clockChanged(m_clockState, state);
         m_clockState = state;
-        if (released) {
+        if (markerPlay || released || resumeParked) {
             reattachLocked();
-            const auto parked = ViewFollow::parkScrub(
-                state.positionAt(nowNs), m_drawnRange.first, m_drawnRange.second);
-            m_follow = parked.mode;
-            m_glideFrom = parked.glideFrom;
-            m_glideFromFraction = parked.glideFromFraction;
-        } else if (m_follow == Follow::Parked && state.advancing() && !explicitSeek) {
-            m_follow = Follow::Gliding;
-        } else if (m_follow != Follow::Playhead) {
+            // Resume from the playhead's place after any zoom, even if
+            // the first advancing sample arrives well past the cue.
+            const auto [left, right] = markerPlay || released ? m_drawnRange : previousRange;
+            const auto cue = released
+                ? ViewFollow::parkScrub(state.positionAt(nowNs), left, right)
+                : ViewFollow::playMarker(markerPlay ? state.markerSeconds : previousPosition,
+                                         left, right, m_durationSeconds, state.advancing());
+            m_follow = cue.mode;
+            m_glideFrom = cue.glideFrom;
+            m_glideFromFraction = cue.glideFromFraction;
+        } else if (m_follow != Follow::Playhead && !advancingParked) {
             const double position = displayedPositionSecondsLocked(nowNs);
             const auto near = [this](double seconds) {
                 return std::abs(seconds - m_ownSeekSeconds) <= kOwnSeekToleranceSeconds;
@@ -527,7 +536,14 @@ void WaveformEditorItem::setZoomLevel(double value) {
         QMutexLocker lock(&m_stateMutex);
         value = std::clamp(value, 1.0, maximumZoomLevelLocked());
         if (std::abs(m_zoomLevel - value) < 0.0001) return;
-        settleFollowLocked(m_nowNs());
+        const qint64 nowNs = m_nowNs();
+        settleFollowLocked(nowNs);
+        if (m_follow == Follow::Parked) {
+            // Zoom around the current playhead as it crosses the view.
+            const auto [start, end] = visibleRangeLocked(nowNs);
+            m_glideFrom = displayedPositionSecondsLocked(nowNs);
+            m_glideFromFraction = (m_glideFrom - start) / (end - start);
+        }
         const bool previousSampleCurve = sampleCurveVisibleLocked();
         const bool previousSamplePoints = samplePointsVisibleLocked();
         const double previousPresentedZoom = m_presentedZoomLevel;
@@ -1382,12 +1398,17 @@ WaveformEditorItem::FollowState WaveformEditorItem::followStateLocked(
     ViewFollow::Reattach reattach;
     // Paused, or held at a seek, nothing starts to glide back, wherever a
     // sample puts the playhead.
-    if (m_follow == Follow::Detached && m_clockState.advancing()) {
+    const FollowState state{m_follow, m_glideFrom, m_glideFromFraction};
+    if (m_follow == Follow::Parked && m_clockState.advancing()) {
+        const double span = visibleSpanForZoomLocked(zoomLevel);
+        const double start = std::clamp(state.parkedStart(span), 0.0, m_durationSeconds - span);
+        reattach = ViewFollow::reattachPoint(start, span);
+    } else if (m_follow == Follow::Detached && m_clockState.advancing()) {
         const bool handedOver = m_zoomOutHandoffPending
             && std::abs(zoomLevel - m_zoomLevel) >= 0.0001;
         reattach = reattachPointLocked(!handedOver);
     }
-    return ViewFollow::advance({m_follow, m_glideFrom, m_glideFromFraction}, position, reattach);
+    return ViewFollow::advance(state, position, reattach);
 }
 
 double WaveformEditorItem::detachedStartLocked(double span) const {

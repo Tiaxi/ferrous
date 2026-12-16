@@ -139,8 +139,9 @@ and write tags, use a tool such as [rsgain](https://github.com/complexlogic/rsga
 
 Press `Ctrl+1` for the spectrogram or `Ctrl+2` for the waveform. The wheel zooms
 in and out, down to individual samples in the waveform. In the waveform or
-a **Centered** spectral plot, [drag to scrub](SHORTCUTS.md#scrub-through-a-track)
-through a passage in either direction. Double-click a plot
+a **Centered** spectral plot, [click to mark where playback starts](SHORTCUTS.md#set-a-playback-marker)
+or [drag to scrub](SHORTCUTS.md#scrub-through-a-track) in either direction.
+Releasing the button leaves the marker where you stopped scrubbing. Double-click a plot
 to open its viewer. All plots start at the same time scale. Press `Ctrl+0`
 to return to that scale, or scroll out to see the whole waveform.
 If the waveform shows more time or finer detail than the spectrogram can,

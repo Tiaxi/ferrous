@@ -68,7 +68,7 @@ Item {
         return labels
     }
     property int hoveredLane: -1
-    // Where the pointer is on the plot, in the scene, while a lane has it.
+    // Where the pointer is on the plot, including the seams between lanes.
     property point pointerScenePosition: Qt.point(0, 0)
     // Whether the pointer is on the plot, the seams between its lanes too,
     // or holds a button pressed on it: while it does, the crosshair shows
@@ -180,12 +180,14 @@ Item {
     // pan ends: the hand is the whole plot's, as the drag may go on over
     // another lane.
     property SpectrogramItem _panLane: null
+    property bool playbackMarkerHovered: false
     // The pointer hides once the overlays have faded out, not as they start;
     // hidden, it stays so. While a pan holds the plot it is a closed hand,
     // as over the album art's.
     readonly property int pointerCursorShape: !root.interactiveOverlaysVisible && root.interactiveOverlaysLevel <= 0
         ? Qt.BlankCursor
-        : root.panning ? Qt.ClosedHandCursor : Qt.ArrowCursor
+        : root.panning ? Qt.ClosedHandCursor
+        : root.playbackMarkerHovered ? Qt.PointingHandCursor : Qt.ArrowCursor
     // The crosshair's one x, which every lane draws its line at, the
     // pointer's own too, and what told it: the lane or the seams' area the
     // pointer is on. Only that one takes it back as the pointer leaves it:
@@ -448,11 +450,12 @@ Item {
         hoverEnabled: true
         cursorShape: root.pointerCursorShape
         onPositionChanged: function(mouse) {
-            if (root._seamHovered) {
-                root.shareSeamCrosshair()
-            }
             // In the scene, as the lanes report it.
             const scene = pointerArea.mapToItem(null, mouse.x, mouse.y)
+            if (root._seamHovered) {
+                root.pointerScenePosition = scene
+                root.shareSeamCrosshair()
+            }
             root.notePointerActivity(scene.x, scene.y)
         }
     }

@@ -422,10 +422,25 @@ The glide follows playback time. Switching between centered plots transfers
 the center of a detached view and arms it again for the current playhead.
 
 A [scrub](SHORTCUTS.md#scrub-through-a-track) parks the last drawn range
-on release. Playback starts the glide from the playhead’s fraction of that
-range, without waiting for the pan threshold. A rolling spectrogram shows
-playback history and accepts no scrub gestures. Scrubbing the waveform
-leaves that history alone until the final seek.
+on release. A rolling spectrogram shows playback history and accepts no
+scrub gestures. Scrubbing the waveform leaves that history alone until the
+final seek.
+
+The engine takes the [playback marker](SHORTCUTS.md#set-a-playback-marker)
+and the paused position from the same scrub progress sample. It handles
+Play/Pause in command order, so Space immediately after release can use
+the pending cue before the UI receives a paused snapshot. Subsequent plays
+return to the marker. Like the scrub cue, that jump takes no user seek serial.
+The marker belongs to the current play and is omitted from saved sessions.
+
+The engine numbers each start from a marker before it cues the audio.
+The waveform and centered plots use that number once, even when the first
+snapshot already shows advancing playback. The view holds through preroll.
+For a marker or scrub endpoint between 15% and 85% of the last drawn range,
+the playhead crosses the parked view until it reaches the 85% point. The
+spectrogram keeps decoding around the view’s center until the glide starts.
+In either outer margin, the glide starts at the marker as playback advances.
+An offscreen marker goes straight to the usual following view.
 
 **Switching from centered to rolling** needs a whole view of history behind
 the playhead. A centered session can fill the missing left half. If the session

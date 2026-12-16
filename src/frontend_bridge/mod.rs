@@ -174,6 +174,11 @@ pub enum BridgeCommand {
 
 #[derive(Debug, Clone)]
 pub enum BridgePlaybackCommand {
+    SetPlaybackMarker {
+        track_token: u64,
+        position: Option<Duration>,
+    },
+    TogglePlayPause,
     Scrub(crate::playback::ScrubCommand),
     Play,
     Pause,

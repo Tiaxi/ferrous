@@ -1321,17 +1321,58 @@ void TransportInputSmokeTest::plotScrubUsesPressTimeAndSignedDisplacement() {
     auto *wave = qobject_cast<WaveformEditorItem *>(overlay->property("plot").value<QObject *>());
     QVERIFY(wave);
     const QPoint press = sceneRectOf(overlay).center().toPoint();
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, press - QPoint(80, 0));
+    const QPoint click = press - QPoint(80, 0);
+    auto *marker = overlay->findChild<QQuickItem *>(QStringLiteral("scrubOrigin"));
+    auto *tip = overlay->findChild<QObject *>(QStringLiteral("playbackMarkerToolTip"));
+    auto *tick = window->findChild<QQuickItem *>(QStringLiteral("seekPlaybackMarker"));
+    auto *clear = window->findChild<QObject *>(QStringLiteral("clearPlaybackMarkerAction"));
+    QVERIFY(marker && tip && tick && clear);
+    tip->setProperty("delay", 0);
+    QVERIFY(!marker->isVisible() && !tick->isVisible() && !clear->property("enabled").toBool());
+    const auto marked = [&] { return bridge->property("playbackMarkerSeconds").toDouble(); };
+    const double clickedTime = wave->scrubTimeAt(wave->mapFromScene(click).x());
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, click);
+    QCOMPARE(marked(), clickedTime);
+    QVERIFY(marker->isVisible() && tick->isVisible() && clear->property("enabled").toBool());
     QCOMPARE(bridge->property("scrubStart").toDouble(), -1.0);
+    QCOMPARE(bridge->property("lastSeekSeconds").toDouble(), -1.0);
+    QCOMPARE(bridge->property("toggleCount").toInt(), 0);
+    QTest::keyClick(window, Qt::Key_Space);
+    QCOMPARE(bridge->property("toggleCount").toInt(), 1);
+    QCOMPARE(marked(), clickedTime);
+    viewer->setProperty("visualizationMode", 0);
+    QTRY_VERIFY(!marker->isVisible());
+    QVERIFY(tick->isVisible());
+    viewer->setProperty("visualizationMode", 1);
+    QTRY_VERIFY(marker->isVisible());
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, press);
+    QCOMPARE(marked(), wave->scrubTimeAt(wave->mapFromScene(press).x()));
+    // The hand promises that even a click beside the line clears it.
+    const QPoint beside = press + QPoint(2, 0);
+    QTest::mouseMove(window, beside);
+    QTRY_COMPARE(window->cursor().shape(), Qt::PointingHandCursor);
+    QTRY_VERIFY(tip->property("visible").toBool());
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, beside);
+    QCOMPARE(marked(), -1.0);
+    QTRY_COMPARE(window->cursor().shape(), Qt::ArrowCursor);
+    QTRY_VERIFY(!tip->property("visible").toBool());
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, click);
+    QVERIFY(QMetaObject::invokeMethod(clear, "trigger"));
+    QCOMPARE(marked(), -1.0);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, click);
     const double origin = wave->scrubTimeAt(wave->mapFromScene(press).x());
     QVERIFY(origin > 0);
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, press);
     QTest::mouseMove(window, press + QPoint(60, 0));
     QTRY_VERIFY(bridge->property("scrubbing").toBool());
     QCOMPARE(bridge->property("scrubStart").toDouble(), origin);
+    QCOMPARE(marked(), -1.0);
+    QVERIFY(marker->isVisible());
+    QCOMPARE(marker->property("seconds").toDouble(), origin);
     QVERIFY(bridge->property("scrubRate").toDouble() > 0);
     QTest::mouseMove(window, press);
     QTRY_COMPARE(bridge->property("scrubRate").toDouble(), 0.0);
+    QVERIFY(!overlay->property("markerHovered").toBool());
     QTest::mouseMove(window, press - QPoint(60, 0));
     QTRY_VERIFY(bridge->property("scrubRate").toDouble() < 0);
     QCOMPARE(bridge->property("scrubStart").toDouble(), origin);
@@ -1346,6 +1387,7 @@ void TransportInputSmokeTest::plotScrubUsesPressTimeAndSignedDisplacement() {
     QTest::mouseMove(window, press + QPoint(70, 0));
     QVERIFY(!bridge->property("scrubbing").toBool());
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, press + QPoint(70, 0));
+    QCOMPARE(marked(), -1.0);
 }
 
 void TransportInputSmokeTest::visualizationModeSwitchLeavesTheCornerToTheView() {
@@ -4909,12 +4951,18 @@ void setSharedPosition(PlaybackClock &clock, double seconds, quint64 token = 0) 
 
 void TransportInputSmokeTest::plotScrubAfterFullscreenDoubleClick_data() {
     QTest::addColumn<int>("mode");
-    QTest::newRow("spectrogram") << 0;
-    QTest::newRow("waveform") << 1;
+    QTest::addColumn<bool>("onMeter");
+    QTest::addColumn<bool>("pastCut");
+    QTest::newRow("spectrogram") << 0 << false << false;
+    QTest::newRow("waveform") << 1 << false << false;
+    QTest::newRow("level meter") << 1 << true << false;
+    QTest::newRow("past the cut") << 1 << false << true;
 }
 
 void TransportInputSmokeTest::plotScrubAfterFullscreenDoubleClick() {
     QFETCH(int, mode);
+    QFETCH(bool, onMeter);
+    QFETCH(bool, pastCut);
     PlaybackClock clock;
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
@@ -4925,16 +4973,41 @@ void TransportInputSmokeTest::plotScrubAfterFullscreenDoubleClick() {
     auto *overlay = corner.window->findChild<QQuickItem *>(QStringLiteral("plotScrub"));
     QVERIFY(bridge && overlay);
     bridge->setProperty("viewerFullscreenMode", 1);
+    bridge->setProperty("showLevelMeter", onMeter);
     QVERIFY(shareClock(corner.window, clock, 2.0));
     auto *lane = qobject_cast<SpectrogramItem *>(overlay->property("plot").value<QObject *>());
     if (mode == 0) QVERIFY(lane && movedViewDrawn(corner.window, lane));
     const auto at = [overlay](double fraction) {
         return overlay->mapToScene(QPointF(overlay->width() * fraction, overlay->height() * 0.6)).toPoint();
     };
-    QTest::mouseDClick(corner.window, Qt::LeftButton, Qt::NoModifier, at(0.25));
+    const QPoint click = at(0.6);
+    const double marked = lane ? lane->scrubTimeAt(lane->mapFromScene(click).x())
+                               : corner.waveform->scrubTimeAt(corner.waveform->mapFromScene(click).x());
+    QVERIFY(marked > 0.0);
+    QTest::mouseClick(corner.window, Qt::LeftButton, Qt::NoModifier, click);
+    QCOMPARE(bridge->property("playbackMarkerSeconds").toDouble(), marked);
+    QTest::mouseMove(corner.window, click - QPoint(2, 0));
+    QTRY_COMPARE(corner.window->cursor().shape(), Qt::PointingHandCursor);
+    QTest::mouseMove(corner.window, at(0.25));
+    QTRY_COMPARE(corner.window->cursor().shape(), Qt::ArrowCursor);
+    QPoint target = at(0.25);
+    if (onMeter) {
+        auto *meter = corner.window->findChild<QQuickItem *>(QStringLiteral("levelMeter"));
+        QVERIFY(meter && meter->isVisible());
+        target = sceneRectOf(meter).center().toPoint();
+        QVERIFY(target.x() > sceneRectOf(overlay).right());
+    } else if (pastCut) {
+        target = at(0.95);
+        bridge->setProperty("waveformCoverageSeconds", marked * 1.4);
+        bridge->setProperty("waveformEndsEarly", true);
+        QVERIFY(corner.waveform->scrubTimeAt(corner.waveform->mapFromScene(target).x())
+                > overlay->property("cutSeconds").toDouble());
+    }
+    QTest::mouseDClick(corner.window, Qt::LeftButton, Qt::NoModifier, target);
     auto *fullscreen = viewerWindowNamed(engine, QStringLiteral("spectrogramFullscreenWindow"));
     QVERIFY(fullscreen && QTest::qWaitForWindowActive(fullscreen));
     QTRY_COMPARE(overlay->window(), fullscreen);
+    QCOMPARE(bridge->property("playbackMarkerSeconds").toDouble(), marked);
     if (lane) QVERIFY(movedViewDrawn(fullscreen, lane));
     const QPoint press = at(0.75);
     const double origin = lane ? lane->scrubTimeAt(lane->mapFromScene(press).x())
@@ -5867,11 +5940,8 @@ void TransportInputSmokeTest::laneHeadsCloseOnTheMiddlePress_data() {
 // the hand opened on the press, closed as the pan began and opened again
 // on the release (H20). The closed hand still waits for the pan. A pan
 // across the lanes shows no lane's Mute and Solo, which opened under the
-// hand as it went (H19). A right-click seek after the pan holds the heads
-// as the pan did, until the pointer next moves on its own: a click that
-// came with its pointer's move opened a lane's Mute and Solo as the
-// playhead landed (H22). It holds them from its press with no pan before
-// it too.
+// hand as it went (H19). Once the pointer moves again, right-click seeks
+// in the hovered lane must leave its controls open.
 void TransportInputSmokeTest::laneHeadsCloseOnTheMiddlePress() {
     QFETCH(int, mode);
     QFETCH(bool, drags);
@@ -5887,6 +5957,8 @@ void TransportInputSmokeTest::laneHeadsCloseOnTheMiddlePress() {
     QVERIFY(plotSurface != nullptr);
     QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
     QVERIFY(bridge != nullptr);
+    bridge->setProperty("currentTrackChannels", 2);
+    bridge->setProperty("spectrogramViewMode", 1);
     bridge->setProperty("showSpectrogramCrosshair", true);
     QQuickItem *plot = mode == 0 ? itemNamed(corner.spectrogramSurface, QStringLiteral("spectrogramPaneItem"))
                                  : static_cast<QQuickItem *>(corner.waveform);
@@ -5895,7 +5967,7 @@ void TransportInputSmokeTest::laneHeadsCloseOnTheMiddlePress() {
     QSignalSpy seeked(plot, SIGNAL(seekRequested(double)));
     corner.zoom(4.0);
     const QList<QQuickItem *> heads = itemsNamed(corner.layer, QStringLiteral("plotLaneHead"));
-    QVERIFY2(!heads.isEmpty(), qPrintable(QString::number(heads.size())));
+    QCOMPARE(heads.size(), 2);
     const auto laneHovered = [&]() {
         for (QQuickItem *head : heads) {
             if (head->property("laneHovered").toBool()) return true;
@@ -5930,9 +6002,8 @@ void TransportInputSmokeTest::laneHeadsCloseOnTheMiddlePress() {
     QTest::mouseRelease(window, Qt::MiddleButton, Qt::NoModifier, end);
     QVERIFY(!corner.surface->property("panPressed").toBool());
     QVERIFY(!corner.surface->property("panning").toBool());
-    // Let go, still: nothing opens, also as the events the release brings
-    // are handled.
-    QTest::qWait(50);
+    // Let go, still: nothing opens as the release events are handled.
+    QCoreApplication::processEvents();
     QVERIFY(!laneHovered());
     if (!drags) {
         // The click started autoscroll; another click stops it, which is a
@@ -5942,35 +6013,26 @@ void TransportInputSmokeTest::laneHeadsCloseOnTheMiddlePress() {
         QVERIFY(!laneHovered());
         QTest::mouseRelease(window, Qt::MiddleButton, Qt::NoModifier, end);
         QTRY_VERIFY(!corner.surface->property("autoscrolling").toBool());
-        QTest::qWait(50);
-        QVERIFY(!laneHovered());
-    } else {
-        // A right click elsewhere on the lane, its pointer's move and press
-        // in one: it seeks, and no head opens, through its release and the
-        // frames after it.
-        end += QPoint(-40, 0);
-        QTest::mouseMove(window, end);
-        QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, end);
-        QCOMPARE(seeked.count(), 1);
-        QVERIFY(!laneHovered());
-        QTest::mouseRelease(window, Qt::RightButton, Qt::NoModifier, end);
-        QTest::qWait(50);
+        QCoreApplication::processEvents();
         QVERIFY(!laneHovered());
     }
-    // The pointer moves: the lane under it has its buttons again.
-    QTest::mouseMove(window, end + QPoint(1, 0));
-    QTRY_VERIFY(laneHovered());
-    if (drags) {
-        // With no pan before it, a seek holds them from its press as well.
-        QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, end + QPoint(1, 0));
-        QCOMPARE(seeked.count(), 2);
-        QVERIFY(!laneHovered());
-        QTest::mouseRelease(window, Qt::RightButton, Qt::NoModifier, end + QPoint(1, 0));
-        QTest::qWait(50);
-        QVERIFY(!laneHovered());
-        QTest::mouseMove(window, end + QPoint(2, 0));
-        QTRY_VERIFY(laneHovered());
+    // Even a brief collapse between the press and a one-pixel move
+    // restarts the reveal animation on every seek.
+    QTest::mouseMove(window, from + QPoint(1, 0));
+    QQuickItem *head = heads.first();
+    QTRY_VERIFY(head->property("buttonsRevealed").toBool());
+    QSignalSpy revealChanges(head, SIGNAL(buttonsRevealedChanged()));
+    QVERIFY(revealChanges.isValid());
+    for (int step = 1; step <= 3; ++step) {
+        const QPoint at = from + QPoint(step, 0);
+        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, at);
+        QCOMPARE(seeked.count(), step);
+        QCOMPARE(bridge->property("lastSeekSeconds").toDouble(), seeked.last().first().toDouble());
+        QTest::mouseMove(window, at + QPoint(1, 0));
+        QCOMPARE(revealChanges.count(), 0);
     }
+    QTest::mouseMove(window, corner.away());
+    QTRY_VERIFY(!head->property("buttonsRevealed").toBool());
 }
 
 void TransportInputSmokeTest::movedViewSaysSoInTheViewers_data() {

@@ -396,6 +396,7 @@ qt_add_qml_module(ferrous_ui_qml
         qml/viewers/AlbumArtViewerShell.qml
         qml/viewers/SpectralPairOverlay.qml
         qml/viewers/PlotLayer.qml
+        qml/components/PlaybackMarker.qml
         qml/viewers/ScrubOverlay.qml
         qml/viewers/SpectrogramSurface.qml
         qml/viewers/SpectrogramViewerShell.qml

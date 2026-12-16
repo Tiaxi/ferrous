@@ -220,7 +220,32 @@ impl PlaybackSnapshot {
         true
     }
 
+    fn set_playback_marker(&mut self, token: u64, position: Option<Duration>) {
+        if token != 0
+            && token == self.track_token
+            && position.is_none_or(|at| self.duration.is_zero() || at <= self.duration)
+        {
+            self.replace_marker(position);
+        }
+    }
+
+    fn replace_marker(&mut self, position: Option<Duration>) {
+        self.playback_marker = position;
+        self.marker_play_serial = 0;
+    }
+
+    fn begin_marker_play(&mut self, counter: &mut u64) -> Option<Duration> {
+        let position = self.playback_marker?;
+        if self.state == PlaybackState::Playing {
+            return None;
+        }
+        *counter = counter.wrapping_add(1);
+        self.marker_play_serial = *counter;
+        Some(position)
+    }
+
     fn enter_source(&mut self, index: usize, kind: &TrackChangeKind) {
+        self.replace_marker(None);
         if matches!(kind, TrackChangeKind::Manual | TrackChangeKind::AudioTrack)
             || self.current_queue_index != Some(index)
         {
@@ -254,6 +279,11 @@ pub struct PlaybackSnapshot {
     pub scrub_travel: Duration,
     /// Nonzero while the scrub output owns the playhead.
     pub scrub_id: u64,
+    /// Where the next Play starts. Scoped to this play, never saved.
+    pub playback_marker: Option<Duration>,
+    /// Nonzero for a Play from this marker, including its paused preroll.
+    /// Snapshots can skip the transition from Paused to Playing.
+    pub marker_play_serial: u64,
     /// Signed source seconds per output second at the sampled position.
     pub scrub_rate: f64,
     pub state: PlaybackState,
@@ -354,6 +384,11 @@ pub enum PlaybackCommand {
         track_token: u64,
         number: u32,
     },
+    SetPlaybackMarker {
+        track_token: u64,
+        position: Option<Duration>,
+    },
+    TogglePlayPause,
     Scrub(ScrubCommand),
     /// Replace the queue with `paths` and open its first row from its
     /// start, keeping the playback state: a stopped player stays stopped
@@ -445,9 +480,8 @@ pub enum PlaybackCommand {
     Play,
     Pause,
     Stop,
-    /// Seek in the current track. Ignored while stopped: Play starts a
-    /// stopped track from its beginning. A burst of seeks lands only at
-    /// the last target.
+    /// Seek in the current track. Ignored while stopped. A burst of seeks
+    /// lands only at the last target.
     Seek(Duration),
     /// Open the current track, which is stopped, paused at `position`, as
     /// a restored session does; the position is applied like a seek but
@@ -490,7 +524,12 @@ impl PlaybackCommand {
     fn interrupts_scrub(&self) -> bool {
         matches!(
             self,
-            Self::Play | Self::Pause | Self::Seek(_) | Self::Next | Self::Previous
+            Self::Play
+                | Self::TogglePlayPause
+                | Self::Pause
+                | Self::Seek(_)
+                | Self::Next
+                | Self::Previous
         )
     }
 
@@ -1310,6 +1349,50 @@ mod tests {
         assert_eq!(parked.position, Duration::from_secs(30));
         assert_eq!(parked.scrub_travel, Duration::from_secs(10));
         assert_eq!(parked.track_token, loaded.track_token);
+        assert_eq!(parked.playback_marker, Some(parked.position));
+        assert_eq!(parked.marker_play_serial, 0);
+        engine.command(PlaybackCommand::TogglePlayPause);
+        let resumed = recv_snapshot(&rx).unwrap();
+        assert_eq!(resumed.state, PlaybackState::Playing);
+        assert_ne!(resumed.marker_play_serial, 0);
+        clock.advance(Duration::from_secs(3));
+        engine.command(PlaybackCommand::TogglePlayPause);
+        let paused = recv_snapshot(&rx).unwrap();
+        assert_eq!(paused.position, parked.position + Duration::from_secs(3));
+        engine.command(PlaybackCommand::Play);
+        let replay = recv_snapshot(&rx).unwrap();
+        assert_eq!(replay.position, parked.position);
+        assert_ne!(replay.marker_play_serial, resumed.marker_play_serial);
+    }
+
+    #[test]
+    fn playback_marker_belongs_to_one_play_and_yields_to_manual_positioning() {
+        let (engine, rx, _) = make_clocked_engine();
+        engine.command(PlaybackCommand::LoadQueue(vec![PathBuf::from(
+            "/fixture/a.wav",
+        )]));
+        let loaded = recv_snapshot(&rx).unwrap();
+        let marker = Some(Duration::from_secs(12));
+        let set = PlaybackCommand::SetPlaybackMarker {
+            track_token: loaded.track_token,
+            position: marker,
+        };
+        engine.command(set.clone());
+        let stopped = recv_snapshot(&rx).unwrap();
+        assert_eq!(stopped.playback_marker, marker);
+        assert_eq!(stopped.position, Duration::ZERO);
+        engine.command(PlaybackCommand::TogglePlayPause);
+        assert_eq!(Some(recv_snapshot(&rx).unwrap().position), marker);
+        engine.command(PlaybackCommand::Seek(Duration::from_secs(5)));
+        assert_eq!(recv_snapshot(&rx).unwrap().playback_marker, None);
+        engine.command(set.clone());
+        assert_eq!(recv_snapshot(&rx).unwrap().position, Duration::from_secs(5));
+        engine.command(PlaybackCommand::Stop);
+        assert_eq!(recv_snapshot(&rx).unwrap().playback_marker, None);
+        engine.command(PlaybackCommand::PlayAt(0));
+        assert_ne!(recv_snapshot(&rx).unwrap().track_token, loaded.track_token);
+        engine.command(set);
+        assert_eq!(recv_snapshot(&rx).unwrap().playback_marker, None);
     }
 
     #[test]

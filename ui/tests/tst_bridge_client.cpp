@@ -2162,6 +2162,7 @@ void BridgeClientTest::bridgeProtocolMatchesRust() {
     QCOMPARE(encodeChannelLevel(token, 3, ChannelSilence), bytes("CmdSetChannelLevel"));
     QCOMPARE(encodeCommandU64(CmdResetChannelLevels, token), bytes("CmdResetChannelLevels"));
     QCOMPARE(encodeMoggMode(token, true), bytes("CmdSetMoggMode"));
+    QCOMPARE(encodePlaybackMarker(token, 1.25), bytes("CmdSetPlaybackMarker"));
     QCOMPARE(encodeChannelPan(token, 6, -87), bytes("CmdSetChannelPan"));
     QCOMPARE(encodeCommandU64(CmdResetChannelPans, token), bytes("CmdResetChannelPans"));
 
@@ -2193,6 +2194,8 @@ void BridgeClientTest::bridgeProtocolMatchesRust() {
     QCOMPARE(channels.playback.soloedChannelsMask, 8u);
     QCOMPARE(channels.playback.channelLevels, QList<int>({0, 12, ChannelSilence}));
     QVERIFY(channels.playback.automaticMoggLayout);
+    QCOMPARE(channels.playback.playbackMarkerSeconds, 1.25);
+    QCOMPARE(channels.playback.markerPlaySerial, 12u);
     QCOMPARE(channels.playback.panChannels, 6);
     QCOMPARE(channels.playback.channelPans, QList<int>({-87, 100}));
 }
@@ -8480,6 +8483,11 @@ void BridgeClientTest::scrubCommandsStayWithTheirGestureAndLeaveTheSeekSerialAlo
     QCOMPARE(commands.at(0), encodeScrub(CmdBeginScrub, 1, 0.5, 7, 3.0));
     QCOMPARE(commands.at(1), encodeScrub(CmdScrubRate, 1, -0.2));
     QCOMPARE(commands.at(2), encodeScrub(CmdEndScrub, 1));
+    client.togglePlayPause();
+    QCOMPARE(commands.takeLast(), encodeCommandNoPayload(CmdTogglePlayPause));
+    MprisController controller(&client);
+    controller.playPause();
+    QCOMPARE(commands.takeLast(), encodeCommandNoPayload(CmdTogglePlayPause));
     QCOMPARE(client.m_seeksSent, quint64(0));
     snapshot.playback.state = 2;
     snapshot.playback.positionAdvancing = false;
@@ -8501,7 +8509,22 @@ void BridgeClientTest::scrubCommandsStayWithTheirGestureAndLeaveTheSeekSerialAlo
     snapshot.playback.scrubId = 0;
     snapshot.playback.scrubRate = 0.0;
     snapshot.playback.positionSeconds = 2.49;
+    snapshot.playback.playbackMarkerSeconds = 2.49;
     client.processBinarySnapshot(snapshot);
+    QCOMPARE(client.playbackMarkerSeconds(), 2.49);
+    QCOMPARE(client.playbackClock()->state().markerPlaySerial, 0u);
+    snapshot.playback.markerPlaySerial = 1;
+    client.processBinarySnapshot(snapshot);
+    QCOMPARE(client.playbackClock()->state().markerPlaySerial, 1u);
+    QCOMPARE(client.playbackClock()->state().markerSeconds, 2.49);
+    client.setPlaybackMarker(1.25);
+    QCOMPARE(commands.takeLast(), encodePlaybackMarker(7, 1.25));
+    client.setPlaybackMarker(-1.0);
+    QCOMPARE(commands.takeLast(), encodeCommandU64(CmdSetPlaybackMarker, 7));
+    snapshot.playback.playbackMarkerSeconds = -1;
+    snapshot.playback.markerPlaySerial = 0;
+    client.processBinarySnapshot(snapshot);
+    QCOMPARE(client.playbackMarkerSeconds(), -1.0);
     QVERIFY(!client.scrubbing());
     QVERIFY(!client.playbackClock()->advancing());
     QCOMPARE(clockPosition(client), 2.49);

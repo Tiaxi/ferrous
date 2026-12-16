@@ -816,19 +816,19 @@ ApplicationWindow {
         icon.name: playbackController.isPlaying ? "media-playback-pause" : "media-playback-start"
         // Text fields take Space for typing before shortcuts see it.
         defaultKeyBindings: ["Space"]
-        onTriggered: playbackController.togglePlayPause()
+        onTriggered: uiBridge.togglePlayPause()
     }
     Action {
         id: playAction
         text: I18n.i18nc("@action:inmenu", "Play")
         icon.name: "media-playback-start"
-        onTriggered: uiBridge.play()
+        onTriggered: uiBridge.togglePlayPause()
     }
     Action {
         id: pauseAction
         text: I18n.i18nc("@action:inmenu", "Pause")
         icon.name: "media-playback-pause"
-        onTriggered: uiBridge.pause()
+        onTriggered: uiBridge.togglePlayPause()
     }
     Components.ShortcutAction {
         id: stopAction
@@ -894,6 +894,16 @@ ApplicationWindow {
         defaultKeyBindings: ["Shift+Right"]
         enabled: playbackController.canSeek
         onTriggered: playbackController.seekBy(root.keyboardSeekStepSeconds)
+    }
+    Components.ShortcutAction {
+        id: clearPlaybackMarkerAction
+        objectName: "clearPlaybackMarkerAction"
+        shortcutId: "clear_playback_marker"
+        overrides: root.keyboardShortcutOverrides
+        text: I18n.i18nc("@action:inmenu", "Clear Playback &Marker")
+        icon.name: "dialog-cancel"
+        enabled: uiBridge.playbackMarkerSeconds >= 0
+        onTriggered: uiBridge.setPlaybackMarker(-1)
     }
     Components.ShortcutAction {
         id: shuffleAction
@@ -1090,7 +1100,8 @@ ApplicationWindow {
             title: I18n.i18nc("@title:group keyboard shortcuts of the Playback menu", "Playback"),
             actions: [
                 playPauseAction, stopAction, stopAfterCurrentAction, previousAction, nextAction,
-                seekBackwardAction, seekForwardAction, shuffleAction, repeatOffAction, repeatOneAction, repeatAllAction,
+                seekBackwardAction, seekForwardAction, clearPlaybackMarkerAction,
+                shuffleAction, repeatOffAction, repeatOneAction, repeatAllAction,
                 volumeUpAction, volumeDownAction, muteAction
             ]
         },
@@ -1122,7 +1133,7 @@ ApplicationWindow {
     // the main window's shortcuts, so they repeat these.
     readonly property var viewerActions: [
         playPauseAction, stopAction, previousAction, nextAction,
-        seekBackwardAction, seekForwardAction,
+        seekBackwardAction, seekForwardAction, clearPlaybackMarkerAction,
         volumeUpAction, volumeDownAction, muteAction,
         visualizationViewerAction, albumArtViewerAction,
         spectrogramModeAction, waveformModeAction, spectralPanModeAction, spectralPhaseModeAction, resetZoomAction, followPlayheadAction,
@@ -1279,6 +1290,7 @@ ApplicationWindow {
             MenuSeparator {}
             Components.AppMenuItem { action: seekBackwardAction }
             Components.AppMenuItem { action: seekForwardAction }
+            Components.AppMenuItem { action: clearPlaybackMarkerAction }
             MenuSeparator {}
             Components.AppMenuItem { action: shuffleAction }
             // A heading starts a group, as View's Visualization does:
@@ -1587,6 +1599,7 @@ ApplicationWindow {
             setAppVolume: playbackController.setAppVolume
             normalizedVolumeValue: playbackController.normalizedVolumeValue
             seekCommitted: playbackController.seekCommitted
+            playbackMarkerSeconds: root.uiBridge.playbackMarkerSeconds
             viewPlot: visualizationSurface.viewBandPlot
         }
 
@@ -1756,6 +1769,8 @@ ApplicationWindow {
         readonly property size reservedCorner: visualizationSurface.inViewer
             ? spectrogramViewerShell.reservedCorner
             : Qt.size(plotLayer.reservedCorner.width - plotLayer.meterWidth, plotLayer.reservedCorner.height)
+        function plotDoubleClicked() { scrub.cancelClick() }
+
         readonly property bool spectrogramShown: viewerController.shownMode !== 1
         // Whether the shown plot draws nothing of another size: the
         // spectrogram's canvas is rasterized for its size and zoom (its
@@ -2119,15 +2134,12 @@ ApplicationWindow {
             laneHeadBounds: plotLayer.lowestLaneHeadBounds
             laneHeadsFoot: plotLayer.laneHeadsFoot
             markerSeconds: plotLayer.cutSeconds
+            playbackMarkerHovered: scrub.markerHovered
             crosshairLevel: scrub.engaged ? 0 : plotLayer.crosshairLevel
             uiBridge: root.uiBridge
             uiPalette: root.uiPalette
             clock: playbackController.playbackClock
-            // A seek on the plot holds its lane heads as a pan does.
-            seekCommitted: function(seconds) {
-                plotLayer.plotSeeked()
-                playbackController.seekCommitted(seconds)
-            }
+            seekCommitted: playbackController.seekCommitted
         }
 
         Viewers.WaveformSurface {
@@ -2153,15 +2165,12 @@ ApplicationWindow {
             reservedCorner: visualizationSurface.reservedCorner
             laneHeadBounds: plotLayer.lowestLaneHeadBounds
             markerSeconds: plotLayer.cutSeconds
+            playbackMarkerHovered: scrub.markerHovered
             crosshairLevel: scrub.engaged ? 0 : plotLayer.crosshairLevel
             uiBridge: root.uiBridge
             uiPalette: root.uiPalette
             clock: playbackController.playbackClock
-            // A seek on the plot holds its lane heads as a pan does.
-            seekCommitted: function(seconds) {
-                plotLayer.plotSeeked()
-                playbackController.seekCommitted(seconds)
-            }
+            seekCommitted: playbackController.seekCommitted
         }
 
         Viewers.ScrubOverlay {
@@ -2170,15 +2179,17 @@ ApplicationWindow {
             z: 1.25
             width: plotLayer.plotWidth
             height: parent.height
-            enabled: (!visualizationSurface.spectrogramShown || root.uiBridge.spectrogramDisplayMode === 1)
-                && !visualizationSurface.panPressed && !visualizationSurface.autoscrolling
+            visible: !visualizationSurface.spectrogramShown || root.uiBridge.spectrogramDisplayMode === 1
+            enabled: visible && !visualizationSurface.panPressed && !visualizationSurface.autoscrolling
             bridge: root.uiBridge
             plot: visualizationSurface.spectrogramShown ? spectrogramSurface.viewPlot : waveformSurface.waveformItem
             colors: plotLayer.plotColors
             dark: visualizationSurface.spectrogramShown || waveformSurface._plotIsDark
             topInset: plotLayer.topInset
             cutSeconds: plotLayer.cutSeconds
-            onEngagedChanged: if (engaged) plotLayer.plotSeeked()
+            hoverPosition: plotLayer.pointerPosition
+            hoverOnPlot: plotLayer.plotPointerOn && plotLayer.controlsVisible && !plotLayer.plateHovered
+            onEngagedChanged: if (engaged) plotLayer.scrubStarted()
         }
 
         // A press of any button, or the wheel, on the plot in the pane takes

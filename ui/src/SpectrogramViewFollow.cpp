@@ -19,7 +19,8 @@ qint64 steadyMs() {
 bool sameClockState(const PlaybackClockState &a, const PlaybackClockState &b) {
     return a.anchorSeconds == b.anchorSeconds && a.anchorNs == b.anchorNs && a.rate == b.rate
         && a.durationSeconds == b.durationSeconds && a.trackToken == b.trackToken
-        && a.epoch == b.epoch && a.scrubbing == b.scrubbing;
+        && a.epoch == b.epoch && a.scrubbing == b.scrubbing
+        && a.markerPlaySerial == b.markerPlaySerial;
 }
 
 } // namespace
@@ -39,11 +40,9 @@ SpectrogramViewFollow::Snapshot SpectrogramViewFollow::snapshot() const {
     if (m_state.mode == ViewFollow::Mode::Detached && m_panning) {
         snapshot.panPointerSeconds = m_panPointerSeconds;
     }
-    if (m_state.mode == ViewFollow::Mode::Detached && !heldLocked() && playingLocked()) {
-        const ViewFollow::Reattach reattach = reattachPointLocked();
-        snapshot.reattachSeconds = reattach.seconds;
-        snapshot.reattachFraction = reattach.fraction;
-    }
+    const ViewFollow::Reattach reattach = reattachPointLocked();
+    snapshot.reattachSeconds = reattach.seconds;
+    snapshot.reattachFraction = reattach.fraction;
     return snapshot;
 }
 
@@ -104,6 +103,12 @@ void SpectrogramViewFollow::setGeometry(double spanSeconds, ViewFollow::Edge edg
             && edge.columns == m_edge.columns && edge.shownColumns == m_edge.shownColumns) {
             return;
         }
+        // Playback can cross a parked view. Zoom around the playhead
+        // where it is now, even if it has moved away from the marker.
+        if (m_state.mode == ViewFollow::Mode::Parked && m_spanSeconds > 0.0 && spanSeconds != m_spanSeconds) {
+            m_anchorFraction = (position - detachedLeftLocked()) / m_spanSeconds;
+            m_anchorSeconds = position;
+        }
         m_spanSeconds = spanSeconds;
         m_edge = edge;
         m_endSeconds = endSeconds;
@@ -150,11 +155,7 @@ void SpectrogramViewFollow::settle(double position) {
         if (m_state.mode == ViewFollow::Mode::Playhead) {
             return;
         }
-        const ViewFollow::Reattach reattach =
-            m_state.mode == ViewFollow::Mode::Detached && !heldLocked() && playingLocked()
-            ? reattachPointLocked()
-            : ViewFollow::Reattach{};
-        const ViewFollow::State next = ViewFollow::advance(m_state, position, reattach);
+        const ViewFollow::State next = ViewFollow::advance(m_state, position, reattachPointLocked());
         if (next.mode == m_state.mode) {
             return;
         }
@@ -194,10 +195,13 @@ void SpectrogramViewFollow::clockChanged(const PlaybackClockState &next, qint64 
         if (!known) return;
         const bool trackChanged = next.trackToken != previous.trackToken;
         const bool explicitSeek = next.epoch != previous.epoch || trackChanged;
-        if (previous.scrubbing && !next.scrubbing && !next.advancing() && !explicitSeek) {
+        const bool markerPlay = next.startsMarkerPlayAfter(previous);
+        if (markerPlay || (previous.scrubbing && !next.scrubbing && !next.advancing() && !explicitSeek)) {
             reattachLocked();
-            m_state = ViewFollow::parkScrub(
-                next.positionAt(nowNs), drawnRange.first, drawnRange.second);
+            m_state = markerPlay
+                ? ViewFollow::playMarker(next.markerSeconds, drawnRange.first, drawnRange.second,
+                                         next.durationSeconds, next.advancing())
+                : ViewFollow::parkScrub(next.positionAt(nowNs), drawnRange.first, drawnRange.second);
             // Keep the playhead at the same place in the width as zoom
             // changes. Holding the old left edge would zoom it out of view.
             m_anchorSeconds = m_state.glideFrom;
@@ -208,9 +212,19 @@ void SpectrogramViewFollow::clockChanged(const PlaybackClockState &next, qint64 
             // unchanged. The decoder follows the scrub again immediately.
             reattachLocked();
             placementChanged = true;
-        } else if (m_state.mode == ViewFollow::Mode::Parked && next.advancing() && !explicitSeek) {
-            m_state.mode = ViewFollow::Mode::Gliding;
-            placementChanged = true;
+        } else if (m_state.mode == ViewFollow::Mode::Parked && next.advancing()
+                   && (!explicitSeek || (!trackChanged && next.markerPlaySerial != 0))) {
+            // Only a start in a margin glides immediately. Zoom may have
+            // clamped the parked view to a track boundary since the cue.
+            if (!previous.advancing()) {
+                const double start = detachedLeftLocked();
+                m_state = ViewFollow::playMarker(previous.positionAt(nowNs), start,
+                                                 start + m_spanSeconds, m_endSeconds, true);
+            }
+            // Commit a crossing even if playback pauses before the next
+            // frame can settle the view and release the decode anchor.
+            m_state = ViewFollow::advance(m_state, next.positionAt(nowNs), reattachPointLocked());
+            placementChanged = m_state.mode != ViewFollow::Mode::Parked;
         } else if (m_state.mode == ViewFollow::Mode::Playhead) {
             return;
         } else {
@@ -278,8 +292,11 @@ double SpectrogramViewFollow::detachedLeftLocked() const {
 }
 
 ViewFollow::Reattach SpectrogramViewFollow::reattachPointLocked() const {
-    if (m_spanSeconds <= 0.0) {
+    if (!ViewFollow::stationary(m_state.mode) || heldLocked() || !playingLocked() || m_spanSeconds <= 0.0) {
         return {};
+    }
+    if (m_state.mode == ViewFollow::Mode::Parked) {
+        return ViewFollow::reattachPoint(detachedLeftLocked(), m_spanSeconds);
     }
     return ViewFollow::reattachOf(m_reattachArm, shownLeftLocked(), m_spanSeconds, m_edge);
 }

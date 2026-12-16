@@ -55,7 +55,8 @@ std::optional<qint64> PlaybackClockState::reachesAt(double position) const {
 void PlotPlaybackPosition::clockChanged(
     const PlaybackClockState &previous, const PlaybackClockState &next) {
     if (previous.epoch != next.epoch || previous.trackToken != next.trackToken
-        || previous.scrubbing || next.scrubbing || next.anchorSeconds == 0.0) {
+        || previous.scrubbing || next.scrubbing || next.startsMarkerPlayAfter(previous)
+        || next.anchorSeconds == 0.0) {
         *this = {};
         return;
     }
@@ -103,6 +104,9 @@ void PlaybackClock::applySample(const PlaybackSample &sample, bool jump) {
         : 0.0;
     sampled.trackToken = sample.trackToken;
     sampled.scrubbing = sample.scrubbing;
+    sampled.markerPlaySerial = sample.markerPlaySerial;
+    sampled.markerSeconds = sample.markerSeconds;
+    jump = jump || sampled.startsMarkerPlayAfter(m_state);
     sampled.anchorSeconds = std::isfinite(sample.positionSeconds)
         ? std::max(0.0, sample.positionSeconds)
         : 0.0;

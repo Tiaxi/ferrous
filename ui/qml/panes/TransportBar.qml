@@ -69,6 +69,7 @@ ToolBar {
     // together once a frame as the view moves; the band reads both from it,
     // so its bindings run once a frame rather than once for each end.
     property QtObject viewPlot: null
+    property real playbackMarkerSeconds: -1
     readonly property alias seekPressed: seekSlider.pressed
     // The time of one device pixel of the seek bar's playhead: the smallest
     // move of the position it shows, so the position needs to change no more
@@ -1591,6 +1592,16 @@ ToolBar {
                             && x + width > seekSlider.playheadX - clear
                             && x < seekSlider.playheadX + seekSlider.playheadLineWidth + clear
                     }
+                }
+
+                Components.PlaybackMarker {
+                    objectName: "seekPlaybackMarker"
+                    dark: root.themeIsDark
+                    visible: root.playbackMarkerSeconds >= 0 && seekSlider.durationKnown
+                    height: seekSlider.playheadHeight
+                    y: root.snapped((parent.height - height) / 2)
+                    x: Math.min(parent.width - 1, Math.floor(seekSlider.barPixelOf(root.playbackMarkerSeconds)
+                        / seekSlider.windowDevicePixelRatio)) + 0.5
                 }
 
                 // The playhead: its casing, cut to the bar at either end,

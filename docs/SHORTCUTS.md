@@ -79,6 +79,29 @@ Use `Up` and `Down` to choose one. `Left` widens the column to its right,
 The wheel zooms the plot around the playhead. After you pan away, it zooms around
 the pointer. A band on the seek bar shows which part of the track you’re looking at.
 
+### Set a playback marker
+
+Click the waveform or a **Centered** spectral plot to mark where Play starts.
+You can do this while playing, paused or stopped. The click leaves the playhead
+where it is. A dotted yellow line marks the position on the plot and seek bar.
+
+Press `Space` to pause as usual. Press it again to play from the marker.
+To listen to the same passage again, pause and play again. Without a marker,
+playback resumes where you paused.
+
+Play moves the playhead straight to the marker. In the middle 70% of the
+plot, the view stays still until the playhead reaches 85% of the way across.
+Then the plot glides back to following the playhead. Near either edge, the
+glide starts immediately. Pausing freezes the view. If the marker is offscreen,
+the plot jumps to it immediately.
+
+Click elsewhere on the plot to move the marker. Hover near the dotted line
+to highlight the area you can click to clear it. You can also choose
+**Playback › Clear Playback Marker** or assign a shortcut
+to this action in **Configure Keyboard Shortcuts**. Seeking, stopping and
+starting another track or a new repeat also clear the marker. Zooming, panning
+and switching views keep it. In **Rolling** mode it appears only on the seek bar.
+
 ### Scrub through a track
 
 In the waveform or a **Centered** spectral plot, hold the left mouse button
@@ -88,10 +111,10 @@ The farther you drag, the faster it plays, up to normal speed.
 Hold the pointer still to keep that speed. Move it back to the press position
 to slow to silence. The playhead shows what you hear.
 
-Release to pause there, even if the track was stopped when you began.
-The view stays where you left it, ready for another scrub. Press `Space` to
-play from that point. The waveform and **Centered** plots glide back to
-following the playhead. A single click leaves playback alone.
+Release to pause and set the [playback marker](#set-a-playback-marker)
+where the scrub ended, replacing any previous marker. This works even if
+the track was stopped when you began. The view stays where you left it,
+ready for another scrub. Press `Space` to play from that point.
 
 **Rolling** shows playback history. To scrub, switch to the waveform or
 choose **Centered** in [Visualization settings](FEATURES.md#spectrogram-and-waveform).

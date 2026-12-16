@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
-import QtQuick.Shapes
+import "../components" as Components
 import FerrousUi
 import org.kde.kirigami as Kirigami
 
@@ -13,21 +13,38 @@ Item {
     required property bool dark
     required property real topInset
     required property real cutSeconds
+    required property point hoverPosition
+    required property bool hoverOnPlot
+    readonly property real markerMargin: 4
+    readonly property bool markerHovered: enabled && !engaged && hoverOnPlot
+        && markerAt(hoverPosition.x)
+
+    function markerAt(x) {
+        return line.visible && x >= 0 && x < width && Math.abs(line.x - x) <= markerMargin
+    }
+
     property real origin: -1
     property int percent: 0
     property bool engaged: false
     property bool armed: false
+    property bool clickable: false
     property real pressedPlay: 0
     readonly property string track: bridge.currentTrackPath
-    onTrackChanged: finish()
+    onTrackChanged: resetGesture()
     // Stop, a transport command, an output change or a failed decoder
     // can end the gesture before the button comes up.
     readonly property bool outputActive: bridge.scrubbing
     onOutputActiveChanged: if (!outputActive) finish()
-    onPlotChanged: finish()
-    onVisibleChanged: if (!visible) finish()
-    onEnabledChanged: if (!enabled) finish()
+    onPlotChanged: resetGesture()
+    onVisibleChanged: if (!visible) resetGesture()
+    onEnabledChanged: if (!enabled) resetGesture()
     Component.onDestruction: finish()
+
+    function resetGesture() {
+        clickable = false
+        clickedPlay = -1
+        finish()
+    }
 
     function finish() {
         armed = false
@@ -50,6 +67,8 @@ Item {
                 finish()
                 return
             }
+            clickable = false
+            clickedPlay = -1
             percent = speed
             engaged = bridge.beginScrub(origin, speed / 100)
             armed = engaged
@@ -72,11 +91,14 @@ Item {
             if (transition !== PointerDevice.GrabPassive)
                 return
             root.finish()
+            root.clickable = false
             if (root.plot && root.track.length > 0) {
                 root.pressedPlay = root.bridge.currentPlaySerial
                 root.origin = root.plot.scrubTimeAt(eventPoint.position.x)
                 root.armed = root.origin >= 0
                     && (root.cutSeconds < 0 || root.origin < root.cutSeconds)
+                root.hitMarker = root.markerAt(eventPoint.position.x)
+                root.clickable = root.armed || root.hitMarker
             }
         }
         onActiveChanged: if (!active) root.finish()
@@ -86,26 +108,64 @@ Item {
         }
     }
 
-    Shape {
+    // A click is effective on release, even if Space follows immediately.
+    // The viewer recognizes a double-click on the second press, before
+    // reparenting the plot. Restore what the first click replaced.
+    property real previousMarker: -1
+    property real clickedPlay: -1
+    property bool hitMarker: false
+    function cancelClick() {
+        // The viewer also accepts double-clicks outside the plot (meter).
+        if (pointer.active && clickedPlay === bridge.currentPlaySerial)
+            bridge.setPlaybackMarker(previousMarker)
+        resetGesture()
+    }
+
+    TapHandler {
+        acceptedButtons: Qt.LeftButton
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        onTapped: {
+            root.clickedPlay = -1
+            if (!root.clickable || root.pressedPlay !== root.bridge.currentPlaySerial)
+                return
+            root.previousMarker = root.bridge.playbackMarkerSeconds
+            root.clickedPlay = root.pressedPlay
+            root.bridge.setPlaybackMarker(root.hitMarker ? -1 : root.origin)
+        }
+    }
+
+    // Show the whole click target without taking hover from the plot.
+    Rectangle {
+        visible: root.markerHovered
+        x: Math.max(0, line.x - root.markerMargin)
+        width: Math.min(root.width, line.x + root.markerMargin) - x
+        height: root.height
+        color: line.ink
+        opacity: 0.22
+    }
+
+    Components.PlainToolTip {
+        objectName: "playbackMarkerToolTip"
+        message: I18n.i18nc("@info:tooltip", "Click to clear playback marker")
+        visible: root.markerHovered && !pointer.active
+        delay: Kirigami.Units.toolTipDelay
+        readonly property real gap: root.markerMargin + Kirigami.Units.largeSpacing
+        x: !root.markerHovered ? 0 : line.x + gap + implicitWidth <= root.width
+            ? line.x + gap : line.x - gap - implicitWidth
+        y: !root.markerHovered ? 0
+            : Math.max(0, Math.min(root.height - implicitHeight, root.hoverPosition.y - implicitHeight / 2))
+    }
+
+    Components.PlaybackMarker {
         id: line
         objectName: "scrubOrigin"
-        readonly property real start: root.engaged && root.plot ? root.plot.visibleStartSeconds : NaN
-        readonly property real end: root.engaged && root.plot ? root.plot.visibleEndSeconds : NaN
-        visible: root.engaged && end > start && root.origin >= start && root.origin < end
-        x: visible ? Math.floor((root.origin - start) * root.width / (end - start)) + 0.5 : 0
+        dark: root.dark
+        readonly property real seconds: root.engaged ? root.origin : root.bridge.playbackMarkerSeconds
+        readonly property real start: seconds >= 0 && root.plot ? root.plot.visibleStartSeconds : NaN
+        readonly property real end: seconds >= 0 && root.plot ? root.plot.visibleEndSeconds : NaN
+        visible: end > start && seconds >= start && seconds < end
+        x: visible ? Math.floor((seconds - start) * root.width / (end - start)) + 0.5 : 0
         height: root.height
-        width: 1
-        ShapePath {
-            strokeColor: root.dark ? "#ffdf42" : "#795000"
-            strokeWidth: 1
-            strokeStyle: ShapePath.DashLine
-            dashPattern: [1, 3]
-            capStyle: ShapePath.RoundCap
-            fillColor: "transparent"
-            startX: 0
-            startY: 0
-            PathLine { x: 0; y: line.height }
-        }
     }
 
     Rectangle {
