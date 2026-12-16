@@ -402,8 +402,6 @@ private slots:
     void stopSnapshotClearsPendingSeekWindow();
     void aCenteredRingShowingTheWholeTrackSurvivesStopAndPlay();
     void asyncImageFileDetailsRequestCachesAndSignals();
-    void asyncImageFileDetailsAcceptsImageProviderUrl();
-    void imageFileDetailsTellEmbeddedCoversFromFolderImages();
     void itunesArtworkUrlRequestsLargestRendition_data();
     void itunesArtworkUrlRequestsLargestRendition();
     void itunesArtworkUrlRejectsUnexpectedSources_data();
@@ -8877,115 +8875,6 @@ void BridgeClientTest::asyncImageFileDetailsRequestCachesAndSignals() {
     QCOMPARE(result.value(QStringLiteral("path")).toString(), QFileInfo(sourcePath).canonicalFilePath());
     QCOMPARE(client.cachedImageFileDetails(CoverImageProvider::urlForPath(sourcePath)
                                            + QStringLiteral("#w=600&r=3")), result);
-}
-
-void BridgeClientTest::asyncImageFileDetailsAcceptsImageProviderUrl() {
-    BridgeClient client;
-    isolateBridgeClient(client);
-
-    QTemporaryDir tempDir;
-    QVERIFY(tempDir.isValid());
-
-    const QString sourcePath = tempDir.filePath(QStringLiteral("front #1? %20.png"));
-    QImage image(80, 60, QImage::Format_RGB32);
-    image.fill(Qt::blue);
-    QVERIFY(image.save(sourcePath, "PNG"));
-
-    const QString providerUrl = CoverImageProvider::urlForPath(sourcePath, 9);
-    QSignalSpy detailsSpy(&client, SIGNAL(imageFileDetailsChanged(QString)));
-
-    client.requestImageFileDetails(providerUrl);
-
-    QTRY_VERIFY_WITH_TIMEOUT(detailsSpy.count() > 0, 3000);
-
-    const QVariantMap byLocalPath = client.cachedImageFileDetails(sourcePath);
-    const QVariantMap byProviderUrl = client.cachedImageFileDetails(providerUrl);
-    QCOMPARE(byLocalPath.value(QStringLiteral("fileName")).toString(), QStringLiteral("front #1? %20.png"));
-    QCOMPARE(byLocalPath.value(QStringLiteral("width")).toInt(), 80);
-    QCOMPARE(byLocalPath.value(QStringLiteral("height")).toInt(), 60);
-    QCOMPARE(byProviderUrl, byLocalPath);
-    QCOMPARE(byLocalPath.value(QStringLiteral("fileSizeBytes")).toLongLong(), QFileInfo(sourcePath).size());
-
-    // A replacement can have a smaller stamp: it identifies the file, not its age.
-    QImage replacement(240, 240, QImage::Format_RGB32);
-    replacement.fill(Qt::red);
-    QVERIFY(replacement.save(sourcePath, "PNG"));
-    const QString nextUrl = CoverImageProvider::urlForPath(sourcePath, 4);
-    QVERIFY(client.cachedImageFileDetails(nextUrl).isEmpty());
-    client.requestImageFileDetails(nextUrl);
-    QVERIFY(client.cachedImageFileDetails(nextUrl).isEmpty());
-    QTRY_VERIFY_WITH_TIMEOUT(!client.cachedImageFileDetails(nextUrl).isEmpty(), 3000);
-    const QVariantMap updated = client.cachedImageFileDetails(nextUrl);
-    QCOMPARE(updated.value(QStringLiteral("width")).toInt(), 240);
-    QCOMPARE(updated.value(QStringLiteral("height")).toInt(), 240);
-    QCOMPARE(updated.value(QStringLiteral("fileSizeBytes")).toLongLong(), QFileInfo(sourcePath).size());
-    QCOMPARE(client.cachedImageFileDetails(sourcePath), updated);
-    const QString canonical = QFileInfo(sourcePath).canonicalFilePath();
-    QCOMPARE(detailsSpy.last().at(0).toString(), canonical);
-
-    // A dialog can still show the previous cover while the viewer follows
-    // playback. Revisiting its revision must leave the viewer's details alone.
-    client.requestImageFileDetails(providerUrl);
-    QCOMPARE(client.cachedImageFileDetails(nextUrl), updated);
-    QCOMPARE(client.cachedImageFileDetails(providerUrl), byLocalPath);
-
-    // Complete two pending reads in reverse order without racing workers.
-    const quint64 older = ++client.m_imageFileDetailsGeneration;
-    const quint64 newer = ++client.m_imageFileDetailsGeneration;
-    client.cacheImageFileDetails({canonical, 10}, {older, std::nullopt});
-    client.cacheImageFileDetails({sourcePath, 11}, {newer, std::nullopt});
-    client.applyImageFileDetailsResult({sourcePath, 11}, newer, updated);
-    client.applyImageFileDetailsResult({canonical, 10}, older, byLocalPath);
-    QCOMPARE(client.cachedImageFileDetails(CoverImageProvider::urlForPath(sourcePath, 11)), updated);
-    QCOMPARE(client.cachedImageFileDetails(sourcePath), updated);
-    QCOMPARE(client.cachedImageFileDetails(canonical), updated);
-    QCOMPARE(client.cachedImageFileDetails(CoverImageProvider::urlForPath(canonical, 10)), byLocalPath);
-}
-
-// The album art viewer names where its image is from: the backend's cache
-// of the art tracks embed, or a folder image.
-void BridgeClientTest::imageFileDetailsTellEmbeddedCoversFromFolderImages() {
-    BridgeClient client;
-    isolateBridgeClient(client);
-
-    // The test's own cache directory; see init().
-    const QString cache = qEnvironmentVariable("XDG_CACHE_HOME");
-    QVERIFY(!cache.isEmpty());
-    const QString embeddedDir = QDir(cache).filePath(QStringLiteral("ferrous/embedded_covers"));
-    QVERIFY(QDir().mkpath(embeddedDir));
-    QTemporaryDir folder;
-    QVERIFY(folder.isValid());
-
-    QImage image(16, 16, QImage::Format_RGB32);
-    image.fill(Qt::red);
-    const QString embedded = QDir(embeddedDir).filePath(QStringLiteral("0123abcd.png"));
-    const QString folderImage = folder.filePath(QStringLiteral("cover.png"));
-    // A folder whose name only starts like the cache's.
-    const QString lookalikeDir = embeddedDir + QStringLiteral("-old");
-    QVERIFY(QDir().mkpath(lookalikeDir));
-    const QString lookalike = QDir(lookalikeDir).filePath(QStringLiteral("cover.png"));
-    for (const QString &path : {embedded, folderImage, lookalike}) {
-        QVERIFY(image.save(path, "PNG"));
-    }
-
-    QSignalSpy detailsSpy(&client, SIGNAL(imageFileDetailsChanged(QString)));
-    client.requestImageFileDetails(embedded);
-    client.requestImageFileDetails(QUrl::fromLocalFile(folderImage).toString());
-    client.requestImageFileDetails(lookalike);
-    QTRY_VERIFY_WITH_TIMEOUT(!client.cachedImageFileDetails(embedded).isEmpty()
-                                 && !client.cachedImageFileDetails(folderImage).isEmpty()
-                                 && !client.cachedImageFileDetails(lookalike).isEmpty(),
-                             3000);
-
-    const auto embeddedCover = [&client](const QString &path) {
-        const QVariantMap details = client.cachedImageFileDetails(path);
-        return details.contains(QStringLiteral("embeddedCover"))
-            && details.value(QStringLiteral("embeddedCover")).toBool();
-    };
-    QVERIFY(embeddedCover(embedded));
-    QVERIFY(!embeddedCover(folderImage));
-    QVERIFY(client.cachedImageFileDetails(folderImage).contains(QStringLiteral("embeddedCover")));
-    QVERIFY(!embeddedCover(lookalike));
 }
 
 void BridgeClientTest::itunesArtworkUrlRequestsLargestRendition_data() {

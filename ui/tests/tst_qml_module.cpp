@@ -23,12 +23,18 @@
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
+#include "../src/BridgeClient.h"
+#include "../src/DisplaySleepInhibitor.h"
 #include "../src/LibraryTreeModel.h"
+#include "../src/PropertiesController.h"
 #include "../src/QmlTypes.h"
+#include "../src/TagEditorController.h"
 #include "TestMainWindowLoads.h"
 #include "TestMessages.h"
 #include "TestPlatform.h"
 #include "TestSessionIsolation.h"
+#include "TestServices.h"
+#include "TestUserDirectories.h"
 
 namespace {
 
@@ -66,6 +72,68 @@ QStringList blocksOf(const QString &text, const QString &opening) {
     return blocks;
 }
 
+// QML functions and var properties have dynamic types. Check the concrete
+// types QML does declare, including the arguments of explicit signals.
+bool compatible(QMetaType qml, QMetaType cpp) {
+    return qml == cpp || qml.id() == QMetaType::QVariant
+        || (qml.id() == QMetaType::Int && cpp.id() == QMetaType::UInt)
+        || (qml.id() == QMetaType::Double && cpp.id() == QMetaType::Float)
+        || (qml.flags().testFlag(QMetaType::PointerToQObject) && cpp.id() == QMetaType::QObjectStar);
+}
+
+QStringList serviceDifferences(const QObject *fake, const QMetaObject &real) {
+    if (!fake) {
+        return {QStringLiteral("missing test service for %1").arg(real.className())};
+    }
+    const QMetaObject &qml = *fake->metaObject();
+    QStringList differences;
+    QSet<int> notifications;
+    for (int i = qml.propertyOffset(); i < qml.propertyCount(); ++i) {
+        const auto property = qml.property(i);
+        notifications.insert(property.notifySignalIndex());
+        const auto original = real.property(real.indexOfProperty(property.name()));
+        if (!original.isValid()) {
+            differences << QStringLiteral("extra property %1").arg(property.name());
+        } else if (!compatible(property.metaType(), original.metaType())) {
+            differences << QStringLiteral("wrong type for %1").arg(property.name());
+        }
+    }
+    for (int i = real.propertyOffset(); i < real.propertyCount(); ++i) {
+        if (qml.indexOfProperty(real.property(i).name()) < 0) {
+            differences << QStringLiteral("missing property %1").arg(real.property(i).name());
+        }
+    }
+    // A default argument gives Qt another entry for a shorter call.
+    QHash<QByteArray, QMetaMethod> methods;
+    for (int i = real.methodOffset(); i < real.methodCount(); ++i) {
+        const auto method = real.method(i);
+        if (method.access() == QMetaMethod::Public && !(method.attributes() & QMetaMethod::Cloned)) {
+            methods.insert(method.name(), method);
+        }
+    }
+    for (int i = qml.methodOffset(); i < qml.methodCount(); ++i) {
+        const auto method = qml.method(i);
+        if (notifications.contains(i) && !methods.contains(method.name())) {
+            continue;
+        }
+        const auto original = methods.take(method.name());
+        const bool signal = method.methodType() == QMetaMethod::Signal;
+        bool matches = original.isValid() && signal == (original.methodType() == QMetaMethod::Signal)
+            && method.parameterCount() == original.parameterCount();
+        for (int p = 0; matches && p < method.parameterCount(); ++p) {
+            matches = compatible(method.parameterMetaType(p), original.parameterMetaType(p));
+        }
+        if (!matches) {
+            differences << QStringLiteral("unexpected signature %1 (real %2)")
+                .arg(method.methodSignature(), original.methodSignature());
+        }
+    }
+    for (const auto &method : std::as_const(methods)) {
+        differences << QStringLiteral("missing %1").arg(method.methodSignature());
+    }
+    return differences;
+}
+
 } // namespace
 
 class QmlModuleTest : public QObject {
@@ -76,6 +144,7 @@ private slots:
     void init();
     void cleanup();
     void cleanupTestCase();
+    void smokeServicesMatchDesktopServices();
     void loadsMainFromTheModule();
     void theModuleHasEveryFileOfTheQmlSourceTree();
     void everyQmlFileOfTheModuleCompiles();
@@ -104,10 +173,34 @@ void QmlModuleTest::cleanupTestCase() {
     stopCapturingMessages();
 }
 
+void QmlModuleTest::smokeServicesMatchDesktopServices() {
+    QQmlEngine engine;
+    QVERIFY(installTestServices(engine));
+    const auto service = [&](const QString &name) {
+        return engine.rootContext()->contextProperty(name).value<QObject *>();
+    };
+    QObject *bridge = service(QStringLiteral("bridge"));
+    QStringList differences = serviceDifferences(bridge, BridgeClient::staticMetaObject);
+    differences += serviceDifferences(service(QStringLiteral("tagEditor")), TagEditorController::staticMetaObject);
+    differences += serviceDifferences(service(QStringLiteral("itemProperties")), PropertiesController::staticMetaObject);
+    QVERIFY2(differences.isEmpty(), qPrintable(differences.join('\n')));
+
+    QVariant defaults;
+    QVERIFY(QMetaObject::invokeMethod(bridge, "settingDefaults", Q_RETURN_ARG(QVariant, defaults)));
+    QCOMPARE(qjsvalue_cast<QVariantMap>(defaults.value<QJSValue>()), BridgeClient().settingDefaults());
+}
+
 void QmlModuleTest::loadsMainFromTheModule() {
-    // As the app does, without the bridge: Main.qml has a fallback for it.
+    BridgeClient bridge;
+    TagEditorController editor(&bridge);
+    PropertiesController properties(&bridge);
+    DisplaySleepInhibitor inhibitor;
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+    engine.rootContext()->setContextProperty(QStringLiteral("tagEditor"), &editor);
+    engine.rootContext()->setContextProperty(QStringLiteral("itemProperties"), &properties);
+    engine.rootContext()->setContextProperty(QStringLiteral("displaySleepInhibitor"), &inhibitor);
     engine.rootContext()->setContextProperty(QStringLiteral("libraryModel"), &libraryModel);
     engine.rootContext()->setContextProperty(QStringLiteral("appVersion"), QStringLiteral("test"));
     QList<QQmlError> errors;
@@ -121,6 +214,10 @@ void QmlModuleTest::loadsMainFromTheModule() {
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
     QVERIFY(window != nullptr);
     QCOMPARE(qmlContext(window)->baseUrl(), QUrl(QStringLiteral("qrc:/qt/qml/FerrousUi/qml/Main.qml")));
+
+    QCOMPARE(window->property("uiBridge").value<QObject *>(), &bridge);
+    QCOMPARE(window->property("tagEditorApi").value<QObject *>(), &editor);
+    QCOMPARE(window->property("propertiesApi").value<QObject *>(), &properties);
 
     // What the window makes as it shows and draws its first frames loads too.
     QSignalSpy frames(window, &QQuickWindow::frameSwapped);
@@ -338,7 +435,10 @@ int main(int argc, char **argv) {
     // The app's controls style and Breeze icons, whatever the desktop the
     // tests run in; TestSessionIsolation.h.
     isolateFromDesktopSessionWithAppLook();
+    keepGStreamerRegistryIn(testStorage.path());
+    qputenv("FERROUS_GST_OUTPUT_SINK", "fakesink");
     QApplication app(argc, argv);
+    BridgeClient::setFileBrowserNameDetector(nullptr);
     QmlModuleTest test;
     return QTest::qExec(&test, argc, argv);
 }

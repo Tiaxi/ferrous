@@ -21,9 +21,10 @@
 #include "../src/LibraryTreeModel.h"
 #include "../src/QmlNetworkAccess.h"
 #include "TestMainWindowLoads.h"
+#include "TestServices.h"
 #include "TestPlatform.h"
 
-// Loading the main window from the QML sources, with its fallback bridge,
+// Loading the main window from the QML sources, with the smoke bridge,
 // the application font a test sets for its run, and a test's checks of one
 // window run in turn.
 
@@ -126,6 +127,9 @@ inline QQuickWindow *loadMainWindow(QQmlApplicationEngine &engine, LibraryTreeMo
     context->setContextProperty(QStringLiteral("appVersion"), options.appVersion);
     if (options.appComponents.isValid()) {
         context->setContextProperty(QStringLiteral("appComponents"), options.appComponents);
+    }
+    if (!installTestServices(engine)) {
+        return nullptr;
     }
     MainWindowLoads::count(__FILE__, __LINE__);
     engine.load(QUrl::fromLocalFile(QStringLiteral(FERROUS_UI_SOURCE_DIR) + QStringLiteral("/qml/Main.qml")));

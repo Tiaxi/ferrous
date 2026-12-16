@@ -123,6 +123,8 @@ endfunction()
 qt_add_library(ferrous_ui_core STATIC
     src/AboutComponents.cpp
     src/ApplicationFontWatch.cpp
+    src/ArtworkDetailsController.cpp
+    src/TrackPath.cpp
     src/BinaryBridgeCodec.cpp
     src/BridgeClient.cpp
     src/ConsoleTee.cpp
@@ -1125,6 +1127,9 @@ if(BUILD_TESTING)
         COMMAND ferrous_display_sleep_inhibitor_tests
     )
     set_tests_properties(ferrous_display_sleep_inhibitor_tests PROPERTIES TIMEOUT 60)
+
+    ferrous_add_app_test(ferrous_artwork_details_tests tests/tst_artwork_details.cpp)
+    add_test(NAME ferrous_artwork_details_tests COMMAND ferrous_artwork_details_tests)
 
     ferrous_add_app_test(ferrous_bridge_client_tests
         tests/tst_bridge_client.cpp

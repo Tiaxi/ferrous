@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The dialogs of #373: Configure Ferrous, About, Edit Tags, Recent Issues
-// and the smaller dialogs, from the QML sources with the fallback bridge.
+// and the smaller dialogs, from the QML sources with the smoke bridge.
 
 #include <QAccessible>
 #include <QApplication>
@@ -95,7 +95,7 @@ QVariantMap quitSaveFailure(const QString &detail, const QString &cause = {}, co
             {QStringLiteral("detail"), detail}};
 }
 
-// Main.qml with its fallback bridge, About's version and components, and a
+// Main.qml with the smoke bridge, About's version and components, and a
 // tag editor whose file operations the test answers, shown and active.
 // Each test loads its own: a test that checks several things loads it once.
 struct DialogsWindow {
@@ -656,7 +656,7 @@ bool openIssues(QQuickWindow *window) {
     });
 }
 
-// Queue rows of `paths`, as the fallback bridge takes them.
+// Queue rows of `paths`, as the smoke bridge takes them.
 QVariantList queueRowsOf(const QStringList &paths) {
     QVariantList rows;
     for (const QString &path : paths) {
