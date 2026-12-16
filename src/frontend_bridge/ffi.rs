@@ -79,8 +79,8 @@ const SECTION_SETTINGS: u16 = 1 << 5;
 const SECTION_ERROR: u16 = 1 << 6;
 const SECTION_STOPPED: u16 = 1 << 7;
 const SECTION_LASTFM: u16 = 1 << 8;
-/// The answer to a save request: a u8, 1 if it succeeded, and a string with
-/// what to show the user otherwise.
+/// The request ID, result, failed subjects, reasons and detail, as laid
+/// out by [`encode_state_saved_event`].
 const SECTION_STATE_SAVED: u16 = 1 << 9;
 /// The queue change the UI can undo: the u64 ID to undo it with (0 for
 /// none), a u8 kind (1 cleared, 2 removed, 3 replaced, 4 moved; 0 for none) and the
@@ -102,7 +102,8 @@ const SECTION_WINDOW_LAYOUT: u16 = 1 << 11;
 const SECTION_PLAY_NEXT: u16 = 1 << 12;
 /// The rows of the queue a Find in Queue query found, in a packet of its
 /// own: the u32 seq of the query, the u64 queue revision the rows belong
-/// to, then a u32 count of u32 rows, ascending.
+/// to, the best row (`u32::MAX` for none), then a u32 count of u32 rows,
+/// ascending. See [`encode_queue_search_event`].
 const SECTION_QUEUE_SEARCH: u16 = 1 << 13;
 /// One save at a time: u8 outcome (0 saved, 1 stale queue, 2 write failure)
 /// followed by the diagnostic detail for a write failure.
@@ -4482,6 +4483,8 @@ mod error_packet_tests {
 
 #[cfg(test)]
 mod tests {
+    mod protocol;
+
     use super::super::queue_relay::{QueueRelay, QUEUE_DELTA, QUEUE_FULL, QUEUE_RESYNC};
     use super::super::quit_failure::QuitSaveReason;
     use super::super::{config, BridgeRuntimeOptions};
@@ -5259,11 +5262,10 @@ mod tests {
             .expect_err("claimed length")
             .contains("too large"));
 
-        // A list at the bound is still taken.
-        let path = "p".repeat(1020);
-        let fill = (MAX_COMMAND_PAYLOAD_BYTES - 4) / (4 + path.len());
-        let payload = string_list_payload(&vec![path; fill]);
-        assert!(payload.len() <= MAX_COMMAND_PAYLOAD_BYTES);
+        // A one-item list fills the bound exactly, including both lengths.
+        let path = "p".repeat(MAX_COMMAND_PAYLOAD_BYTES - 8);
+        let payload = string_list_payload(&[path]);
+        assert_eq!(payload.len(), MAX_COMMAND_PAYLOAD_BYTES);
         assert!(parse_binary_command(&encode_command(16, &payload)).is_ok());
     }
 
@@ -5330,20 +5332,6 @@ mod tests {
         let mut runtime = shared.runtime.lock().expect("runtime");
         assert!(runtime.pop_binary_event().is_some());
         assert!(runtime.pop_analysis_frame().is_some());
-    }
-
-    #[test]
-    fn renames_are_not_a_ui_command() {
-        // Renames reach the bridge through the import gate, in order with
-        // import results, never as a command the UI sends afterwards.
-        let mut payload = Vec::new();
-        push_u32(&mut payload, 2);
-        push_string(&mut payload, "/fixture/old.ac3");
-        push_string(&mut payload, "/fixture/new.ac3");
-        assert_eq!(
-            parse_binary_command(&encode_command(62, &payload)).err(),
-            Some("unknown binary command id 62".to_string())
-        );
     }
 
     fn window_layout_payload(
