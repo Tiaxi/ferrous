@@ -70,6 +70,7 @@ Rectangle {
     property bool dividers: false
     property bool closeDivided: false
     // The viewer's own buttons, before Close.
+    property alias leadingControls: controls.leadingControls
     default property alias viewerControls: controls.viewerControls
     // Whether the pointer is on the strip, which counts as on the view.
     readonly property bool hovered: stripHover.hovered

@@ -241,17 +241,27 @@ Item {
     // The time where the playing file is cut off, or -1.
     readonly property real cutSeconds: root.uiBridge.waveformEndsEarly
         ? root.uiBridge.waveformCoverageSeconds : -1
-    // What the mode switch takes of the top right corner, with the gap
-    // beside it and the zoom readout left of it while that shows, and the
-    // plates' 1 px edges outside them, for the plot's own overlays to keep
-    // clear of; with them in the viewer's strip, only the meter's column.
-    readonly property size reservedCorner: root.controlsInViewer
-        ? Qt.size(root.meterWidth, 0)
-        : Qt.size(
-            modeSwitch.anchors.rightMargin + modeSwitch.width
-                + (zoomPlate.visible ? zoomPlate.anchors.rightMargin + zoomPlate.width : 0) + 1,
-            modeSwitch.anchors.topMargin + Math.max(modeSwitch.height,
-                                                    zoomPlate.visible ? zoomPlate.height : 0) + 1)
+    // Two 1 px edges outside the plates leave 6 px between them.
+    readonly property real plateGap: 8
+    // At large fonts the mixer and zoom can run into Mute, Solo and
+    // Volume. Measure the unexpanded head: slider widths themselves
+    // depend on the corner we reserve here.
+    readonly property real zoomRoom: {
+        const first = laneHeads.count ? laneHeads.itemAt(0) : null
+        if (!mixerPlate.visible || !first) return Infinity
+        const headRight = first.x + first.baseWidth + first.buttonSize + first.platePadding
+        return root.plotWidth - root.plateInset - headRight - mixerPlate.width - 2 * root.plateGap
+    }
+    readonly property bool wrapZoom: zoomPlate.visible
+        && zoomPlate.width + root.plateGap + modeSwitch.width > root.zoomRoom
+
+    // Reserve both rows for overlays when the mixer and zoom wrap.
+    readonly property size reservedCorner: {
+        if (root.controlsInViewer) return Qt.size(root.meterWidth, 0)
+        const left = mixerPlate.visible ? mixerPlate.x : zoomPlate.visible ? zoomPlate.x : modeSwitch.x
+        const bottom = zoomPlate.visible ? zoomPlate.y + zoomPlate.height : modeSwitch.y + modeSwitch.height
+        return Qt.size(root.width - Math.min(left, modeSwitch.x) + 1, bottom + 1)
+    }
 
     // Lanes shorter than this, such as each of 5.1's in the main window,
     // have compact heads: 72 px with the default font, where a full
@@ -306,10 +316,10 @@ Item {
     property point pointerPosition: Qt.point(0, 0)
     property bool pointerKnown: false
     // Whether the pointer is on one of the plot's plates: a lane's label or
-    // its buttons, the mode switch or the zoom, or the viewer's own plate.
+    // its buttons, the mixer, zoom or mode switch, or the viewer's own plate.
     readonly property bool plateHovered: {
         if ((pairOverlay.item && pairOverlay.item.channelHovered) || root.viewerPlateHovered || modeSwitch.pointerHovered
-                || (zoomPlate.visible && zoomPlate.pointerHovered))
+                || mixerHover.hovered || (zoomPlate.visible && zoomPlate.pointerHovered))
             return true
         for (let i = 0; i < laneHeads.count; ++i) {
             const head = laneHeads.itemAt(i)
@@ -382,7 +392,8 @@ Item {
     // reveal as the viewer opened and, under the closing viewer, back out.
     readonly property bool cornerWanted: root.beforeAudio
         || (!root.controlsInViewer && (root.plotPointerOn || root.paneHovered || modeSwitch.pointerHovered
-            || modeSwitch.focusInside || zoomPlate.focusInside || root.viewAutoscrolling || root.mixerActive))
+            || modeSwitch.focusInside || zoomPlate.focusInside || mixerHover.hovered
+            || mixerButtons.focusInside || root.viewAutoscrolling || root.mixerActive))
 
     // As a view follows again, "Not following" leaves the plate as it came
     // (PlotZoomPlate's notice): with the row staying, its text fades out
@@ -665,8 +676,44 @@ Item {
         }
     }
 
-    // The zoom, left of the mode switch, their edges 6 px apart, so that
-    // the corner's plates read as one row: while the plot is zoomed, it
+    // Keep the mixer separate from the four views. Reset appears on
+    // its left, so the toggle, zoom and views stay under the pointer.
+    Components.PlotPlate {
+        id: mixerPlate
+        objectName: "channelMixerPlate"
+        z: 2
+        anchors.top: zoomPlate.top
+        anchors.right: zoomPlate.visible ? zoomPlate.left : modeSwitch.left
+        anchors.rightMargin: root.plateGap
+        padding: modeSwitch.padding
+        visible: modeSwitch.visible && root.levelsAvailable
+        revealed: modeSwitch.revealed
+        revealLead: root._rowLead
+        fadeLevel: root.controlsLevel
+        plotColors: root.plotColors
+        uiPalette: root.uiPalette
+        Accessible.name: I18n.i18nc("@action:button", "Channel Mixer")
+
+        HoverHandler {
+            id: mixerHover
+        }
+        HoverPosition {
+            handler: mixerHover
+            onScenePositionChanged: {
+                if (root.pointerActivity)
+                    root.pointerActivity(scenePosition.x, scenePosition.y)
+            }
+        }
+        Components.ChannelMixerButtons {
+            id: mixerButtons
+            mixer: root
+            plate: mixerPlate
+            plotColors: root.plotColors
+            uiPalette: root.uiPalette
+        }
+    }
+
+    // The zoom, left of the mode switch or below it in a narrow pane,
     // shows and hides with the switch (shown without it, it floated 68 px
     // from the corner). At rest the seek bar's band is the zoom's cue, and
     // the wheel zooms with the pointer on the pane, where the readout
@@ -676,11 +723,11 @@ Item {
     Components.PlotZoomPlate {
         id: zoomPlate
         z: 2
-        anchors.top: modeSwitch.top
-        anchors.right: modeSwitch.left
-        // Each plate's 1 px edge is outside it: at 4 px between the plates,
-        // their edges were 2 px apart, pinched together (H19).
-        anchors.rightMargin: 6 + 2
+        anchors.top: root.wrapZoom ? modeSwitch.bottom : modeSwitch.top
+        anchors.topMargin: root.wrapZoom ? root.plateGap : 0
+        anchors.right: root.wrapZoom ? modeSwitch.right : modeSwitch.left
+        anchors.rightMargin: root.wrapZoom ? 0 : root.plateGap
+        maximumWidth: root.zoomRoom
         available: !root.controlsInViewer && (root.controlsVisible || root.controlsLevel > 0)
         revealed: modeSwitch.revealed
         revealLead: root._rowLead
@@ -697,7 +744,7 @@ Item {
     }
 
     // The mode switch, last in the plot's Tab order, after each lane's
-    // Mute and Solo and the zoom's Reset, which are declared before it: the
+    // controls, the mixer and the zoom's Reset, declared before it: the
     // order goes down the lanes at the left, then along the corner's row to
     // the right (with the switch first, Tab went from the far right to the
     // first lane's Mute at the far left, and on down the lanes).
@@ -708,7 +755,6 @@ Item {
     // viewer has a switch of its own.
     Components.PlotModeSwitch {
         id: modeSwitch
-        mixer: root
         z: 2
         anchors.top: parent.top
         anchors.right: parent.right

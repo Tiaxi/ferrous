@@ -4593,20 +4593,20 @@ void AccessibilityTest::checkLaneButtonsAreTabStopsThatRevealThemselves(QQuickWi
     QTRY_VERIFY(chosenModeButton->hasActiveFocus());
     QTRY_COMPARE(plates[1]->opacity(), 0.0);
     // Zoomed in, the zoom's Reset, left of the switch, is the stop between
-    // the last lane and the switch.
+    // the mixer and the switch.
     QVERIFY(layer->setProperty("zoomLevel", 2.0));
     QQuickItem *reset = nullptr;
     QTRY_VERIFY((reset = visibleItemNamed(window, QStringLiteral("plotZoomResetButton"))) != nullptr);
     QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
-    QTRY_VERIFY(mixer->hasActiveFocus());
-    QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
     QTRY_VERIFY(reset->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
+    QTRY_VERIFY(mixer->hasActiveFocus());
     QTest::keyClick(window, Qt::Key_Backtab, Qt::ShiftModifier);
     QTRY_VERIFY(volumes[1]->hasActiveFocus());
     QTest::keyClick(window, Qt::Key_Tab);
-    QTRY_VERIFY(reset->hasActiveFocus());
-    QTest::keyClick(window, Qt::Key_Tab);
     QTRY_VERIFY(mixer->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Tab);
+    QTRY_VERIFY(reset->hasActiveFocus());
     QTest::keyClick(window, Qt::Key_Tab);
     QTRY_VERIFY(chosenModeButton->hasActiveFocus());
     QVERIFY(layer->setProperty("zoomLevel", 1.0));

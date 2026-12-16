@@ -20,6 +20,7 @@ Components.PlotPlate {
 
     // The view's zoom, 1 at the default; Reset calls resetView.
     property real zoomLevel: 1.0
+    property real maximumWidth: Infinity
     property var resetView: null
     property var pointerActivity: null
     // The pane, which Reset's tooltip keeps inside.
@@ -284,6 +285,10 @@ Components.PlotPlate {
         arrivalLevel: root._holdsText ? root._textLevel : 0
         uiPalette: root.uiPalette
         plotColors: root.plotColors
+        // Fit the notice into the space left by the zoom and Reset.
+        maximumTextWidth: root.maximumWidth - 2 * root.horizontalPadding - 7
+            - (root.zoomed ? Math.ceil(readout.contentWidth) + resetButton.width
+                + 6 + root.contentSpacing : 0)
         shortcut: root.followShortcut
         divided: root.zoomed
         inset: 6 - root.horizontalPadding
@@ -293,6 +298,7 @@ Components.PlotPlate {
     // its plate, and 6 px from the box of Reset's glyph, which leaves about
     // 8 px between their ink.
     Components.ZoomReadout {
+        id: readout
         objectName: "plotZoomReadout"
         uiPalette: root.uiPalette
         plotColors: root.plotColors

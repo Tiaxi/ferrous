@@ -846,6 +846,46 @@ void TransportInputSmokeTest::visualizationModeSwitchStaysClearOfTheCornerOverla
     // Stays shown while the layouts are checked, until the test hides it.
     autoHide->setProperty("hideDelay", 600000);
 
+    // From Waveform the first target in the view group must always take
+    // us to Spectrogram, even when the channel controls are available.
+    const auto checkMixer = [&](QQuickWindow *host, const QString &prefix) {
+        bridge->setProperty("currentTrackChannels", 2);
+        viewer->setProperty("visualizationMode", 1);
+        auto *group = visibleItemNamed(host, prefix + QStringLiteral("Switch"));
+        auto *mixer = visibleItemNamed(host, QStringLiteral("channelMixerButton"));
+        QVERIFY(group && mixer);
+        QList<QQuickItem *> views;
+        QList<QRectF> positions;
+        for (int i = 0; i < 4; ++i) {
+            auto *button = visibleItemNamed(host, prefix + QStringLiteral("Button%1").arg(i));
+            QVERIFY(button);
+            QTRY_VERIFY(!layoutPending(button));
+            views.append(button);
+            positions.append(sceneRectOf(button));
+        }
+        views[1]->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_COMPARE(group->opacity(), 1.0);
+        const auto first = sceneRectOf(group).topLeft() + positions.first().center()
+            - positions.first().topLeft();
+        QTest::mouseClick(host, Qt::LeftButton, Qt::NoModifier, first.toPoint());
+        QCOMPARE(viewer->property("visualizationMode").toInt(), 0);
+        QVERIFY(!mixer->property("checked").toBool());
+        QVERIFY(sceneRectOf(mixer).right() < sceneRectOf(group).left());
+
+        for (bool open : {true, false}) {
+            QTest::mouseClick(host, Qt::LeftButton, Qt::NoModifier, centerInWindow(mixer));
+            QTRY_COMPARE(mixer->property("checked").toBool(), open);
+            QTRY_VERIFY(!layoutPending(mixer));
+            for (int i = 0; i < views.size(); ++i)
+                QCOMPARE(sceneRectOf(views[i]), positions[i]);
+        }
+        bridge->setProperty("channelButtonsVisibility", 0);
+        QTRY_VERIFY(!mixer->isVisible() && !layoutPending(views.first()));
+        for (int i = 0; i < views.size(); ++i)
+            QCOMPARE(sceneRectOf(views[i]), positions[i]);
+        bridge->setProperty("channelButtonsVisibility", 2);
+    };
+
     const auto checkLayouts = [&](QQuickItem *controlsRoot, const QString &closeButtonName) {
         // The pane's is the plot's; the viewer's, in its corner plate.
         QQuickItem *modeSwitchItem = firstVisibleItemNamed(
@@ -919,8 +959,11 @@ void TransportInputSmokeTest::visualizationModeSwitchStaysClearOfTheCornerOverla
                         }
                     };
 
-                    // The counter sits beside the switch at any width, and
-                    // neither moves the other.
+                    // The counter stays beside the leftmost corner control.
+                    auto *mixer = firstVisibleItemNamed(controlsRoot, QStringLiteral("channelMixerButton"));
+                    if (mixer)
+                        QTRY_VERIFY(!layoutPending(mixer));
+                    const qreal controlsLeft = mixer ? sceneRectOf(mixer).left() : modeSwitch.left();
                     bridge->setProperty("showFps", true);
                     QTRY_COMPARE(painted->property("showFpsOverlay").toBool(), true);
                     double counterRight = -1.0;
@@ -930,8 +973,8 @@ void TransportInputSmokeTest::visualizationModeSwitchStaysClearOfTheCornerOverla
                         QVERIFY(!counter.isEmpty());
                         QVERIFY(view.contains(counter));
                         QVERIFY(!counter.intersects(modeSwitch));
-                        QVERIFY(counter.right() <= modeSwitch.left());
-                        QVERIFY(modeSwitch.left() - counter.right() < margin);
+                        QVERIFY(counter.right() <= controlsLeft);
+                        QVERIFY(controlsLeft - counter.right() < margin);
                         if (closeButton != nullptr) {
                             QVERIFY(!counter.intersects(sceneRectOf(closeButton)));
                         }
@@ -959,6 +1002,7 @@ void TransportInputSmokeTest::visualizationModeSwitchStaysClearOfTheCornerOverla
     // Docked, at the narrowest the window lets the pane be.
     QTRY_VERIFY(spectrogramSurface->width() > 0.0);
     checkLayouts(window->contentItem(), QString());
+    checkMixer(window, QStringLiteral("visualizationMode"));
     if (QTest::currentTestFailed()) {
         return;
     }
@@ -967,6 +1011,7 @@ void TransportInputSmokeTest::visualizationModeSwitchStaysClearOfTheCornerOverla
     QTRY_VERIFY(popup->property("opened").toBool());
     checkLayouts(qvariant_cast<QQuickItem *>(popup->property("contentItem")),
                  QStringLiteral("spectrogramPopupCloseButton"));
+    checkMixer(window, QStringLiteral("spectrogramPopupMode"));
     if (QTest::currentTestFailed()) {
         return;
     }
@@ -997,6 +1042,10 @@ void TransportInputSmokeTest::visualizationModeSwitchStaysClearOfTheCornerOverla
     QVERIFY(stripModeSwitch != nullptr);
     QVERIFY(sceneRectOf(strip).contains(sceneRectOf(stripModeSwitch)));
     QCOMPARE(firstVisibleItemNamed(fullscreen->contentItem(), QStringLiteral("visualizationModeSwitch")), nullptr);
+    checkMixer(fullscreen, QStringLiteral("spectrogramStripMode"));
+    bridge->setProperty("showFullscreenTitleStrip", false);
+    checkMixer(fullscreen, QStringLiteral("spectrogramFullscreenCornerMode"));
+    bridge->setProperty("showFullscreenTitleStrip", true);
     for (const int visualizationMode : {0, 1}) {
         viewer->setProperty("visualizationMode", visualizationMode);
         QQuickItem *surface = visualizationMode == 0 ? spectrogramSurface : waveformSurface;

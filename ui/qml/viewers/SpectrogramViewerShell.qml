@@ -259,6 +259,12 @@ Item {
             active, point.scenePosition, point.scenePressPosition)
     }
 
+    component MixerButtons: Components.ChannelMixerButtons {
+        mixer: root.mixer
+        uiPalette: root.uiPalette
+        plotColors: root.uiPalette.viewerPlotColors(root.visualizationMode)
+    }
+
     // The viewer's mode switch, in the strip and on the corner plate, in the
     // main pane's mode switch's look and keys (PlotModeSwitch): the current
     // mode a chosen segment, the other's glyph quieter, on the viewers' dark
@@ -327,13 +333,6 @@ Item {
                 modeSwitch.stepMode(event.key === Qt.Key_Left ? -1 : 1)
                 event.accepted = true
             }
-        }
-
-        Components.ChannelMixerButtons {
-            mixer: root.mixer
-            uiPalette: root.uiPalette
-            plotColors: modeSwitch.plotColors
-            anchors.verticalCenter: parent.verticalCenter
         }
 
         Repeater {
@@ -551,6 +550,7 @@ Item {
                 noticeShown: root.viewMoved
                 followShortcut: root.followShortcut
 
+                leadingControls: MixerButtons {}
                 ModeSwitch {
                     objectName: "spectrogramPopupModeSwitch"
                     buttonName: "spectrogramPopupModeButton"
@@ -718,6 +718,7 @@ Item {
                         noticeShown: root.viewMoved
                         followShortcut: root.followShortcut
 
+                        leadingControls: MixerButtons {}
                         ModeSwitch {
                             objectName: "spectrogramFullscreenCornerModeSwitch"
                             buttonName: "spectrogramFullscreenCornerModeButton"
@@ -795,6 +796,7 @@ Item {
                         dividers: true
                         closeDivided: true
 
+                        leadingControls: MixerButtons {}
                         ModeSwitch {
                             objectName: "spectrogramStripModeSwitch"
                             buttonName: "spectrogramStripModeButton"

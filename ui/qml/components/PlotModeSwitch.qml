@@ -24,7 +24,6 @@ Components.PlotPlate {
     padding: 4
     contentSpacing: 4
 
-    property Item mixer: null
     property bool pairAvailable: false
     required property int selectedMode
     required property var setMode
@@ -34,7 +33,6 @@ Components.PlotPlate {
     readonly property bool pointerHovered: switchHover.hovered
     // Whether keyboard focus is on either button.
     readonly property bool focusInside: {
-        if (mixerButtons.focusInside) return true
         for (let i = 0; i < buttons.count; ++i) {
             const button = buttons.itemAt(i)
             if (button && button.activeFocus) {
@@ -103,14 +101,6 @@ Components.PlotPlate {
                 root.pointerActivity(scenePosition.x, scenePosition.y)
             }
         }
-    }
-
-    Components.ChannelMixerButtons {
-        id: mixerButtons
-        mixer: root.mixer
-        plate: root
-        plotColors: root.plotColors
-        uiPalette: root.uiPalette
     }
 
     Repeater {

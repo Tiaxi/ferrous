@@ -571,6 +571,7 @@ Window {
         laneLabels: surface.laneLabels
         hoveredLane: surface.hoveredLane
         openMixerViewer: function() { ++bridge.viewerRequests }
+        resetZoom: function() { layer.zoomLevel = 1 }
     }
 }
 )QML"), baseUrl, &errorText));
@@ -815,6 +816,27 @@ Window {
     QVERIFY(!layer->property("mixerRequested").toBool());
     window->resize(330, 200);
     QTRY_COMPARE(layer->width(), 330.0);
+    // With little room beside the lanes, zoom and mixer must both
+    // remain reachable without covering a lane's controls.
+    layer->setProperty("zoomLevel", 2.0);
+    layer->setProperty("viewMoved", true);
+    auto *zoom = item("plotZoomPlate");
+    auto *mixerPlate = item("channelMixerPlate");
+    QVERIFY(zoom && zoom->isVisible() && mixerPlate && mixerPlate->isVisible());
+    QVERIFY(settlesTo(animations, [&]() { return zoom->property("noticeLevel").toReal() == 1.0; }));
+    QTRY_VERIFY(!layoutPending(item("plotZoomReadout")) && !layoutPending(mixer));
+    const auto bounds = [](QQuickItem *control) {
+        return control->mapRectToScene(control->boundingRect());
+    };
+    for (auto *control : {mixerPlate, zoom}) {
+        QVERIFY(bounds(layer).contains(bounds(control)));
+        QVERIFY(!bounds(control).intersects(bounds(item("visualizationModeSwitch"))));
+        for (auto *head : visibleItemsNamed(layer, QStringLiteral("plotLaneHead")))
+            QVERIFY(!bounds(control).intersects(bounds(head)));
+    }
+    QVERIFY(bounds(mixerPlate).right() < bounds(zoom).left());
+    layer->setProperty("viewMoved", false);
+    layer->setProperty("zoomLevel", 1.0);
     click(volume);
     QTRY_COMPARE(bridge->property("viewerRequests").toInt(), 2);
     layer->setProperty("controlsInViewer", true);
