@@ -8054,6 +8054,17 @@ mod engine_tests {
             }
         }
 
+        /// Every queue edit reports a snapshot, even an empty append. Use
+        /// it to observe the result of a command that may emit nothing.
+        #[track_caller]
+        fn wait_for_fresh_snapshot(&mut self) {
+            let previous = self.snapshot.queue_commands;
+            self.send(PlaybackCommand::AddToQueue(Vec::new()));
+            self.listen_until("the engine did not answer the append", |engine| {
+                engine.snapshot.queue_commands > previous
+            });
+        }
+
         /// Wait until about-to-finish staged `successor`.
         #[track_caller]
         fn wait_for_window(&mut self, successor: &Path) {
@@ -8312,8 +8323,8 @@ mod engine_tests {
 
         engine.send(PlaybackCommand::LoadQueue(vec![a.clone()]));
         assert_change(&engine.wait_for_changes(2), &a, 0, Expect::Manual);
-        let until = Instant::now() + millis(400);
-        engine.wait_until("time passed", |_| Instant::now() >= until);
+        assert_eq!(engine.playbin.current_state(), gst::State::Ready);
+        assert_eq!(engine.playbin.pending_state(), gst::State::VoidPending);
         assert_eq!(engine.snapshot.current.as_deref(), Some(a.as_path()));
         assert_eq!(engine.snapshot.state, PlaybackState::Stopped);
         assert_eq!(engine.snapshot.position, Duration::ZERO);
@@ -8348,8 +8359,8 @@ mod engine_tests {
             });
             let change = engine.wait_for_changes(1);
             assert_change(&change, &queue[1], 1, Expect::Manual);
-            let until = Instant::now() + millis(400);
-            engine.wait_until(&format!("{case}: time passed"), |_| Instant::now() >= until);
+            assert_eq!(engine.playbin.current_state(), gst::State::Ready);
+            assert_eq!(engine.playbin.pending_state(), gst::State::VoidPending);
             assert_eq!(engine.changes.len(), 1, "{case}: {:?}", engine.changes);
             assert_eq!(
                 (
@@ -8708,8 +8719,9 @@ mod engine_tests {
 
         // It stays paused there.
         let paused_at = engine.snapshot.position;
-        let until = Instant::now() + millis(400);
-        engine.wait_until("time passed", |_| Instant::now() >= until);
+        engine.wait_for_fresh_snapshot();
+        assert_eq!(engine.playbin.current_state(), gst::State::Paused);
+        assert_eq!(engine.playbin.pending_state(), gst::State::VoidPending);
         assert_eq!(engine.snapshot.state, PlaybackState::Paused);
         assert_eq!(engine.snapshot.position, paused_at);
 
@@ -8798,8 +8810,7 @@ mod engine_tests {
         engine.wait_until("the track was not loaded", |engine| {
             engine.snapshot.current.as_deref() == Some(a.as_path())
         });
-        let until = Instant::now() + millis(400);
-        engine.wait_until("time passed", |_| Instant::now() >= until);
+        engine.wait_for_fresh_snapshot();
         assert_eq!(engine.snapshot.state, PlaybackState::Stopped);
         assert_eq!(engine.snapshot.position, Duration::ZERO);
         assert!(engine.seeked.is_empty());
@@ -8813,8 +8824,10 @@ mod engine_tests {
             position: millis(3_000),
             expected: saved,
         });
-        let until = Instant::now() + millis(300);
-        engine.wait_until("time passed", |_| Instant::now() >= until);
+        engine.wait_for_fresh_snapshot();
+        engine.wait_until("playback did not advance", |engine| {
+            engine.snapshot.position_advancing && engine.snapshot.position >= millis(300)
+        });
         assert_eq!(engine.snapshot.state, PlaybackState::Playing);
         assert!(engine.snapshot.position < millis(2_000));
         assert!(engine.seeked.is_empty());
@@ -11159,14 +11172,27 @@ mod engine_tests {
             crate::playback::file_source::test_support::Point::Locate,
         );
         engine.send(PlaybackCommand::Seek(millis(500)));
-        let sought = Instant::now();
         engine.wait_until(&format!("{case}: the locator did not read"), |_| {
             hold.holds()
         });
-        // Long past where the track would have ended.
-        engine.wait_until(&format!("{case}: time did not pass"), |_| {
-            sought.elapsed() >= millis(4_500)
-        });
+        if window {
+            // The staged successor was withdrawn. The restarted run
+            // prerolls in Paused and cannot play until the seek lands.
+            assert_eq!(engine.playbin.current_state(), gst::State::Paused);
+            assert_eq!(engine.playbin.pending_state(), gst::State::VoidPending);
+            engine.wait_until("the staged successor was not withdrawn", |engine| {
+                engine.cancelled_staging == 1
+            });
+        } else {
+            // The original run plays to its end. The engine stops sampling
+            // the position during a seek, so ask the pipeline directly.
+            engine.wait_until("the first track did not reach its end", |engine| {
+                engine
+                    .playbin
+                    .query_position::<gst::ClockTime>()
+                    .is_some_and(|position| position >= gst::ClockTime::from_seconds(4))
+            });
+        }
         assert_eq!(engine.changes.len(), 1, "{case}: {:?}", engine.changes);
         assert!(engine.seeked.is_empty(), "{case}: {:?}", engine.seeked);
 
