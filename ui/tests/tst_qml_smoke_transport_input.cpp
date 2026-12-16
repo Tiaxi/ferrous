@@ -5920,11 +5920,8 @@ void TransportInputSmokeTest::laneHeadsCloseOnTheMiddlePress_data() {
 // the hand opened on the press, closed as the pan began and opened again
 // on the release (H20). The closed hand still waits for the pan. A pan
 // across the lanes shows no lane's Mute and Solo, which opened under the
-// hand as it went (H19). A right-click seek after the pan holds the heads
-// as the pan did, until the pointer next moves on its own: a click that
-// came with its pointer's move opened a lane's Mute and Solo as the
-// playhead landed (H22). It holds them from its press with no pan before
-// it too.
+// hand as it went (H19). Once the pointer moves again, right-click seeks
+// in the hovered lane must leave its controls open.
 void TransportInputSmokeTest::laneHeadsCloseOnTheMiddlePress() {
     QFETCH(int, mode);
     QFETCH(bool, drags);
@@ -5940,6 +5937,8 @@ void TransportInputSmokeTest::laneHeadsCloseOnTheMiddlePress() {
     QVERIFY(plotSurface != nullptr);
     QObject *bridge = qvariant_cast<QObject *>(window->property("uiBridge"));
     QVERIFY(bridge != nullptr);
+    bridge->setProperty("currentTrackChannels", 2);
+    bridge->setProperty("spectrogramViewMode", 1);
     bridge->setProperty("showSpectrogramCrosshair", true);
     QQuickItem *plot = mode == 0 ? itemNamed(corner.spectrogramSurface, QStringLiteral("spectrogramPaneItem"))
                                  : static_cast<QQuickItem *>(corner.waveform);
@@ -5948,7 +5947,7 @@ void TransportInputSmokeTest::laneHeadsCloseOnTheMiddlePress() {
     QSignalSpy seeked(plot, SIGNAL(seekRequested(double)));
     corner.zoom(4.0);
     const QList<QQuickItem *> heads = itemsNamed(corner.layer, QStringLiteral("plotLaneHead"));
-    QVERIFY2(!heads.isEmpty(), qPrintable(QString::number(heads.size())));
+    QCOMPARE(heads.size(), 2);
     const auto laneHovered = [&]() {
         for (QQuickItem *head : heads) {
             if (head->property("laneHovered").toBool()) return true;
@@ -5983,9 +5982,8 @@ void TransportInputSmokeTest::laneHeadsCloseOnTheMiddlePress() {
     QTest::mouseRelease(window, Qt::MiddleButton, Qt::NoModifier, end);
     QVERIFY(!corner.surface->property("panPressed").toBool());
     QVERIFY(!corner.surface->property("panning").toBool());
-    // Let go, still: nothing opens, also as the events the release brings
-    // are handled.
-    QTest::qWait(50);
+    // Let go, still: nothing opens as the release events are handled.
+    QCoreApplication::processEvents();
     QVERIFY(!laneHovered());
     if (!drags) {
         // The click started autoscroll; another click stops it, which is a
@@ -5995,35 +5993,26 @@ void TransportInputSmokeTest::laneHeadsCloseOnTheMiddlePress() {
         QVERIFY(!laneHovered());
         QTest::mouseRelease(window, Qt::MiddleButton, Qt::NoModifier, end);
         QTRY_VERIFY(!corner.surface->property("autoscrolling").toBool());
-        QTest::qWait(50);
-        QVERIFY(!laneHovered());
-    } else {
-        // A right click elsewhere on the lane, its pointer's move and press
-        // in one: it seeks, and no head opens, through its release and the
-        // frames after it.
-        end += QPoint(-40, 0);
-        QTest::mouseMove(window, end);
-        QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, end);
-        QCOMPARE(seeked.count(), 1);
-        QVERIFY(!laneHovered());
-        QTest::mouseRelease(window, Qt::RightButton, Qt::NoModifier, end);
-        QTest::qWait(50);
+        QCoreApplication::processEvents();
         QVERIFY(!laneHovered());
     }
-    // The pointer moves: the lane under it has its buttons again.
-    QTest::mouseMove(window, end + QPoint(1, 0));
-    QTRY_VERIFY(laneHovered());
-    if (drags) {
-        // With no pan before it, a seek holds them from its press as well.
-        QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, end + QPoint(1, 0));
-        QCOMPARE(seeked.count(), 2);
-        QVERIFY(!laneHovered());
-        QTest::mouseRelease(window, Qt::RightButton, Qt::NoModifier, end + QPoint(1, 0));
-        QTest::qWait(50);
-        QVERIFY(!laneHovered());
-        QTest::mouseMove(window, end + QPoint(2, 0));
-        QTRY_VERIFY(laneHovered());
+    // Even a brief collapse between the press and a one-pixel move
+    // restarts the reveal animation on every seek.
+    QTest::mouseMove(window, from + QPoint(1, 0));
+    QQuickItem *head = heads.first();
+    QTRY_VERIFY(head->property("buttonsRevealed").toBool());
+    QSignalSpy revealChanges(head, SIGNAL(buttonsRevealedChanged()));
+    QVERIFY(revealChanges.isValid());
+    for (int step = 1; step <= 3; ++step) {
+        const QPoint at = from + QPoint(step, 0);
+        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, at);
+        QCOMPARE(seeked.count(), step);
+        QCOMPARE(bridge->property("lastSeekSeconds").toDouble(), seeked.last().first().toDouble());
+        QTest::mouseMove(window, at + QPoint(1, 0));
+        QCOMPARE(revealChanges.count(), 0);
     }
+    QTest::mouseMove(window, corner.away());
+    QTRY_VERIFY(!head->property("buttonsRevealed").toBool());
 }
 
 void TransportInputSmokeTest::movedViewSaysSoInTheViewers_data() {

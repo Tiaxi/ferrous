@@ -2139,11 +2139,7 @@ ApplicationWindow {
             uiBridge: root.uiBridge
             uiPalette: root.uiPalette
             clock: playbackController.playbackClock
-            // A seek on the plot holds its lane heads as a pan does.
-            seekCommitted: function(seconds) {
-                plotLayer.plotSeeked()
-                playbackController.seekCommitted(seconds)
-            }
+            seekCommitted: playbackController.seekCommitted
         }
 
         Viewers.WaveformSurface {
@@ -2174,11 +2170,7 @@ ApplicationWindow {
             uiBridge: root.uiBridge
             uiPalette: root.uiPalette
             clock: playbackController.playbackClock
-            // A seek on the plot holds its lane heads as a pan does.
-            seekCommitted: function(seconds) {
-                plotLayer.plotSeeked()
-                playbackController.seekCommitted(seconds)
-            }
+            seekCommitted: playbackController.seekCommitted
         }
 
         Viewers.ScrubOverlay {
@@ -2197,7 +2189,7 @@ ApplicationWindow {
             cutSeconds: plotLayer.cutSeconds
             hoverPosition: plotLayer.pointerPosition
             hoverOnPlot: plotLayer.plotPointerOn && plotLayer.controlsVisible && !plotLayer.plateHovered
-            onEngagedChanged: if (engaged) plotLayer.plotSeeked()
+            onEngagedChanged: if (engaged) plotLayer.scrubStarted()
         }
 
         // A press of any button, or the wheel, on the plot in the pane takes
