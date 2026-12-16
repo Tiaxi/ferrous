@@ -45,7 +45,6 @@
 #include <QJsonObject>
 #include <QLocale>
 #include <QMetaObject>
-#include <QMimeDatabase>
 #include <QNetworkReply>
 #include <QPointer>
 #include <QNetworkRequest>
@@ -151,61 +150,7 @@ bool isNewerSeq(quint32 seq, quint32 last) {
     return static_cast<qint32>(seq - last) > 0;
 }
 
-QString normalizeLocalPathArg(const QString &path, quint64 *coverStamp = nullptr) {
-    QString trimmed = path.trimmed();
-    if (trimmed.isEmpty()) {
-        return {};
-    }
-
-    if (trimmed.startsWith(QStringLiteral("QUrl(\"")) && trimmed.endsWith(QStringLiteral("\")"))) {
-        trimmed = trimmed.mid(6, trimmed.size() - 8);
-    }
-
-    constexpr QLatin1StringView coversPrefix("image://covers/");
-    if (trimmed.startsWith(coversPrefix)) {
-        QString localPath = trimmed.mid(coversPrefix.size());
-        if (coverStamp) {
-            *coverStamp = CoverImageProvider::stampForId(localPath);
-        }
-        const int queryPos = localPath.indexOf(QLatin1Char('?'));
-        const int fragmentPos = localPath.indexOf(QLatin1Char('#'));
-        int endPos = localPath.size();
-        if (queryPos >= 0) {
-            endPos = std::min(endPos, queryPos);
-        }
-        if (fragmentPos >= 0) {
-            endPos = std::min(endPos, fragmentPos);
-        }
-        localPath.truncate(endPos);
-        localPath = QUrl::fromPercentEncoding(localPath.toUtf8()).trimmed();
-        if (!localPath.isEmpty()) {
-            return localPath;
-        }
-    }
-
-    const QUrl asUrl(trimmed);
-    if (asUrl.isValid() && asUrl.isLocalFile()) {
-        const QString localPath = TrackPath::fromLocalUrl(asUrl).trimmed();
-        if (!localPath.isEmpty()) {
-            return localPath;
-        }
-    }
-
-    if (trimmed.startsWith(QStringLiteral("file://"))) {
-        const QString localPath = TrackPath::fromLocalUrl(QUrl(trimmed)).trimmed();
-        if (!localPath.isEmpty()) {
-            return localPath;
-        }
-    }
-
-    return trimmed;
-}
-
-std::pair<QString, quint64> imageFileKey(const QString &source) {
-    quint64 stamp = 0;
-    const QString path = normalizeLocalPathArg(source, &stamp);
-    return {path, stamp};
-}
+using TrackPath::normalizeLocalPathArg;
 
 QString normalizeRootNameArg(const QString &name) {
     return name.trimmed();
@@ -227,31 +172,6 @@ QString playbackLogPathField(const QString &path) {
     return trimmed.isEmpty() ? QStringLiteral("<none>") : trimmed;
 }
 #endif
-
-QString formatBinaryFileSize(qint64 sizeBytes) {
-    if (sizeBytes < 0) {
-        return {};
-    }
-
-    static constexpr const char *kUnits[] = {"B", "KiB", "MiB", "GiB", "TiB"};
-    double scaled = static_cast<double>(sizeBytes);
-    int unitIndex = 0;
-    while (scaled >= 1024.0 && unitIndex < 4) {
-        scaled /= 1024.0;
-        ++unitIndex;
-    }
-
-    const QLocale locale = QLocale::system();
-    if (unitIndex == 0) {
-        return i18nc("@info file size in bytes", "%1 B", locale.toString(sizeBytes));
-    }
-
-    const int precision = scaled >= 10.0 ? 0 : 1;
-    return i18nc("@info file size: size, unit such as MiB, size in bytes", "%1 %2 (%3 bytes)",
-                 locale.toString(scaled, 'f', precision),
-                 QString::fromLatin1(kUnits[unitIndex]),
-                 locale.toString(sizeBytes));
-}
 
 QString canonicalizeSearchQuery(const QString &query) {
     // Keep UI and backend semantics aligned: backend splits on whitespace.
@@ -345,87 +265,6 @@ int readEnvMillis(const char *key, int fallback) {
         return fallback;
     }
     return std::clamp(value, 8, 1000);
-}
-
-// Whether `canonicalPath` is in the backend's cache of the art that tracks
-// embed: `$XDG_CACHE_HOME/ferrous/embedded_covers` (src/paths.rs and
-// src/metadata/cover_cache.rs), which Qt's generic cache location follows.
-bool isEmbeddedCoverCachePath(const QString &canonicalPath) {
-    const QString cacheRoot = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation);
-    if (cacheRoot.isEmpty()) {
-        return false;
-    }
-    const QString cacheDir =
-        QDir(cacheRoot + QStringLiteral("/ferrous/embedded_covers")).canonicalPath();
-    return !cacheDir.isEmpty() && canonicalPath.startsWith(cacheDir + QLatin1Char('/'));
-}
-
-QVariantMap readImageFileDetails(const QString &path) {
-    QVariantMap out;
-
-    const QString localPath = normalizeLocalPathArg(path);
-    if (localPath.isEmpty()) {
-        return out;
-    }
-
-    const QFileInfo info(localPath);
-    if (!info.exists() || !info.isFile()) {
-        return out;
-    }
-
-    const QString resolvedPath = info.canonicalFilePath().isEmpty()
-        ? info.absoluteFilePath()
-        : info.canonicalFilePath();
-    out.insert(QStringLiteral("path"), resolvedPath);
-    out.insert(QStringLiteral("fileName"), info.fileName());
-    out.insert(QStringLiteral("embeddedCover"), isEmbeddedCoverCachePath(resolvedPath));
-
-    const qint64 sizeBytes = info.size();
-    if (sizeBytes >= 0) {
-        out.insert(QStringLiteral("fileSizeBytes"), sizeBytes);
-        out.insert(QStringLiteral("fileSizeText"), formatBinaryFileSize(sizeBytes));
-    }
-
-    const QString suffix = info.suffix().trimmed().toUpper();
-    if (!suffix.isEmpty()) {
-        out.insert(QStringLiteral("extension"), suffix);
-    }
-
-    const QMimeDatabase mimeDb;
-    const auto mimeType = mimeDb.mimeTypeForFile(info, QMimeDatabase::MatchDefault);
-    const QString mimeName = mimeType.name().trimmed();
-    if (!mimeName.isEmpty() && mimeName != QStringLiteral("application/octet-stream")) {
-        out.insert(QStringLiteral("mimeType"), mimeName);
-    }
-
-    QString fileType = mimeType.comment().trimmed();
-    QImageReader reader(resolvedPath);
-    const QSize imageSize = reader.size();
-    if (imageSize.isValid()) {
-        out.insert(QStringLiteral("width"), imageSize.width());
-        out.insert(QStringLiteral("height"), imageSize.height());
-        out.insert(
-            QStringLiteral("resolutionText"),
-            QStringLiteral("%1 x %2").arg(imageSize.width()).arg(imageSize.height()));
-    }
-
-    const QString format = QString::fromLatin1(reader.format()).trimmed().toUpper();
-    if (!format.isEmpty()) {
-        out.insert(QStringLiteral("format"), format);
-    }
-
-    if (fileType.isEmpty()) {
-        if (!format.isEmpty()) {
-            fileType = i18nc("@info image file type, such as PNG image", "%1 image", format);
-        } else if (!suffix.isEmpty()) {
-            fileType = i18nc("@info image file type, such as PNG image", "%1 image", suffix);
-        }
-    }
-    if (!fileType.isEmpty()) {
-        out.insert(QStringLiteral("fileType"), fileType);
-    }
-
-    return out;
 }
 
 } // namespace
@@ -586,7 +425,7 @@ BridgeClient::ItunesArtworkAssetJobResult BridgeClient::processItunesArtworkAsse
     result.success = true;
     result.normalizedPath = normalizedPath;
     result.downloadPath = originalPath;
-    result.imageDetails = readImageFileDetails(normalizedPath);
+    result.imageDetails = ArtworkDetailsController::read(normalizedPath);
     return result;
 }
 
@@ -721,6 +560,8 @@ BridgeClient::BridgeClient(std::shared_ptr<DiagnosticsLog::LineQueue> diagnostic
     m_profileUiEnabled = qEnvironmentVariableIsSet("FERROUS_PROFILE_UI")
         || qEnvironmentVariableIsSet("FERROUS_PROFILE");
 #endif
+    connect(&m_artworkDetails, &ArtworkDetailsController::detailsChanged,
+            this, &BridgeClient::imageFileDetailsChanged);
     m_fileBrowserName = detectFileBrowserNameHeuristic();
     // The row count follows each row signal before anything else hears it,
     // so handlers of these signals read the count the rows have.
@@ -1299,7 +1140,7 @@ void BridgeClient::applyItunesArtworkAssetJobResult(ItunesArtworkAssetJobResult 
         return;
     }
 
-    cacheImageFileDetails({result.normalizedPath, 0}, {++m_imageFileDetailsGeneration, result.imageDetails});
+    m_artworkDetails.remember(result.normalizedPath, result.imageDetails);
     row.insert(QStringLiteral("previewSource"), cacheOnlyLocalFileUrl(result.normalizedPath));
     row.insert(QStringLiteral("normalizedPath"), result.normalizedPath);
     row.insert(QStringLiteral("normalizedUrl"), cacheOnlyLocalFileUrl(result.normalizedPath));
@@ -4862,79 +4703,11 @@ QVariantMap BridgeClient::itunesArtworkResultAt(int index) const {
 }
 
 void BridgeClient::requestImageFileDetails(const QString &path) {
-    const auto key = imageFileKey(path);
-    if (key.first.isEmpty() || m_imageFileDetailsCache.contains(key)) {
-        return;
-    }
-
-    const quint64 generation = ++m_imageFileDetailsGeneration;
-    cacheImageFileDetails(key, {generation, std::nullopt});
-    const QPointer<BridgeClient> self(this);
-    std::thread([self, key, generation]() {
-        QVariantMap details = readImageFileDetails(key.first);
-        QCoreApplication *app = QCoreApplication::instance();
-        if (app == nullptr) {
-            return;
-        }
-        QMetaObject::invokeMethod(
-            app,
-            [self, key, generation, details = std::move(details)]() mutable {
-                if (!self) {
-                    return;
-                }
-                self->applyImageFileDetailsResult(key, generation, std::move(details));
-            },
-            Qt::QueuedConnection);
-    }).detach();
+    m_artworkDetails.request(path);
 }
 
 QVariantMap BridgeClient::cachedImageFileDetails(const QString &path) const {
-    const auto it = m_imageFileDetailsCache.constFind(imageFileKey(path));
-    return it != m_imageFileDetailsCache.cend() && it->details ? *it->details : QVariantMap{};
-}
-
-void BridgeClient::applyImageFileDetailsResult(
-    const ImageFileKey &key, quint64 generation, QVariantMap details) {
-    const auto it = m_imageFileDetailsCache.constFind(key);
-    if (it == m_imageFileDetailsCache.cend() || it->generation != generation) {
-        return;
-    }
-    const QString resolvedPath = details.value(QStringLiteral("path")).toString().trimmed();
-    cacheImageFileDetails(key, {generation, std::move(details)});
-    emit imageFileDetailsChanged(key.first);
-    if (!resolvedPath.isEmpty() && resolvedPath != key.first) {
-        emit imageFileDetailsChanged(resolvedPath);
-    }
-}
-
-void BridgeClient::cacheImageFileDetails(const ImageFileKey &key, const ImageFileDetailsEntry &entry) {
-    // The viewer and the search dialog can show different revisions of
-    // one file. Only the newest request may update the unversioned paths.
-    const auto store = [this, &entry](const ImageFileKey &alias) {
-        const auto it = m_imageFileDetailsCache.constFind(alias);
-        if (it == m_imageFileDetailsCache.cend() || it->generation <= entry.generation) {
-            m_imageFileDetailsCache.insert(alias, entry);
-        }
-    };
-    store(key);
-    if (key.second != 0) {
-        store({key.first, 0});
-    }
-    if (!entry.details) {
-        return;
-    }
-    const QString resolvedPath = entry.details->value(QStringLiteral("path")).toString().trimmed();
-    if (!resolvedPath.isEmpty() && resolvedPath != key.first) {
-        store({resolvedPath, key.second});
-        if (key.second != 0) {
-            store({resolvedPath, 0});
-        }
-    }
-    if (m_imageFileDetailsCache.size() > 4096) {
-        m_imageFileDetailsCache.removeIf([&entry](const auto &it) {
-            return it.value().details && it.value().generation < entry.generation;
-        });
-    }
+    return m_artworkDetails.cached(path);
 }
 
 void BridgeClient::prepareItunesArtworkSuggestion(int index) {
@@ -5073,7 +4846,7 @@ std::shared_ptr<FerrousFfiRenameGate> BridgeClient::renameGate() const {
 }
 
 QVariantMap BridgeClient::imageFileDetails(const QString &path) const {
-    return readImageFileDetails(path);
+    return ArtworkDetailsController::read(path);
 }
 
 void BridgeClient::scanRoot(const QString &path) {

@@ -6,6 +6,9 @@
 
 namespace TrackPath {
 
+// Accept a native path, file URL or cover provider URL from QML.
+QString normalizeLocalPathArg(const QString &path, quint64 *coverStamp = nullptr);
+
 // The bridge keeps non-UTF-8 paths as file URLs (src/path_key.rs).
 // QUrl::toLocalFile would replace invalid bytes with U+FFFD.
 inline QString fromBytes(const QByteArray &bytes) {

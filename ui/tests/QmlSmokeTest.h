@@ -440,7 +440,7 @@ private:
     QMutex *m_mutex;
 };
 
-// Main.qml with the fallback bridge, shown.
+// Main.qml with the smoke bridge, shown.
 QQuickWindow *loadMainWindowShown(QQmlApplicationEngine &engine, LibraryTreeModel &libraryModel);
 
 // The messages of the error history, newest first.
@@ -537,7 +537,7 @@ void prepareScrollingPlayback(SpectrogramItem &item, TestTime &time, int mode, d
 
 void addScrollingRows();
 
-// Loads Main.qml with its fallback bridge and makes it the active window,
+// Loads Main.qml with the smoke bridge and makes it the active window,
 // where its shortcuts work.
 QQuickWindow *loadActiveMainWindow(QQmlApplicationEngine &engine, LibraryTreeModel &libraryModel);
 
@@ -558,7 +558,7 @@ QList<QQuickItem *> visibleItemsNamed(QQuickItem *root, const QString &objectNam
 // The first visible item named `objectName` under `root`.
 QQuickItem *firstVisibleItemNamed(QQuickItem *root, const QString &objectName);
 
-// Gives the fallback bridge a playing track, as the viewers' boards show it.
+// Gives the smoke bridge a playing track, as the viewers' boards show it.
 void setPlayingTrack(QObject *bridge);
 
 // Saves a `width` by `height` cover image in `dir`: its path, or an empty one

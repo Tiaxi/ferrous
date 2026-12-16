@@ -33,6 +33,7 @@
 #include <thread>
 #include <utility>
 
+#include "ArtworkDetailsController.h"
 #include "BinaryBridgeCodec.h"
 #include "GlobalSearchResultsModel.h"
 #include "PlaybackClock.h"
@@ -1072,13 +1073,6 @@ private:
     void updateItunesArtworkResult(int index, const QVariantMap &row);
     void startFileBrowserNameDetection();
     void applyDetectedFileBrowserName(const QString &name);
-    using ImageFileKey = std::pair<QString, quint64>; // Native path and cover stamp.
-    struct ImageFileDetailsEntry {
-        quint64 generation;
-        std::optional<QVariantMap> details; // Absent while the read is pending.
-    };
-    void applyImageFileDetailsResult(const ImageFileKey &key, quint64 generation, QVariantMap details);
-    void cacheImageFileDetails(const ImageFileKey &key, const ImageFileDetailsEntry &entry);
     void scheduleBridgePoll(int delayMs);
     BridgePollRunResult drainBridgeQueues(qint64 budgetMs);
     void pollInProcessBridge();
@@ -1451,8 +1445,7 @@ private:
     // The suggestions whose previews are fetched or being fetched.
     QSet<int> m_itunesArtworkPreviewsFetched;
     std::unique_ptr<QTemporaryDir> m_itunesArtworkTempDir;
-    QHash<ImageFileKey, ImageFileDetailsEntry> m_imageFileDetailsCache;
-    quint64 m_imageFileDetailsGeneration{0};
+    ArtworkDetailsController m_artworkDetails;
     QString m_diagnosticsLogPath;
     QStringList m_diagnosticsLines;
     // Logged while Diagnostics is shown, for its next diagnosticsLinesAdded.
