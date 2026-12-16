@@ -51,6 +51,27 @@ ctest --test-dir ui/build -R '^ferrous_qml_smoke_waveform_follow$' --output-on-f
 The [testing guide](TESTING.md) covers individual test functions, [KWin and decoder
 requirements](TESTING.md#when-a-test-skips), coverage and writing isolated tests.
 
+### Playback threads
+
+The [bridge](../src/frontend_bridge/mod.rs) creates the engine, sends commands,
+polls for position and processes events on `ferrous-bridge`. In the
+[GStreamer backend](../src/playback/backend_gst.rs), `run_gst_engine` handles
+commands and pipeline bus messages on a separate thread, `ferrous-playback-gst`.
+
+Use workers for new file reads. A manual skip still reads metadata on the
+playback thread in `FileStamp::of` and again in `record_opened` when the run
+starts. For a gapless handoff, a streaming thread stages the successor and
+calls `record_opened` in `about-to-finish`. The playback thread commits the
+change on `StreamStart`, possibly before the file result arrives.
+
+When moving reads to a worker, test a manual skip, a gapless transition and
+a Repeat One replay. Give the two plays distinct test stamps. Hold back the
+first result until `TrackChanged` reports a new `track_token`, even when
+Repeat One keeps the same path and queue index. Deliver the new result,
+then the old one. After each delivery, check that the current snapshot’s
+[`recording_stamp()`](../src/playback/mod.rs) returns the new stamp.
+At `StreamStart`, `current_file` captures only what’s available then.
+
 ### Stress runs
 
 If a test fails intermittently, [repeat its suite](TESTING.md#stress-runs)

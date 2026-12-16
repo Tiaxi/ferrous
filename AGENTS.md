@@ -2,8 +2,8 @@
 
 - Target KDE Plasma on current Fedora releases, with Qt 6.8 or newer. Add no workarounds for older Qt versions or other desktops. Use only Qt's public API; `<binary>_no_private_qt_api` fails otherwise.
 - Fix bugs where the wrong state originates. Do not hide them with timers, retries, delays, or flags that suppress updates.
-- Keep the UI thread, the bridge thread (which also drives playback), and the analysis control thread free of blocking I/O and expensive work. Use workers with batching, cancellation, and generation checks.
-- For playback, seek, or visualization changes, check rolling and centered modes, track transitions (including gapless and Repeat-One), and stale asynchronous results. Test playback behavior against the GStreamer backend; the mock backend has no about-to-finish phase.
+- Keep blocking I/O and expensive work off the UI and analysis control threads, the bridge loop, and the separate [GStreamer command and bus loop](docs/DEVELOPMENT.md#playback-threads). Use workers with batching, cancellation, and generation checks.
+- For playback, seek, or visualization changes, check rolling and centered modes, track transitions (including gapless and Repeat-One), and stale asynchronous results. Test playback behavior with GStreamer and [run both backends](docs/TESTING.md#rust-backends) for shared playback changes.
 - Keep Rust/C++ protocol changes synchronized, including command IDs, payload limits, buffer ownership, and cleanup.
 - Write user files atomically (temporary file, then rename), preserve data the app does not edit, and never delete files the app did not create.
 - Show errors that affect the user in the UI; logging alone is not error handling. Do not panic in event loops or across the FFI boundary; use `unwrap`/`expect` only for established invariants.
