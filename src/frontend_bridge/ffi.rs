@@ -7313,6 +7313,7 @@ mod tests {
                     root: "/music".into(),
                     count: 1,
                     first: "/music/a".into(),
+                    reason: "denied".into(),
                 }],
             },
         }];
@@ -7345,7 +7346,7 @@ mod tests {
             if !problem.is_empty() {
                 push_string(
                     &mut tail,
-                    r#"[{"code":"unreadable","root":"/music","count":1,"first":"/music/a"}]"#,
+                    r#"[{"code":"unreadable","root":"/music","count":1,"first":"/music/a","reason":"denied"}]"#,
                 );
             }
             push_u32(&mut tail, tracks);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "BackendErrorText.h"
+#include "TrackPath.h"
 
 #include <KLocalizedString>
 #include <QFileInfo>
@@ -13,8 +14,7 @@ namespace BackendErrorText {
 QString message(const QJsonObject &text, const QString &subject) {
     if (text.isEmpty()) return {};
     const QString code = text.value("code").toString();
-    const QString path = subject.startsWith(QLatin1String("file://"))
-        ? QString::fromUtf8(QByteArray::fromPercentEncoding(subject.mid(7).toUtf8())) : subject;
+    const QString path = TrackPath::displayPath(subject);
     const QString name = QFileInfo(path).fileName();
     if (code == QLatin1String("skipped")) {
         return name.isEmpty() ? i18nc("@info", "Playback failed. Skipped this track.")
@@ -133,7 +133,11 @@ static QString scanProblem(const QJsonObject &text) {
 QString scan(const QJsonArray &messages) {
     QStringList lines;
     for (const auto &entry : messages) {
-        lines.append(scanProblem(entry.toObject()));
+        const QJsonObject text = entry.toObject();
+        lines.append(scanProblem(text));
+        // Keep the reason beside its own folder, also in a multi-root report.
+        const QString reason = text.value("reason").toString();
+        if (!reason.isEmpty()) lines.append(reason);
     }
     return lines.join(QLatin1Char('\n'));
 }

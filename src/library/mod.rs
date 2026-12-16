@@ -279,6 +279,7 @@ pub struct LibraryError {
 pub(crate) enum ScanMessage {
     AddRoot {
         root: String,
+        reason: String,
     },
     InsideRoot {
         root: String,
@@ -293,11 +294,13 @@ pub(crate) enum ScanMessage {
     },
     ScanFailed {
         root: String,
+        reason: String,
     },
     Unreadable {
         root: String,
         count: usize,
         first: String,
+        reason: String,
     },
     Offline {
         root: String,
@@ -308,9 +311,11 @@ pub(crate) enum ScanMessage {
     },
     RenameRoot {
         root: String,
+        reason: String,
     },
     RemoveRoot {
         root: String,
+        reason: String,
     },
     ReadRows,
     CleanCovers,

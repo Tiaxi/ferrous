@@ -341,7 +341,9 @@ void TranslationTest::failedScanNamesTheFolderInTheTranslation() {
     QSignalSpy errors(&client, &BridgeClient::bridgeError);
     client.addLibraryRoot(folder);
     QTRY_VERIFY(!errors.isEmpty());
-    QCOMPARE(errors.first().first().toString(), pseudo(QStringLiteral("Couldn’t add “%1” to the library.").arg(folder)));
+    const auto lines = errors.first().first().toString().split(QLatin1Char('\n'));
+    QCOMPARE(lines.first(), pseudo(QStringLiteral("Couldn’t add “%1” to the library.").arg(folder)));
+    QVERIFY(lines.last().contains(QStringLiteral("os error 2")));
 }
 
 void TranslationTest::backendCountsAndPathsAreTranslated() {
@@ -386,13 +388,29 @@ void TranslationTest::tagFailuresAreTranslated() {
     TagEditorController editor(nullptr);
     QVERIFY(editor.openForPaths({file.fileName()}));
     QTRY_VERIFY(!editor.loading());
-    QVERIFY2(editor.statusDetails().contains(QStringLiteral("Rikki %1.flac: ⟦Couldn’t read the tags.⟧")),
+    QVERIFY(editor.statusDetails().contains(QStringLiteral("Rikki %1.flac")));
+    QVERIFY2(editor.statusDetails().contains(pseudo(QStringLiteral("Couldn’t read the tags."))),
              qPrintable(editor.statusDetails()));
 
-    editor.applySaveResult(R"({"results":[{"path":"/fixture/a.flac","code":"saveTags","system":"EACCES",
+    QVERIFY(editor.openForPaths({dir.filePath(QStringLiteral("missing.flac"))}));
+    QTRY_VERIFY(!editor.loading());
+    QVERIFY(editor.statusDetails().contains(QStringLiteral("os error 2")));
+
+    editor.applySaveResult(R"({"results":[{"path":"file:///fixture/%FF.flac","code":"saveTags","system":"EACCES",
                             "cause":"folderNotWritable","error":"log only","ok":false}]})");
     QVERIFY(editor.statusDetails().contains(pseudo(QStringLiteral("Couldn’t create a temporary file in /fixture: EACCES"))));
     QVERIFY(!editor.statusDetails().contains(QStringLiteral("log only")));
+    QCOMPARE(editor.statusDetailSections().first().toMap().value("items").toList().first().toMap().value("folder").toString(),
+             QStringLiteral("/fixture"));
+
+    editor.applyRenameResult(R"({"results":[{"path":"/fixture/song.flac","code":"renameRestored",
+                              "system":"ENAMETOOLONG","error":"log only","ok":false}]})");
+    QVERIFY(editor.statusDetails().contains(pseudo(QStringLiteral("Renaming failed. The file has its original name."))));
+    QVERIFY(editor.statusDetails().contains(QStringLiteral("ENAMETOOLONG")));
+
+    editor.applySaveResult(R"({"results":[{"path":"/fixture/song.flac","code":"saveTags",
+                            "cause":"cannotPreserveTags","error":"log only","ok":false}]})");
+    QVERIFY(editor.statusDetails().contains(pseudo(QStringLiteral("Saving would change or delete other data in this file."))));
 }
 
 void TranslationTest::backendStopWithoutAReasonIsTranslated() {

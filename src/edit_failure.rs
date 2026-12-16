@@ -46,6 +46,7 @@ pub(crate) enum FailureCause {
     CannotPreserveTags,
     ReadOnlyFileSystem,
     NoSpace,
+    RenameTargetExists,
     RenameNotPermitted,
     RenameReadOnlyFileSystem,
     RenameNoSpace,
@@ -100,6 +101,14 @@ impl EditFailure {
         Self {
             message: change(self.message),
             ..self
+        }
+    }
+
+    pub(crate) fn target_exists(message: String) -> Self {
+        Self {
+            message,
+            cause: Some(FailureCause::RenameTargetExists),
+            errno: None,
         }
     }
 
@@ -281,6 +290,7 @@ mod tests {
             (Cause::ReadOnlyFileSystem, "readOnlyFileSystem"),
             (Cause::NoSpace, "noSpace"),
             (Cause::CannotPreserveTags, "cannotPreserveTags"),
+            (Cause::RenameTargetExists, "renameTargetExists"),
             (Cause::RenameNotPermitted, "renameNotPermitted"),
             (Cause::RenameReadOnlyFileSystem, "renameReadOnlyFileSystem"),
             (Cause::RenameNoSpace, "renameNoSpace"),

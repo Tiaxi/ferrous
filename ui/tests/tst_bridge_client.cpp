@@ -1666,6 +1666,7 @@ void BridgeClientTest::tagEditorPutsACauseCodeInWords_data() {
     row("readOnlyFileSystem", QStringLiteral("The file system is read-only."));
     row("noSpace", QStringLiteral("There isn’t enough free space on the disk."));
     row("cannotPreserveTags", QStringLiteral("Saving would change or delete other data in this file."));
+    row("renameTargetExists", QStringLiteral("A file with the new name already exists."));
     row("renameNotPermitted", QStringLiteral("Renaming stopped: you don’t have permission."));
     row("renameReadOnlyFileSystem", QStringLiteral("Renaming stopped: a file system is read-only."));
     row("renameNoSpace", QStringLiteral("Renaming stopped: there isn’t enough free space."));
@@ -13524,7 +13525,7 @@ void BridgeClientTest::libraryWatchingDecodesFromBinaryPayload() {
     text(QString());
     append(quint8(0));
     text(QStringLiteral("could not read 1 folder"));
-    text(QStringLiteral(R"([{"code":"unreadable","root":"/music","count":1,"first":"/music/a"}])"));
+    text(QStringLiteral(R"([{"code":"unreadable","root":"/music","count":1,"first":"/music/a","reason":"denied"}])"));
     append(quint32(1234));
     text(QStringLiteral("/nas"));
     text(QString());

@@ -312,23 +312,16 @@ pub(super) fn handle_add_root(
     event_tx: &Sender<LibraryEvent>,
     control: &mut dyn ScanControl,
 ) -> Result<(), LibraryError> {
-    let root = canonicalize_root(root).map_err(|e| {
+    let failed = |reason: String| {
+        let root = root.display().to_string();
         LibraryError::new(
-            format!("cannot add library root '{}': {e}", root.display()),
-            ScanMessage::AddRoot {
-                root: root.display().to_string(),
-            },
+            format!("cannot add library root '{root}': {reason}"),
+            ScanMessage::AddRoot { root, reason },
         )
-    })?;
+    };
+    let root = canonicalize_root(root).map_err(failed)?;
     reject_nested_root(conn, &root)?;
-    insert_root(conn, &root, name).map_err(|error| {
-        LibraryError::new(
-            error,
-            ScanMessage::AddRoot {
-                root: root.display().to_string(),
-            },
-        )
-    })?;
+    insert_root(conn, &root, name).map_err(failed)?;
     // Reflect the newly-added root in UI state immediately, before scan completion.
     library.set_roots(load_roots(conn));
     run_scans_with(
@@ -342,12 +335,11 @@ pub(super) fn handle_add_root(
 }
 
 pub(super) fn rename_root(conn: &Connection, root: &Path, name: &str) -> Result<(), LibraryError> {
-    update_root_name(conn, &resolve_root_path(root), name).map_err(|error| {
+    update_root_name(conn, &resolve_root_path(root), name).map_err(|reason| {
+        let root = root.display().to_string();
         LibraryError::new(
-            error,
-            ScanMessage::RenameRoot {
-                root: root.display().to_string(),
-            },
+            format!("failed to rename root '{root}': {reason}"),
+            ScanMessage::RenameRoot { root, reason },
         )
     })
 }
@@ -935,7 +927,7 @@ impl ScanRun<'_> {
                     self.control.external_writes(conn);
                     self.library.reload(conn);
                 }
-                let problem = scan_failure(root, &err);
+                let problem = scan_failure(root, err);
                 self.note_root_problem(root, false, Some(problem), false);
             }
         }
@@ -1089,11 +1081,11 @@ fn scan_end_line(
     }
 }
 
-fn scan_failure(root: &Path, error: &str) -> LibraryError {
+fn scan_failure(root: &Path, reason: String) -> LibraryError {
     let root = root.display().to_string();
     LibraryError::new(
-        format!("failed to scan '{root}': {error}"),
-        ScanMessage::ScanFailed { root },
+        format!("failed to scan '{root}': {reason}"),
+        ScanMessage::ScanFailed { root, reason },
     )
 }
 
@@ -2255,11 +2247,10 @@ fn apply_disk_renames(
 }
 
 fn refusal_to_overwrite(path: &Path) -> EditFailure {
-    format!(
+    EditFailure::target_exists(format!(
         "refusing to overwrite existing file {}",
         path.to_string_lossy()
-    )
-    .into()
+    ))
 }
 
 fn claim_rename_target(
@@ -2664,7 +2655,7 @@ fn insert_root(conn: &Connection, root: &Path, name: &str) -> Result<(), String>
         "INSERT OR IGNORE INTO roots(path, name, added_at) VALUES (?1, ?2, ?3)",
         params![root_str.clone(), trimmed_name, now],
     )
-    .map_err(|e| format!("failed to save root '{}': {e}", root.display()))?;
+    .map_err(|e| e.to_string())?;
     if !name.trim().is_empty() {
         update_root_name(conn, root, name)?;
     }
@@ -2679,7 +2670,7 @@ fn update_root_name(conn: &Connection, root: &Path, name: &str) -> Result<(), St
             "UPDATE roots SET name = ?1 WHERE path = ?2",
             params![trimmed_name, root_str],
         )
-        .map_err(|e| format!("failed to rename root '{}': {e}", root.display()))?;
+        .map_err(|e| e.to_string())?;
     if changed == 0 {
         return Err(format!("root '{}' is not configured", root.display()));
     }
@@ -2687,27 +2678,30 @@ fn update_root_name(conn: &Connection, root: &Path, name: &str) -> Result<(), St
 }
 
 pub(super) fn remove_root_and_purge(conn: &Connection, root: &Path) -> Result<(), LibraryError> {
-    remove_root(conn, root).map_err(|error| {
-        LibraryError::new(
-            error,
-            ScanMessage::RemoveRoot {
-                root: root.display().to_string(),
-            },
-        )
-    })
-}
-
-fn remove_root(conn: &Connection, root: &Path) -> Result<(), String> {
     let root = resolve_root_path(root);
     let root_str = path_key(&root);
+    let failed = |diagnostic, error: rusqlite::Error| {
+        LibraryError::new(
+            diagnostic,
+            ScanMessage::RemoveRoot {
+                root: root.display().to_string(),
+                reason: error.to_string(),
+            },
+        )
+    };
 
     // Take the write lock up front, like the library's other write
     // transactions, so a concurrent writer is waited for.
     let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
-        .map_err(|e| format!("failed to begin remove transaction: {e}"))?;
+        .map_err(|e| failed(format!("failed to begin remove transaction: {e}"), e))?;
 
     tx.execute("DELETE FROM roots WHERE path=?1", params![root_str.clone()])
-        .map_err(|e| format!("failed to remove root '{}': {e}", root.display()))?;
+        .map_err(|e| {
+            failed(
+                format!("failed to remove root '{}': {e}", root.display()),
+                e,
+            )
+        })?;
 
     // A database from before nested roots were rejected can still have the
     // removed root owning tracks inside a configured inner root. Hand those
@@ -2721,7 +2715,7 @@ fn remove_root(conn: &Connection, root: &Path) -> Result<(), String> {
             })?
             .collect::<Result<Vec<_>, _>>()
         })
-        .map_err(|e| format!("failed to read library roots: {e}"))?;
+        .map_err(|e| failed(format!("failed to read library roots: {e}"), e))?;
     inner_roots.sort_by_key(|path| std::cmp::Reverse(path.len()));
     for inner_str in inner_roots {
         tx.execute(
@@ -2732,7 +2726,12 @@ fn remove_root(conn: &Connection, root: &Path) -> Result<(), String> {
             ",
             params![inner_str, descendant_prefix(&inner_str)],
         )
-        .map_err(|e| format!("failed to move tracks to library root '{inner_str}': {e}"))?;
+        .map_err(|e| {
+            failed(
+                format!("failed to move tracks to library root '{inner_str}': {e}"),
+                e,
+            )
+        })?;
     }
 
     // Tracks under the root's path that another configured root owns stay;
@@ -2746,10 +2745,19 @@ fn remove_root(conn: &Connection, root: &Path) -> Result<(), String> {
         ",
         params![root_str, descendant_prefix(&root_str)],
     )
-    .map_err(|e| format!("failed to purge root tracks '{}': {e}", root.display()))?;
+    .map_err(|e| {
+        failed(
+            format!("failed to purge root tracks '{}': {e}", root.display()),
+            e,
+        )
+    })?;
 
-    tx.commit()
-        .map_err(|e| format!("failed to finalize root removal '{}': {e}", root.display()))?;
+    tx.commit().map_err(|e| {
+        failed(
+            format!("failed to finalize root removal '{}': {e}", root.display()),
+            e,
+        )
+    })?;
 
     Ok(())
 }
@@ -4748,6 +4756,7 @@ fn scan_root_in(
                 root: root.display().to_string(),
                 count: walk.read_errors,
                 first,
+                reason: error,
             },
         )),
         None if keep_all => Some(LibraryError::new(
@@ -7261,7 +7270,7 @@ mod tests {
             .map(|n| {
                 LibraryError::new(
                     n.to_string(),
-                    ScanMessage::ScanFailed {
+                    ScanMessage::RootGone {
                         root: n.to_string(),
                     },
                 )
@@ -7275,8 +7284,8 @@ mod tests {
         assert_eq!(
             serde_json::to_value(error.messages).unwrap(),
             serde_json::json!([
-                {"code": "scanFailed", "root": "1"}, {"code": "scanFailed", "root": "2"},
-                {"code": "scanFailed", "root": "3"}, {"code": "moreRoots", "count": 2}
+                {"code": "rootGone", "root": "1"}, {"code": "rootGone", "root": "2"},
+                {"code": "rootGone", "root": "3"}, {"code": "moreRoots", "count": 2}
             ])
         );
     }

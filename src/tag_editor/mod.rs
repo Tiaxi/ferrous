@@ -235,7 +235,9 @@ impl RenameRequestEnvelope {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "code", rename_all = "camelCase")]
 enum TagMessage {
-    ReadTags,
+    ReadTags {
+        system: Option<String>,
+    },
     ChangedWhileReading,
     ReadOnlyFormat {
         format: String,
@@ -264,9 +266,14 @@ enum TagMessage {
     TargetConflict {
         other: String,
     },
-    RenameFile,
-    RenameRestored,
+    RenameFile {
+        system: Option<String>,
+    },
+    RenameRestored {
+        system: Option<String>,
+    },
     RenameStranded {
+        system: Option<String>,
         location: String,
     },
     RenamePlanChanged,
@@ -418,12 +425,13 @@ fn text_value(tag: &Tag, key: ItemKey) -> String {
     tag.get_string(key).map(str::to_string).unwrap_or_default()
 }
 
-fn load_standard_row(path: &Path) -> Result<TagEditorRow, String> {
+fn load_standard_row(path: &Path) -> Result<TagEditorRow, EditFailure> {
     let tagged = crate::panic_guard::read_tags(path).map_err(|err| {
-        format!(
+        let message = format!(
             "failed to read tag data for {}: {err}",
             path.to_string_lossy()
-        )
+        );
+        EditFailure::lofty(EditStep::OpenToRead, &err, message)
     })?;
     let format_kind = lofty_file_type_label(tagged.file_type()).to_string();
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
@@ -501,13 +509,14 @@ fn split_ape_text(row: &mut TagEditorRow, field: &str, value: Option<String>) ->
     first
 }
 
-fn load_raw_row(path: &Path) -> Result<TagEditorRow, String> {
+fn load_raw_row(path: &Path) -> Result<TagEditorRow, EditFailure> {
     // The tag reader treats I/O errors like a missing tag, so check access first.
     fs::File::open(path).map_err(|err| {
-        format!(
+        let message = format!(
             "failed to read tag data for {}: {err}",
             path.to_string_lossy()
-        )
+        );
+        EditFailure::io(EditStep::OpenToRead, &err, message)
     })?;
     let tagged = read_appended_apev2_text_metadata(path).unwrap_or_default();
     let mut row = TagEditorRow {
@@ -932,12 +941,18 @@ pub(crate) fn load_rows_for_paths(paths: &[PathBuf]) -> LoadResponse {
         // A panic while reading one file fails that file, not the whole load.
         let loaded = panic_guard::catch(&format!("loading '{}'", path.display()), || {
             let _edit = file_edit_lock::lock(path);
-            let read_failed = |error| (TagMessage::ReadTags, error);
-            let revision = FileRevision::read(path).map_err(|err| {
-                read_failed(format!(
-                    "failed to read tag data for {}: {err}",
-                    path.display()
-                ))
+            let read_failed = |error: EditFailure| {
+                (
+                    TagMessage::ReadTags {
+                        system: error.system_reason(),
+                    },
+                    String::from(error),
+                )
+            };
+            let revision = FileRevision::read(path).map_err(|error| {
+                read_failed(error.map_message(|err| {
+                    format!("failed to read tag data for {}: {err}", path.display())
+                }))
             })?;
             let mut row = if is_raw_surround_file(path) {
                 load_raw_row(path).map_err(read_failed)?
@@ -948,7 +963,7 @@ pub(crate) fn load_rows_for_paths(paths: &[PathBuf]) -> LoadResponse {
             };
             // The edit lock covers Ferrous writers. Also reject a change
             // made outside Ferrous while reading the displayed values.
-            if FileRevision::read(path).map_err(|e| read_failed(e.into()))? != revision {
+            if FileRevision::read(path).map_err(read_failed)? != revision {
                 return Err((
                     TagMessage::ChangedWhileReading,
                     "The file changed while reading its tags.".to_string(),
@@ -957,7 +972,7 @@ pub(crate) fn load_rows_for_paths(paths: &[PathBuf]) -> LoadResponse {
             row.file_revision = revision.token();
             Ok(row)
         })
-        .map_err(|error| (TagMessage::ReadTags, error))
+        .map_err(|error| (TagMessage::ReadTags { system: None }, error))
         .and_then(|loaded| loaded);
         match loaded {
             Ok(row) => rows.push(row),
@@ -1144,11 +1159,12 @@ fn plan_renames(rows: &[TagEditorRow]) -> RenamePlan {
             }
             other => {
                 let error = other.err().unwrap_or_else(EditFailure::file_changed);
+                let system = error.system_reason();
                 results.push(refused_rename(
                     row.path.clone(),
                     Some(path_key(&target_path).into_owned()),
                     error,
-                    TagMessage::RenameFile,
+                    TagMessage::RenameFile { system },
                 ));
                 continue;
             }
@@ -1343,6 +1359,12 @@ fn failed_rename_results(
                     failed.error.cause(),
                 ),
             };
+            // The other files only report how far their rename got.
+            let system = if failed.failed_file == Some(index) {
+                failed.error.system_reason()
+            } else {
+                None
+            };
             RenameResultRow {
                 path,
                 new_path: Some(new_path),
@@ -1350,9 +1372,10 @@ fn failed_rename_results(
                 ok: false,
                 error: Some(error),
                 text: Some(match file {
-                    FileAfterFailedRename::Unchanged => TagMessage::RenameFile,
-                    FileAfterFailedRename::Restored => TagMessage::RenameRestored,
+                    FileAfterFailedRename::Unchanged => TagMessage::RenameFile { system },
+                    FileAfterFailedRename::Restored => TagMessage::RenameRestored { system },
                     FileAfterFailedRename::Stranded(location) => TagMessage::RenameStranded {
+                        system,
                         location: location.display().to_string(),
                     },
                 }),
@@ -1951,6 +1974,13 @@ mod tests {
             .map(|failure| PathBuf::from(&failure.path))
             .collect::<Vec<_>>();
         assert_eq!(failed, [garbage, missing, missing_raw]);
+        let sent = serde_json::to_value(&response.failures).unwrap();
+        for index in [1, 2] {
+            assert_eq!(
+                sent[index]["system"],
+                std::io::Error::from_raw_os_error(libc::ENOENT).to_string()
+            );
+        }
         assert!(response
             .failures
             .iter()
