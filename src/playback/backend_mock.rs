@@ -103,6 +103,7 @@ fn spawn_with_clock(
             queue: GaplessQueue::new(),
             about_to_finish_fired: false,
             track_token_counter: 0,
+            marker_play_counter: 0,
             track_change: None,
             channel_mix: ChannelMix::default(),
             event_tx,
@@ -178,6 +179,7 @@ struct MockPlaybackRuntime {
     /// stream. It asks again only for a restarted or new stream.
     about_to_finish_fired: bool,
     track_token_counter: u64,
+    marker_play_counter: u64,
     /// The track change of the command being applied, which is sent with
     /// the snapshot the command leaves, as the `GStreamer` backend does.
     track_change: Option<MockTrackChange>,
@@ -239,7 +241,7 @@ impl MockPlaybackRuntime {
                 self.snapshot.state = PlaybackState::Paused;
                 self.snapshot.current_queue_index = self.queue.current_index();
                 self.snapshot.position = origin.min(self.snapshot.duration);
-                self.snapshot.playback_marker = None;
+                self.snapshot.replace_marker(None);
                 self.snapshot.scrub_id = id;
                 self.snapshot.scrub_rate = rate.clamp(-1.0, 1.0);
             }
@@ -248,7 +250,7 @@ impl MockPlaybackRuntime {
             }
             ScrubCommand::End { id } if id == self.snapshot.scrub_id => {
                 self.snapshot.scrub_id = 0;
-                self.snapshot.playback_marker = Some(self.snapshot.position);
+                self.snapshot.replace_marker(Some(self.snapshot.position));
                 let _ = self.event_tx.send(PlaybackEvent::Seeked {
                     position: self.snapshot.position,
                 });
@@ -395,12 +397,13 @@ impl MockPlaybackRuntime {
         }
     }
     fn play(&mut self) {
-        if self.snapshot.state != PlaybackState::Playing {
-            if let Some(position) = self.snapshot.playback_marker {
-                if self.snapshot.position != position {
-                    self.snapshot.position = position;
-                    let _ = self.event_tx.send(PlaybackEvent::Seeked { position });
-                }
+        if let Some(position) = self
+            .snapshot
+            .begin_marker_play(&mut self.marker_play_counter)
+        {
+            if self.snapshot.position != position {
+                self.snapshot.position = position;
+                let _ = self.event_tx.send(PlaybackEvent::Seeked { position });
             }
         }
         self.snapshot.state = PlaybackState::Playing;
@@ -411,7 +414,7 @@ impl MockPlaybackRuntime {
         };
     }
     fn stop(&mut self) {
-        self.snapshot.playback_marker = None;
+        self.snapshot.replace_marker(None);
         let _ = self.queue.cancel_pending();
         self.about_to_finish_fired = false;
         self.reset_mute();
@@ -427,7 +430,7 @@ impl MockPlaybackRuntime {
         }
         // Like the GStreamer backend, keep the seek away from a successor
         // the pipeline was given.
-        self.snapshot.playback_marker = None;
+        self.snapshot.replace_marker(None);
         self.queue.hold_handoffs();
         let _ = self.queue.cancel_pending();
         self.queue.release_handoffs();
@@ -533,7 +536,7 @@ impl MockPlaybackRuntime {
         }
     }
     fn stop_with_empty_queue(&mut self) {
-        self.snapshot.playback_marker = None;
+        self.snapshot.replace_marker(None);
         self.reset_mute();
         self.snapshot.current = None;
         self.snapshot.current_file = None;

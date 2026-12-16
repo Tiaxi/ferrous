@@ -19,7 +19,8 @@ qint64 steadyMs() {
 bool sameClockState(const PlaybackClockState &a, const PlaybackClockState &b) {
     return a.anchorSeconds == b.anchorSeconds && a.anchorNs == b.anchorNs && a.rate == b.rate
         && a.durationSeconds == b.durationSeconds && a.trackToken == b.trackToken
-        && a.epoch == b.epoch && a.scrubbing == b.scrubbing;
+        && a.epoch == b.epoch && a.scrubbing == b.scrubbing
+        && a.markerPlaySerial == b.markerPlaySerial;
 }
 
 } // namespace
@@ -194,10 +195,13 @@ void SpectrogramViewFollow::clockChanged(const PlaybackClockState &next, qint64 
         if (!known) return;
         const bool trackChanged = next.trackToken != previous.trackToken;
         const bool explicitSeek = next.epoch != previous.epoch || trackChanged;
-        if (previous.scrubbing && !next.scrubbing && !next.advancing() && !explicitSeek) {
+        const bool markerPlay = next.startsMarkerPlayAfter(previous);
+        if (markerPlay || (previous.scrubbing && !next.scrubbing && !next.advancing() && !explicitSeek)) {
             reattachLocked();
-            m_state = ViewFollow::parkScrub(
-                next.positionAt(nowNs), drawnRange.first, drawnRange.second);
+            m_state = markerPlay
+                ? ViewFollow::playMarker(next.markerSeconds, drawnRange.first, drawnRange.second,
+                                         next.durationSeconds, next.advancing())
+                : ViewFollow::parkScrub(next.positionAt(nowNs), drawnRange.first, drawnRange.second);
             // Keep the playhead at the same place in the width as zoom
             // changes. Holding the old left edge would zoom it out of view.
             m_anchorSeconds = m_state.glideFrom;
@@ -208,7 +212,10 @@ void SpectrogramViewFollow::clockChanged(const PlaybackClockState &next, qint64 
             // unchanged. The decoder follows the scrub again immediately.
             reattachLocked();
             placementChanged = true;
-        } else if (m_state.mode == ViewFollow::Mode::Parked && next.advancing() && !explicitSeek) {
+        } else if (m_state.mode == ViewFollow::Mode::Parked && next.advancing()
+                   && (!explicitSeek || (!trackChanged && next.markerPlaySerial != 0))) {
+            // The first advancing report can be far enough past the cue
+            // to change the clock epoch. A real seek clears the marker.
             m_state.mode = ViewFollow::Mode::Gliding;
             placementChanged = true;
         } else if (m_state.mode == ViewFollow::Mode::Playhead) {

@@ -225,12 +225,27 @@ impl PlaybackSnapshot {
             && token == self.track_token
             && position.is_none_or(|at| self.duration.is_zero() || at <= self.duration)
         {
-            self.playback_marker = position;
+            self.replace_marker(position);
         }
     }
 
+    fn replace_marker(&mut self, position: Option<Duration>) {
+        self.playback_marker = position;
+        self.marker_play_serial = 0;
+    }
+
+    fn begin_marker_play(&mut self, counter: &mut u64) -> Option<Duration> {
+        let position = self.playback_marker?;
+        if self.state == PlaybackState::Playing {
+            return None;
+        }
+        *counter = counter.wrapping_add(1);
+        self.marker_play_serial = *counter;
+        Some(position)
+    }
+
     fn enter_source(&mut self, index: usize, kind: &TrackChangeKind) {
-        self.playback_marker = None;
+        self.replace_marker(None);
         if matches!(kind, TrackChangeKind::Manual | TrackChangeKind::AudioTrack)
             || self.current_queue_index != Some(index)
         {
@@ -266,6 +281,9 @@ pub struct PlaybackSnapshot {
     pub scrub_id: u64,
     /// Where the next Play starts. Scoped to this play, never saved.
     pub playback_marker: Option<Duration>,
+    /// Nonzero for a Play from this marker, including its paused preroll.
+    /// Snapshots can skip the transition from Paused to Playing.
+    pub marker_play_serial: u64,
     /// Signed source seconds per output second at the sampled position.
     pub scrub_rate: f64,
     pub state: PlaybackState,
@@ -1332,14 +1350,19 @@ mod tests {
         assert_eq!(parked.scrub_travel, Duration::from_secs(10));
         assert_eq!(parked.track_token, loaded.track_token);
         assert_eq!(parked.playback_marker, Some(parked.position));
+        assert_eq!(parked.marker_play_serial, 0);
         engine.command(PlaybackCommand::TogglePlayPause);
-        assert_eq!(recv_snapshot(&rx).unwrap().state, PlaybackState::Playing);
+        let resumed = recv_snapshot(&rx).unwrap();
+        assert_eq!(resumed.state, PlaybackState::Playing);
+        assert_ne!(resumed.marker_play_serial, 0);
         clock.advance(Duration::from_secs(3));
         engine.command(PlaybackCommand::TogglePlayPause);
         let paused = recv_snapshot(&rx).unwrap();
         assert_eq!(paused.position, parked.position + Duration::from_secs(3));
         engine.command(PlaybackCommand::Play);
-        assert_eq!(recv_snapshot(&rx).unwrap().position, parked.position);
+        let replay = recv_snapshot(&rx).unwrap();
+        assert_eq!(replay.position, parked.position);
+        assert_ne!(replay.marker_play_serial, resumed.marker_play_serial);
     }
 
     #[test]

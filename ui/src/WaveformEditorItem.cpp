@@ -417,6 +417,7 @@ void WaveformEditorItem::clockStateChanged() {
         const bool explicitSeek = state.epoch != m_clockState.epoch || trackChanged;
         const auto previousRange = visibleRangeLocked();
         const double previousPosition = displayedPositionSecondsLocked(nowNs);
+        const bool markerPlay = state.startsMarkerPlayAfter(m_clockState);
         const bool released = m_clockState.scrubbing && !state.scrubbing
             && !state.advancing() && !explicitSeek;
         if (state.scrubbing != m_clockState.scrubbing || trackChanged) {
@@ -426,14 +427,19 @@ void WaveformEditorItem::clockStateChanged() {
         }
         m_plotPosition.clockChanged(m_clockState, state);
         m_clockState = state;
-        if (released) {
+        if (markerPlay || released) {
             reattachLocked();
-            const auto parked = ViewFollow::parkScrub(
-                state.positionAt(nowNs), m_drawnRange.first, m_drawnRange.second);
-            m_follow = parked.mode;
-            m_glideFrom = parked.glideFrom;
-            m_glideFromFraction = parked.glideFromFraction;
-        } else if (m_follow == Follow::Parked && state.advancing() && !explicitSeek) {
+            const auto cue = markerPlay
+                ? ViewFollow::playMarker(state.markerSeconds, m_drawnRange.first, m_drawnRange.second,
+                                         m_durationSeconds, state.advancing())
+                : ViewFollow::parkScrub(state.positionAt(nowNs), m_drawnRange.first, m_drawnRange.second);
+            m_follow = cue.mode;
+            m_glideFrom = cue.glideFrom;
+            m_glideFromFraction = cue.glideFromFraction;
+        } else if (m_follow == Follow::Parked && state.advancing()
+                   && (!explicitSeek || (!trackChanged && state.markerPlaySerial != 0))) {
+            // As in SpectrogramViewFollow, a late first advancing report
+            // still belongs to the marker start.
             m_follow = Follow::Gliding;
         } else if (m_follow != Follow::Playhead) {
             const double position = displayedPositionSecondsLocked(nowNs);

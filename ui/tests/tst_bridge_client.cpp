@@ -2195,6 +2195,7 @@ void BridgeClientTest::bridgeProtocolMatchesRust() {
     QCOMPARE(channels.playback.channelLevels, QList<int>({0, 12, ChannelSilence}));
     QVERIFY(channels.playback.automaticMoggLayout);
     QCOMPARE(channels.playback.playbackMarkerSeconds, 1.25);
+    QCOMPARE(channels.playback.markerPlaySerial, 12u);
     QCOMPARE(channels.playback.panChannels, 6);
     QCOMPARE(channels.playback.channelPans, QList<int>({-87, 100}));
 }
@@ -8511,11 +8512,17 @@ void BridgeClientTest::scrubCommandsStayWithTheirGestureAndLeaveTheSeekSerialAlo
     snapshot.playback.playbackMarkerSeconds = 2.49;
     client.processBinarySnapshot(snapshot);
     QCOMPARE(client.playbackMarkerSeconds(), 2.49);
+    QCOMPARE(client.playbackClock()->state().markerPlaySerial, 0u);
+    snapshot.playback.markerPlaySerial = 1;
+    client.processBinarySnapshot(snapshot);
+    QCOMPARE(client.playbackClock()->state().markerPlaySerial, 1u);
+    QCOMPARE(client.playbackClock()->state().markerSeconds, 2.49);
     client.setPlaybackMarker(1.25);
     QCOMPARE(commands.takeLast(), encodePlaybackMarker(7, 1.25));
     client.setPlaybackMarker(-1.0);
     QCOMPARE(commands.takeLast(), encodeCommandU64(CmdSetPlaybackMarker, 7));
     snapshot.playback.playbackMarkerSeconds = -1;
+    snapshot.playback.markerPlaySerial = 0;
     client.processBinarySnapshot(snapshot);
     QCOMPARE(client.playbackMarkerSeconds(), -1.0);
     QVERIFY(!client.scrubbing());

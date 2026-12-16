@@ -31,6 +31,8 @@ private slots:
     void scrubPacesBothPlotsBetweenOutputReports();
     void scrubEasesIntoEitherEdge();
     void scrubReleaseHoldsBothPlotsUntilPlaybackGlidesBack();
+    void markerPlayGlidesFromTheDrawnView_data();
+    void markerPlayGlidesFromTheDrawnView();
     void spectrogramRollingGaplessContinuesWhereThePreviousTrackEnds_data();
     void spectrogramRollingGaplessContinuesWhereThePreviousTrackEnds();
     void spectrogramGaplessTrackChangePreservesRollingHistory();
@@ -1096,6 +1098,82 @@ void SpectrogramPlaybackSmokeTest::scrubReleaseHoldsBothPlotsUntilPlaybackGlides
     sample.positionSeconds = 0.0;
     report();
     checkView(0.0);
+}
+
+void SpectrogramPlaybackSmokeTest::markerPlayGlidesFromTheDrawnView_data() {
+    QTest::addColumn<double>("marker");
+    QTest::addColumn<bool>("preroll");
+    QTest::newRow("left edge, paused cue first") << 2.2 << true;
+    QTest::newRow("right edge, already advancing") << 5.8 << false;
+    QTest::newRow("center") << 4.0 << true;
+    QTest::newRow("outside the view") << 8.0 << false;
+}
+
+void SpectrogramPlaybackSmokeTest::markerPlayGlidesFromTheDrawnView() {
+    QFETCH(double, marker);
+    QFETCH(bool, preroll);
+    TestTime time;
+    SpectrogramItem spectrum;
+    WaveformEditorItem wave;
+    time.drive(spectrum);
+    time.drive(wave);
+    prepareHighRatePlayback(spectrum, 400, 100, 8, false);
+    wave.setDurationSeconds(20.0);
+    wave.setWidth(400);
+    wave.setZoomLevel(5.0);
+    PlaybackSample sample{4.0, time.nowNs, false, 20.0, 1};
+    const auto report = [&](double position, bool advancing) {
+        sample.sampledAtNs = time.nowNs;
+        sample.positionSeconds = position;
+        sample.advancing = advancing;
+        testClock(spectrum).applySample(sample, false);
+        testClock(wave).applySample(sample, false);
+    };
+    const auto checkView = [&](double expectedLeft) {
+        const double position = spectrum.currentRenderPositionSecondsLocked(spectrum.m_now());
+        const auto view = spectrum.centeredViewLocked(position, 400, 100, 1.0, 100.0);
+        const double left = wave.visibleRangeForZoomLocked(5.0).first;
+        QVERIFY(std::abs(static_cast<double>(view.left) / 100.0 - expectedLeft) <= 0.011);
+        QVERIFY(std::abs(left - expectedLeft) <= 0.011);
+        wave.m_drawnRange = spectrum.m_drawnRange = {left, left + 4.0};
+    };
+    sample.markerSeconds = marker;
+    report(4.0, false);
+    checkView(2.0);
+    ++sample.markerPlaySerial;
+    if (preroll) {
+        report(marker, false);
+        time.advance(3.0);
+        checkView(2.0);
+    }
+    report(marker, true);
+    QCOMPARE(wave.displayedPositionSecondsLocked(), marker);
+    QCOMPARE(spectrum.currentRenderPositionSecondsLocked(spectrum.m_now()), marker);
+    if (marker >= 6.0) {
+        checkView(marker - 2.0);
+        return;
+    }
+    checkView(2.0);
+    // A report for the same start cannot restart the glide. Pause holds
+    // the frame, and the next Play begins from this new view.
+    time.advance(0.5);
+    report(marker + 0.5, true);
+    time.advance(0.5);
+    const double halfway = 3.0 + (marker - 4.0) / 2.0;
+    checkView(halfway);
+    report(marker + 1.0, false);
+    time.advance(3.0);
+    checkView(halfway);
+    ++sample.markerPlaySerial;
+    report(marker, false);
+    checkView(halfway);
+    // The first advancing sample arrives late enough to look like a seek.
+    time.advance(0.5);
+    report(marker + 0.5, true);
+    time.advance(0.5);
+    checkView((halfway + marker) / 2.0);
+    time.advance(1.0);
+    checkView(marker);
 }
 
 void SpectrogramPlaybackSmokeTest::spectrogramRollingGaplessContinuesWhereThePreviousTrackEnds_data() {

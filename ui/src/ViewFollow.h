@@ -58,6 +58,18 @@ inline State parkScrub(double position, double start, double end) {
     return {Mode::Parked, position, (position - start) / span};
 }
 
+// A visible marker starts playback in the view already on screen. If the
+// engine is still cueing, hold it there just as after a scrub. An offscreen
+// marker goes straight to the regular following view.
+inline State playMarker(double marker, double start, double end, double duration, bool advancing) {
+    if (!(marker >= start && marker < end) || (duration > 0.0 && end - start >= duration)) {
+        return {};
+    }
+    const double fraction = (marker - start) / (end - start);
+    if (fraction == 0.5) return {};
+    return {advancing ? Mode::Gliding : Mode::Parked, marker, fraction};
+}
+
 // Which point of a detached view glides it back, as the user lets go of it
 // (#798). A playhead left of the re-attach point glides it back there. One
 // past that point but still drawn in the view leaves it where it is until

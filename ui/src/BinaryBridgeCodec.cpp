@@ -296,9 +296,11 @@ bool decodePlaybackSection(const QByteArray &payload, DecodedPlayback *out) {
         }
     }
     out->playbackMarkerSeconds = -1.0;
+    out->markerPlaySerial = 0;
     if (!reader.atEnd() && (!reader.readF64(&out->playbackMarkerSeconds)
                             || !std::isfinite(out->playbackMarkerSeconds)
-                            || out->playbackMarkerSeconds < 0.0 || !reader.atEnd())) return false;
+                            || out->playbackMarkerSeconds < 0.0
+                            || !reader.readU64(&out->markerPlaySerial) || !reader.atEnd())) return false;
     out->stopAfterCurrent = stopAfterCurrent != 0;
     out->replayGainSource = static_cast<int>(replayGainSource);
     out->replayGainDb = replayGainDb;

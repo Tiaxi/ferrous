@@ -6554,6 +6554,8 @@ bool BridgeClient::processBinarySnapshot(const BinaryBridgeCodec::DecodedSnapsho
             sample.trackToken = snapshot.playback.trackToken;
             sample.scrubbing = scrub;
             sample.scrubRate = snapshot.playback.scrubRate;
+            sample.markerPlaySerial = snapshot.playback.markerPlaySerial;
+            sample.markerSeconds = snapshot.playback.playbackMarkerSeconds;
             m_playbackClock->applySample(
                 sample,
                 scrubStarted || stoppedTransition || playbackTrackChanged || seekFinished || reportSeekLanding);

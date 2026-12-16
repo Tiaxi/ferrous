@@ -279,6 +279,7 @@ fn rust_frames_for_qt() {
     playback.current = None;
     playback.track_token = TOKEN;
     playback.playback_marker = Some(Duration::from_millis(1250));
+    playback.marker_play_serial = 12;
     playback.muted_channels_mask = 2;
     playback.soloed_channels_mask = 8;
     playback.channel_levels = vec![0, 12, 121].into();

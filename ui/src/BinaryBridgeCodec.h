@@ -444,6 +444,7 @@ struct DecodedPlayback {
     // The scrub tail carries the id and signed source seconds per second.
     double scrubRate{0.0};
     double playbackMarkerSeconds{-1.0};
+    quint64 markerPlaySerial{0};
     // Advances whenever a play starts, also when the same file plays again
     // or a stopped track plays again, which keeps its trackToken.
     quint64 playSerial{0};

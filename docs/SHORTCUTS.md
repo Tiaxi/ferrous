@@ -89,6 +89,10 @@ Press `Space` to pause as usual. Press it again to play from the marker.
 To listen to the same passage again, pause and play again. Without a marker,
 playback resumes where you paused.
 
+When you play from a visible marker, the playhead goes straight to it and
+the plot glides back to following the playhead. Pausing freezes the view.
+If the marker is offscreen, the plot jumps to it immediately.
+
 Click elsewhere on the plot to move the marker. Hover near the dotted line
 to highlight the area you can click to clear it. You can also choose
 **Playback › Clear Playback Marker** or assign a shortcut

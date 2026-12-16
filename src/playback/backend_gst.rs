@@ -374,6 +374,7 @@ struct GstPlaybackRuntime {
     /// Local counter for generating unique track tokens (waveform jobs,
     /// track-changed events).  Always incremented, even for gapless.
     track_token_counter: u64,
+    marker_play_counter: u64,
     event_tx: Sender<PlaybackEvent>,
     snapshot: PlaybackSnapshot,
     /// Linear gain for the requested volume level (`snapshot.volume`).
@@ -677,6 +678,7 @@ impl GstPlaybackRuntime {
             analysis_tx,
 
             track_token_counter: 0,
+            marker_play_counter: 0,
             event_tx,
             snapshot: PlaybackSnapshot {
                 volume: 1.0,
@@ -833,7 +835,7 @@ impl GstPlaybackRuntime {
                         // This position supersedes even a seek still waiting
                         // for the locator or pipeline. It did not land.
                         self.snapshot.seek_serial = self.seek_requests;
-                        self.snapshot.playback_marker = None;
+                        self.snapshot.replace_marker(None);
                         self.scrub = Some(session);
                         self.emit_snapshot();
                     }
@@ -869,7 +871,7 @@ impl GstPlaybackRuntime {
         drop(session);
         self.snapshot.scrub_travel = at.travel;
         if released {
-            self.snapshot.playback_marker = Some(at.position);
+            self.snapshot.replace_marker(Some(at.position));
         }
         self.park_at(at.position);
     }
@@ -1649,7 +1651,10 @@ impl GstPlaybackRuntime {
     }
 
     fn play_from_marker(&mut self) {
-        if let Some(position) = self.snapshot.playback_marker {
+        if let Some(position) = self
+            .snapshot
+            .begin_marker_play(&mut self.marker_play_counter)
+        {
             match self.snapshot.state {
                 PlaybackState::Stopped => self.preroll_cue(position),
                 PlaybackState::Paused => {
@@ -1875,7 +1880,7 @@ impl GstPlaybackRuntime {
         } else {
             position.min(self.snapshot.duration)
         };
-        self.snapshot.playback_marker = None;
+        self.snapshot.replace_marker(None);
         self.queue_seek(SeekTarget {
             position,
             serial,
@@ -2487,7 +2492,7 @@ impl GstPlaybackRuntime {
     fn begin_pipeline_run(&mut self, current_continues: bool) {
         if !current_continues {
             self.scrub = None;
-            self.snapshot.playback_marker = None;
+            self.snapshot.replace_marker(None);
             self.snapshot.scrub_travel = Duration::ZERO;
         }
         if let Some(bus) = self.playbin.bus() {
@@ -8490,6 +8495,14 @@ mod engine_tests {
             e.snapshot.position_advancing && !e.seeked.is_empty()
         });
         assert!(engine.seeked[0].abs_diff(millis(1500)) < millis(10));
+        let first = engine.snapshot.marker_play_serial;
+        assert_ne!(first, 0);
+        assert!(engine
+            .snapshots
+            .iter()
+            .any(|s| s.marker_play_serial == first
+                && s.position == millis(1500)
+                && !s.position_advancing));
         engine.send(PlaybackCommand::Scrub(ScrubCommand::Begin {
             id: 8,
             track_token,
@@ -8505,6 +8518,8 @@ mod engine_tests {
         });
         assert_eq!(engine.seeked.len(), 2);
         assert_eq!(engine.snapshot.playback_marker, Some(millis(800)));
+        let resumed = engine.snapshot.marker_play_serial;
+        assert!(resumed > first);
         engine.send(PlaybackCommand::TogglePlayPause);
         engine.wait_until("pause past marker", |e| {
             e.snapshot.state == PlaybackState::Paused
@@ -8515,6 +8530,7 @@ mod engine_tests {
             e.seeked.len() >= 3 && e.snapshot.position_advancing
         });
         assert!(engine.seeked[2].abs_diff(millis(800)) < millis(10));
+        assert!(engine.snapshot.marker_play_serial > resumed);
         assert_eq!(engine.snapshot.seek_serial, 0);
         engine.send(marker(None));
         engine.wait_until("clear marker", |e| e.snapshot.playback_marker.is_none());

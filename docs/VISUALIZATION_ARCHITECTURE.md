@@ -434,6 +434,13 @@ the pending cue before the UI receives a paused snapshot. Subsequent plays
 return to the marker. Like the scrub cue, that jump takes no user seek serial.
 The marker belongs to the current play and is omitted from saved sessions.
 
+The engine numbers each start from a marker before it cues the audio.
+The waveform and centered plots use that number once, even when the first
+snapshot already shows advancing playback. A visible marker starts the
+same glide as a scrub release, from its fraction of the last drawn range.
+The view holds through preroll and the glide advances with playback.
+An offscreen marker goes straight to the usual following view.
+
 **Switching from centered to rolling** needs a whole view of history behind
 the playhead. A centered session can fill the missing left half. If the session
 followed a user-moved view, analysis restarts around the playhead instead.

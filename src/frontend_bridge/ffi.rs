@@ -3524,6 +3524,7 @@ fn encode_playback_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
     }
     if let Some(position) = snapshot.playback.playback_marker {
         push_f64(&mut out, position.as_secs_f64());
+        push_u64(&mut out, snapshot.playback.marker_play_serial);
     }
     out
 }
@@ -4558,6 +4559,7 @@ mod tests {
                 audio_track: 0,
                 scrub_id: 0,
                 playback_marker: None,
+                marker_play_serial: 0,
                 scrub_rate: 0.0,
                 scrub_travel: Duration::ZERO,
                 state: PlaybackState::Playing,
