@@ -1141,6 +1141,13 @@ void SpectrogramPlaybackSmokeTest::scrubReleaseHoldsBothPlotsUntilPlaybackGlides
     sample.positionSeconds += 0.05;
     report();
     checkView(0.09);
+
+    // A user seek clears the marker and returns to following.
+    sample.markerPlaySerial = 0;
+    sample.markerSeconds = -1.0;
+    sample.positionSeconds = 5.0;
+    report();
+    checkView(4.8);
 }
 
 void SpectrogramPlaybackSmokeTest::markerPlayGlidesFromTheDrawnView_data() {
@@ -1212,6 +1219,11 @@ void SpectrogramPlaybackSmokeTest::markerPlayGlidesFromTheDrawnView() {
     }
     checkView(2.0);
     if (glideAt > marker) {
+        // After a stall the clock jumps back to the pipeline sample,
+        // but the same marker play still holds the view.
+        time.advance(0.5);
+        report(marker, true);
+        checkView(2.0);
         // Replaying a passage before crossing the threshold leaves the
         // same audio in view, including when starting at the center.
         const double elapsed = (glideAt - marker) / 2.0;

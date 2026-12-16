@@ -418,8 +418,11 @@ void WaveformEditorItem::clockStateChanged() {
         const auto previousRange = visibleRangeLocked();
         const double previousPosition = displayedPositionSecondsLocked(nowNs);
         const bool markerPlay = state.startsMarkerPlayAfter(m_clockState);
-        const bool resumeParked = m_follow == Follow::Parked && !m_clockState.advancing()
-            && state.advancing() && (!explicitSeek || (!trackChanged && state.markerPlaySerial != 0));
+        // A stall can change the epoch while the same marker play
+        // continues. A user seek clears the marker serial.
+        const bool advancingParked = m_follow == Follow::Parked && state.advancing()
+            && (!explicitSeek || (!trackChanged && state.markerPlaySerial != 0));
+        const bool resumeParked = advancingParked && !m_clockState.advancing();
         const bool released = m_clockState.scrubbing && !state.scrubbing
             && !state.advancing() && !explicitSeek;
         if (state.scrubbing != m_clockState.scrubbing || trackChanged) {
@@ -441,7 +444,7 @@ void WaveformEditorItem::clockStateChanged() {
             m_follow = cue.mode;
             m_glideFrom = cue.glideFrom;
             m_glideFromFraction = cue.glideFromFraction;
-        } else if (m_follow != Follow::Playhead) {
+        } else if (m_follow != Follow::Playhead && !advancingParked) {
             const double position = displayedPositionSecondsLocked(nowNs);
             const auto near = [this](double seconds) {
                 return std::abs(seconds - m_ownSeekSeconds) <= kOwnSeekToleranceSeconds;
