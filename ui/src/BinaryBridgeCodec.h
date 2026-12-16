@@ -63,7 +63,8 @@ enum SnapshotSection : quint16 {
     SectionPlayNext = 1u << 12,
     // The rows of the queue a Find in Queue query found, in a packet of its
     // own: the u32 seq of the query, the u64 queue revision the rows belong
-    // to, then a u32 count of u32 rows, ascending.
+    // to, the best row (UINT32_MAX for none), then a u32 count of u32 rows,
+    // ascending.
     SectionQueueSearch = 1u << 13,
     // A u8 PlaylistSaveResult, then a diagnostic string for a write error.
     SectionPlaylistSaved = 1u << 14,

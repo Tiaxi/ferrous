@@ -301,6 +301,7 @@ private slots:
     void tagEditorTellsMixedValuesApartFromText();
     void tagEditorRenameKeepsRowsInPlace();
     void tagEditorExitDoesNotWaitForAStalledSave();
+    void bridgeProtocolMatchesRust();
     void batchRemovalCodecPreservesIndices();
     void pathListsFarBeyond64KiBAreSentWholeInOneCommand();
     void thousandsOfAppendedPathsReachTheBackendInOrder();
@@ -2141,6 +2142,60 @@ void BridgeClientTest::tagEditorExitDoesNotWaitForAStalledSave() {
 
     stalled->release();
     QVERIFY(finished->tryAcquire(1, 5000));
+}
+
+// The same bytes go through the Rust parser and encoders in ffi/tests/protocol.rs.
+void BridgeClientTest::bridgeProtocolMatchesRust() {
+    using namespace BinaryBridgeCodec;
+    QFile file(QStringLiteral(FERROUS_UI_SOURCE_DIR "/tests/bridge_protocol.json"));
+    QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.errorString()));
+    const auto fixtures = QJsonDocument::fromJson(file.readAll()).object();
+    const auto bytes = [&](const char *name) {
+        return QByteArray::fromHex(fixtures.value(QLatin1String(name)).toString().toLatin1());
+    };
+
+    constexpr quint64 token = 0x0102030405060708ULL;
+    QCOMPARE(fixtures.value(QStringLiteral("maxPayloadBytes")).toInt(), int(kMaxCommandPayloadBytes));
+    QCOMPARE(encodeCommandU32(CmdSaveState, 0x12345678), bytes("CmdSaveState"));
+    QCOMPARE(encodeCommandQueueSearch(0x1234abcd, QStringLiteral("café")), bytes("CmdSetQueueSearchQuery"));
+    QCOMPARE(encodeCommandU8(CmdToggleChannelMute, 4), bytes("CmdToggleChannelMute"));
+    QCOMPARE(encodeCommandU8(CmdSoloChannel, 5), bytes("CmdSoloChannel"));
+    QCOMPARE(encodeChannelLevel(token, 3, ChannelSilence), bytes("CmdSetChannelLevel"));
+    QCOMPARE(encodeCommandU64(CmdResetChannelLevels, token), bytes("CmdResetChannelLevels"));
+    QCOMPARE(encodeMoggMode(token, true), bytes("CmdSetMoggMode"));
+    QCOMPARE(encodeChannelPan(token, 6, -87), bytes("CmdSetChannelPan"));
+    QCOMPARE(encodeCommandU64(CmdResetChannelPans, token), bytes("CmdResetChannelPans"));
+
+    QString error;
+    DecodedSnapshot save;
+    QVERIFY2(decodeSnapshotPacket(bytes("SectionStateSaved"), &save, &error), qPrintable(error));
+    QVERIFY(save.hasStateSaved);
+    QCOMPARE(save.stateSaveRequestId, 0x12345678u);
+    QVERIFY(!save.stateSaved);
+    QCOMPARE(save.stateSaveSubjects, QuitSaveSettings | QuitSaveScrobbles);
+    const QList<QuitSaveReason> reasons{{QuitSaveCauseNoSpace, QStringLiteral("/test/é")},
+                                        {QuitSaveCauseBusy, {}}};
+    QCOMPARE(save.stateSaveReasons, reasons);
+    QCOMPARE(save.stateSaveDetail, QStringLiteral("full\nbusy"));
+
+    DecodedSnapshot search;
+    QVERIFY2(decodeSnapshotPacket(bytes("SectionQueueSearch"), &search, &error), qPrintable(error));
+    QVERIFY(search.queueSearch.present);
+    QCOMPARE(search.queueSearch.seq, 0x1234abcdu);
+    QCOMPARE(search.queueSearch.revision, token);
+    QCOMPARE(search.queueSearch.bestRow, 7);
+    QCOMPARE(search.queueSearch.rows, QList<int>({2, 7, 9000}));
+
+    DecodedSnapshot channels;
+    QVERIFY2(decodeSnapshotPacket(bytes("SectionPlayback"), &channels, &error), qPrintable(error));
+    QVERIFY(channels.playback.present);
+    QCOMPARE(channels.playback.trackToken, token);
+    QCOMPARE(channels.playback.mutedChannelsMask, 2u);
+    QCOMPARE(channels.playback.soloedChannelsMask, 8u);
+    QCOMPARE(channels.playback.channelLevels, QList<int>({0, 12, ChannelSilence}));
+    QVERIFY(channels.playback.automaticMoggLayout);
+    QCOMPARE(channels.playback.panChannels, 6);
+    QCOMPARE(channels.playback.channelPans, QList<int>({-87, 100}));
 }
 
 void BridgeClientTest::batchRemovalCodecPreservesIndices() {

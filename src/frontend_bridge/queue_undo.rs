@@ -409,6 +409,16 @@ pub(super) mod tests {
         source: &'a str,
         declaration: &str,
     ) -> Vec<(&'a str, u8)> {
+        enum_members(source, declaration)
+            .filter(|(name, _)| !name.ends_with("Last"))
+            .map(|(name, value)| (name, value.parse().unwrap_or_else(|_| panic!("{value}"))))
+            .collect()
+    }
+
+    pub(in crate::frontend_bridge) fn enum_members<'a>(
+        source: &'a str,
+        declaration: &str,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> {
         let (_, body) = source.split_once(declaration).expect("the enum");
         let (body, _) = body.split_once('}').expect("the end of the enum");
         body.lines()
@@ -418,9 +428,6 @@ pub(super) mod tests {
                 let member = line.trim_end_matches(',');
                 member.split_once(" = ").unwrap_or_else(|| panic!("{line}"))
             })
-            .filter(|(name, _)| !name.ends_with("Last"))
-            .map(|(name, value)| (name, value.parse().unwrap_or_else(|_| panic!("{value}"))))
-            .collect()
     }
 
     #[test]
