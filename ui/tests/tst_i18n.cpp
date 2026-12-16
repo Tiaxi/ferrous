@@ -411,6 +411,11 @@ void TranslationTest::tagFailuresAreTranslated() {
     editor.applySaveResult(R"({"results":[{"path":"/fixture/song.flac","code":"saveTags",
                             "cause":"cannotPreserveTags","error":"log only","ok":false}]})");
     QVERIFY(editor.statusDetails().contains(pseudo(QStringLiteral("Saving would change or delete other data in this file."))));
+
+    editor.applySaveResult(R"({"results":[{"path":"/fixture/song.flac","code":"saveTags",
+                            "cause":"fileChanged","error":"log only","ok":false}]})");
+    QVERIFY(editor.statusDetails().contains(pseudo(QStringLiteral(
+        "The file changed since its tags were loaded. Reload the tags before editing it again."))));
 }
 
 void TranslationTest::backendStopWithoutAReasonIsTranslated() {

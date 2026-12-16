@@ -173,7 +173,7 @@ pub(crate) fn rewrite_if_unchanged(
     } = Writable::open(path)?;
     expected
         .check(metadata.revision)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| EditFailure::file_changed().map_message(|_| error.to_string()))?;
     let mut temp = TempSibling::create_private(&target)?;
     io::copy(&mut original, &mut temp.file).map_err(|err| {
         let message = format!(
@@ -349,6 +349,7 @@ pub(crate) enum WriteStep {
     Write,
     Flush,
     Check,
+    RevisionChanged,
     Replace,
     FlushDirectory,
 }
@@ -380,7 +381,7 @@ impl std::fmt::Display for WriteFileError {
             }
             WriteStep::Write => write!(f, "failed to write {path}")?,
             WriteStep::Flush => write!(f, "failed to flush {path}")?,
-            WriteStep::Check => write!(f, "failed to check {path}")?,
+            WriteStep::Check | WriteStep::RevisionChanged => write!(f, "failed to check {path}")?,
             WriteStep::Replace => write!(f, "failed to replace {path}")?,
             WriteStep::FlushDirectory => write!(f, "failed to flush the directory of {path}")?,
         }
@@ -746,13 +747,17 @@ impl TempSibling {
                 EditFailure::io(EditStep::Write, &err, message)
             }
             WriteStep::Check => err.to_string().into(),
-            WriteStep::Replace => {
+            WriteStep::RevisionChanged | WriteStep::Replace => {
                 let message = format!(
                     "failed to replace {} with {}: {err}",
                     target.display(),
                     self.path.display()
                 );
-                EditFailure::io(EditStep::Replace, &err, message)
+                if step == WriteStep::RevisionChanged {
+                    EditFailure::file_changed().map_message(|_| message)
+                } else {
+                    EditFailure::io(EditStep::Replace, &err, message)
+                }
             }
             // The file is replaced by then, so no cause says it was not saved.
             _ => format!(
@@ -778,9 +783,10 @@ impl TempSibling {
         // Check the resolved directory entry after the potentially slow
         // flush. A new symlink at the target is itself a replacement.
         if let Some(expected) = expected {
-            fs::symlink_metadata(target)
-                .and_then(|current| expected.check(FileRevision::of(&current)))
-                .map_err(|err| (WriteStep::Replace, err))?;
+            let current = fs::symlink_metadata(target).map_err(|err| (WriteStep::Replace, err))?;
+            expected
+                .check(FileRevision::of(&current))
+                .map_err(|err| (WriteStep::RevisionChanged, err))?;
         }
         fs::rename(&self.path, target).map_err(|err| (WriteStep::Replace, err))?;
         self.persisted = true;
@@ -1439,12 +1445,17 @@ mod tests {
         let dir = test_dir("changed-during-edit");
         let path = dir.join("song.flac");
         fs::write(&path, b"original").expect("write original");
+        let original = FileRevision::read(&path).unwrap();
         let failure = rewrite_via_temp_copy(&path, |copy| {
             replace_contents(copy, b"edited")?;
             fs::write(&path, b"external edit").expect("change original in place");
             Ok(())
         })
         .expect_err("refuse a stale copy");
+        assert_eq!(failure.cause(), Some(FailureCause::FileChanged));
+        // A change before the copy is started has the same remedy.
+        let early = rewrite_if_unchanged(&path, original, |_| panic!("already stale")).unwrap_err();
+        assert_eq!(early.cause(), Some(FailureCause::FileChanged));
         assert!(failure.to_string().contains("changed"));
         assert_eq!(fs::read(&path).expect("preserved"), b"external edit");
         assert_eq!(dir_entries(&dir), ["song.flac"]);

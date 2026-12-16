@@ -322,6 +322,13 @@ fn a_failed_database_update_puts_swapped_files_back() {
         assert!(!result.ok, "{result:?}");
         let error = result.error.as_deref().unwrap_or_default();
         assert!(error.contains("injected failure"), "{error}");
+        let sent = serde_json::to_value(result).unwrap();
+        assert!(
+            sent["system"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("injected failure")),
+            "{sent}"
+        );
         let restored = super::tests::load_one(Path::new(&result.path));
         assert_eq!(
             result.source_revision.as_ref(),

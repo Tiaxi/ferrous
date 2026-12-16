@@ -1340,6 +1340,13 @@ fn failed_rename_results(
         .zip(&failed.files)
         .enumerate()
         .map(|(index, ((path, new_path), file))| {
+            // A library failure applies to the whole batch. A file's
+            // system error belongs only to the file that stopped it.
+            let system = match failed.failed_file {
+                None => Some(error.clone()),
+                Some(i) if i == index => failed.error.system_reason(),
+                Some(_) => None,
+            };
             let (error, cause) = match &stopped_at {
                 Some(stopped_at) if failed.failed_file != Some(index) => {
                     stopped_elsewhere_result(stopped_at, file)
@@ -1358,12 +1365,6 @@ fn failed_rename_results(
                     },
                     failed.error.cause(),
                 ),
-            };
-            // The other files only report how far their rename got.
-            let system = if failed.failed_file == Some(index) {
-                failed.error.system_reason()
-            } else {
-                None
             };
             RenameResultRow {
                 path,
