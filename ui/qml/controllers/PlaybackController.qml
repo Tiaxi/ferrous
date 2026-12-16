@@ -129,26 +129,13 @@ QtObject {
         root.uiBridge.setVolume(0.0)
     }
 
-    function togglePlayPause() {
-        const state = root.uiBridge.playbackState || ""
-        if (state === "Playing") {
-            root.uiBridge.pause()
-        } else {
-            root.uiBridge.play()
-        }
-    }
-
     function seekCommitted(value) {
-        // Play starts a stopped track from its beginning, so a stopped
-        // track is not seekable.
         if ((root.uiBridge.playbackState || "") === "Stopped") {
             return
         }
         root.uiBridge.seek(value)
     }
 
-    // Play starts a stopped track from its beginning, so a stopped
-    // track is not seekable.
     readonly property bool canSeek: (root.uiBridge.playbackState || "") !== "Stopped"
         && (root.uiBridge.durationSeconds || 0) > 0
 

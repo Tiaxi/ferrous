@@ -285,7 +285,7 @@ bool decodePlaybackSection(const QByteArray &payload, DecodedPlayback *out) {
         quint8 channels = 0;
         quint8 count = 0;
         if (!reader.readU8(&channels) || channels > 64 || (channels && channels < 3)
-            || !reader.readU8(&count) || count > 64 || (!channels && !count)) return false;
+            || !reader.readU8(&count) || count > 64 || (!channels && !count && reader.atEnd())) return false;
         out->panChannels = channels;
         for (int i = 0; i < count; ++i) {
             quint8 byte = 0;
@@ -294,8 +294,11 @@ bool decodePlaybackSection(const QByteArray &payload, DecodedPlayback *out) {
             if (pan < -100 || pan > 100) return false;
             out->channelPans.append(pan);
         }
-        if (!reader.atEnd()) return false;
     }
+    out->playbackMarkerSeconds = -1.0;
+    if (!reader.atEnd() && (!reader.readF64(&out->playbackMarkerSeconds)
+                            || !std::isfinite(out->playbackMarkerSeconds)
+                            || out->playbackMarkerSeconds < 0.0 || !reader.atEnd())) return false;
     out->stopAfterCurrent = stopAfterCurrent != 0;
     out->replayGainSource = static_cast<int>(replayGainSource);
     out->replayGainDb = replayGainDb;
@@ -1128,6 +1131,15 @@ QByteArray encodeCommandF64(quint16 cmdId, double value) {
     std::memcpy(&bits, &value, sizeof(bits));
     appendLe<quint64>(payload, bits);
     return finalizeCommand(cmdId, payload);
+}
+
+QByteArray encodePlaybackMarker(quint64 trackToken, double seconds) {
+    QByteArray payload;
+    appendLe<quint64>(payload, trackToken);
+    if (seconds >= 0.0) {
+        appendLe<quint64>(payload, std::bit_cast<quint64>(seconds));
+    }
+    return finalizeCommand(CmdSetPlaybackMarker, payload);
 }
 
 QByteArray encodeScrub(CommandId command, quint64 id, double rate, quint64 trackToken, double origin) {

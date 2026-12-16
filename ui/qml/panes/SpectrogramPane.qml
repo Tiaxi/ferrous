@@ -93,6 +93,7 @@ Rectangle {
         acceptedButtons: Qt.LeftButton
         onDoubleClicked: function(mouse) {
             if (mouse.button === Qt.LeftButton) {
+                root.visualization?.plotDoubleClicked()
                 root.openViewer()
             }
         }

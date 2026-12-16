@@ -122,6 +122,9 @@ fn qt_commands_reach_the_intended_handlers() {
     }
     let zeros = |n| Some(&[0_u8; 32][..n]);
     check! {
+        CmdSetPlaybackMarker, None =>
+            Playback(P::SetPlaybackMarker { track_token: TOKEN, position: Some(at) }) if *at == Duration::from_millis(1250),
+        CmdTogglePlayPause, zeros(0) => Playback(P::TogglePlayPause),
         CmdPlay, zeros(0) => Playback(P::Play),
         CmdPause, zeros(0) => Playback(P::Pause),
         CmdStop, zeros(0) => Playback(P::Stop),
@@ -275,6 +278,7 @@ fn rust_frames_for_qt() {
     let playback = &mut snapshot.playback;
     playback.current = None;
     playback.track_token = TOKEN;
+    playback.playback_marker = Some(Duration::from_millis(1250));
     playback.muted_channels_mask = 2;
     playback.soloed_channels_mask = 8;
     playback.channel_levels = vec![0, 12, 121].into();

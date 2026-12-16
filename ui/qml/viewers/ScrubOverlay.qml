@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
-import QtQuick.Shapes
+import "../components" as Components
 import FerrousUi
 import org.kde.kirigami as Kirigami
 
@@ -17,17 +17,24 @@ Item {
     property int percent: 0
     property bool engaged: false
     property bool armed: false
+    property bool clickable: false
     property real pressedPlay: 0
     readonly property string track: bridge.currentTrackPath
-    onTrackChanged: finish()
+    onTrackChanged: resetGesture()
     // Stop, a transport command, an output change or a failed decoder
     // can end the gesture before the button comes up.
     readonly property bool outputActive: bridge.scrubbing
     onOutputActiveChanged: if (!outputActive) finish()
-    onPlotChanged: finish()
-    onVisibleChanged: if (!visible) finish()
-    onEnabledChanged: if (!enabled) finish()
+    onPlotChanged: resetGesture()
+    onVisibleChanged: if (!visible) resetGesture()
+    onEnabledChanged: if (!enabled) resetGesture()
     Component.onDestruction: finish()
+
+    function resetGesture() {
+        clickable = false
+        clickedPlay = -1
+        finish()
+    }
 
     function finish() {
         armed = false
@@ -50,6 +57,8 @@ Item {
                 finish()
                 return
             }
+            clickable = false
+            clickedPlay = -1
             percent = speed
             engaged = bridge.beginScrub(origin, speed / 100)
             armed = engaged
@@ -72,11 +81,14 @@ Item {
             if (transition !== PointerDevice.GrabPassive)
                 return
             root.finish()
+            root.clickable = false
             if (root.plot && root.track.length > 0) {
                 root.pressedPlay = root.bridge.currentPlaySerial
                 root.origin = root.plot.scrubTimeAt(eventPoint.position.x)
                 root.armed = root.origin >= 0
                     && (root.cutSeconds < 0 || root.origin < root.cutSeconds)
+                root.clickable = root.armed
+                root.hitMarker = line.visible && Math.abs(line.x - eventPoint.position.x) <= 4
             }
         }
         onActiveChanged: if (!active) root.finish()
@@ -86,26 +98,40 @@ Item {
         }
     }
 
-    Shape {
+    // A click is effective on release, even if Space follows immediately.
+    // The viewer recognizes a double-click on the second press, before
+    // reparenting the plot. Restore what the first click replaced.
+    property real previousMarker: -1
+    property real clickedPlay: -1
+    property bool hitMarker: false
+    function cancelClick() {
+        if (clickedPlay === bridge.currentPlaySerial)
+            bridge.setPlaybackMarker(previousMarker)
+        resetGesture()
+    }
+
+    TapHandler {
+        acceptedButtons: Qt.LeftButton
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        onTapped: {
+            if (!root.clickable || root.pressedPlay !== root.bridge.currentPlaySerial)
+                return
+            root.previousMarker = root.bridge.playbackMarkerSeconds
+            root.clickedPlay = root.pressedPlay
+            root.bridge.setPlaybackMarker(root.hitMarker ? -1 : root.origin)
+        }
+    }
+
+    Components.PlaybackMarker {
         id: line
         objectName: "scrubOrigin"
-        readonly property real start: root.engaged && root.plot ? root.plot.visibleStartSeconds : NaN
-        readonly property real end: root.engaged && root.plot ? root.plot.visibleEndSeconds : NaN
-        visible: root.engaged && end > start && root.origin >= start && root.origin < end
-        x: visible ? Math.floor((root.origin - start) * root.width / (end - start)) + 0.5 : 0
+        dark: root.dark
+        readonly property real seconds: root.engaged ? root.origin : root.bridge.playbackMarkerSeconds
+        readonly property real start: seconds >= 0 && root.plot ? root.plot.visibleStartSeconds : NaN
+        readonly property real end: seconds >= 0 && root.plot ? root.plot.visibleEndSeconds : NaN
+        visible: end > start && seconds >= start && seconds < end
+        x: visible ? Math.floor((seconds - start) * root.width / (end - start)) + 0.5 : 0
         height: root.height
-        width: 1
-        ShapePath {
-            strokeColor: root.dark ? "#ffdf42" : "#795000"
-            strokeWidth: 1
-            strokeStyle: ShapePath.DashLine
-            dashPattern: [1, 3]
-            capStyle: ShapePath.RoundCap
-            fillColor: "transparent"
-            startX: 0
-            startY: 0
-            PathLine { x: 0; y: line.height }
-        }
     }
 
     Rectangle {

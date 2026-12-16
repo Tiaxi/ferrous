@@ -2411,6 +2411,27 @@ fn parse_channel_command(
     }
 }
 
+fn parse_playback_marker(reader: &mut BinaryReader<'_>) -> Result<BridgePlaybackCommand, String> {
+    let track_token = reader.read_u64()?;
+    if track_token == 0 {
+        return Err("missing playback marker track".into());
+    }
+    let position = if reader.remaining() == 0 {
+        None
+    } else {
+        let at = Duration::try_from_secs_f64(reader.read_f64()?)
+            .map_err(|_| "invalid playback marker")?;
+        if at.as_secs() > u64::from(u32::MAX) {
+            return Err("playback marker out of range".into());
+        }
+        Some(at)
+    };
+    Ok(BridgePlaybackCommand::SetPlaybackMarker {
+        track_token,
+        position,
+    })
+}
+
 fn parse_playback_command(
     cmd_id: u16,
     reader: &mut BinaryReader<'_>,
@@ -2428,6 +2449,8 @@ fn parse_playback_command(
             }
             BridgeCommand::Playback(BridgePlaybackCommand::SetVolume(parse_f32(value)?))
         }
+        104 => BridgeCommand::Playback(parse_playback_marker(reader)?),
+        105 => BridgeCommand::Playback(BridgePlaybackCommand::TogglePlayPause),
         99..=103 => BridgeCommand::Playback(parse_channel_command(cmd_id, reader)?),
         96..=98 => {
             use crate::playback::ScrubCommand;
@@ -3470,7 +3493,8 @@ fn encode_playback_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
     let automatic = snapshot.playback.mogg_mode == crate::playback::MoggChannelMode::Automatic;
     let pans = &snapshot.playback.channel_pans;
     let pan_channels = snapshot.playback.pan_channels();
-    let include_pan = pan_channels != 0 || !pans.is_empty();
+    let include_pan =
+        pan_channels != 0 || !pans.is_empty() || snapshot.playback.playback_marker.is_some();
     let include_levels = !levels.is_empty() || automatic || include_pan;
     let include_scrub = snapshot.playback.scrub_id != 0 || include_levels;
     if snapshot.playback.audio_track != 0 || include_scrub {
@@ -3497,6 +3521,9 @@ fn encode_playback_section(snapshot: &BridgeSnapshot) -> Vec<u8> {
             u8::try_from(pans.len()).expect("at most 64 pan values"),
         );
         out.extend(pans.iter().map(|pan| pan.cast_unsigned()));
+    }
+    if let Some(position) = snapshot.playback.playback_marker {
+        push_f64(&mut out, position.as_secs_f64());
     }
     out
 }
@@ -4530,6 +4557,7 @@ mod tests {
             playback: PlaybackSnapshot {
                 audio_track: 0,
                 scrub_id: 0,
+                playback_marker: None,
                 scrub_rate: 0.0,
                 scrub_travel: Duration::ZERO,
                 state: PlaybackState::Playing,
@@ -5898,6 +5926,38 @@ mod tests {
             BridgeCommand::Library(BridgeLibraryCommand::AppendAllTracks) => {}
             other => panic!("unexpected command: {other:?}"),
         }
+    }
+
+    #[test]
+    fn playback_marker_commands_distinguish_clear_from_zero() {
+        let mut payload = 9_u64.to_le_bytes().to_vec();
+        assert!(matches!(
+            parse_binary_command(&encode_command(104, &payload)),
+            Ok(Some(BridgeCommand::Playback(
+                BridgePlaybackCommand::SetPlaybackMarker {
+                    track_token: 9,
+                    position: None
+                }
+            )))
+        ));
+        assert!(parse_binary_command(&encode_command(104, &[0; 8])).is_err());
+        for at in [f64::NAN, -1.0, f64::INFINITY, f64::MAX] {
+            let mut bad = payload.clone();
+            push_f64(&mut bad, at);
+            assert!(parse_binary_command(&encode_command(104, &bad)).is_err());
+        }
+        push_f64(&mut payload, 0.0);
+        assert!(matches!(
+            parse_binary_command(&encode_command(104, &payload)),
+            Ok(Some(BridgeCommand::Playback(
+                BridgePlaybackCommand::SetPlaybackMarker {
+                    track_token: 9,
+                    position: Some(Duration::ZERO)
+                }
+            )))
+        ));
+        payload.push(0);
+        assert!(parse_binary_command(&encode_command(104, &payload)).is_err());
     }
 
     #[test]

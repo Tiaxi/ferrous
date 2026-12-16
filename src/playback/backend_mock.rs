@@ -239,6 +239,7 @@ impl MockPlaybackRuntime {
                 self.snapshot.state = PlaybackState::Paused;
                 self.snapshot.current_queue_index = self.queue.current_index();
                 self.snapshot.position = origin.min(self.snapshot.duration);
+                self.snapshot.playback_marker = None;
                 self.snapshot.scrub_id = id;
                 self.snapshot.scrub_rate = rate.clamp(-1.0, 1.0);
             }
@@ -247,6 +248,7 @@ impl MockPlaybackRuntime {
             }
             ScrubCommand::End { id } if id == self.snapshot.scrub_id => {
                 self.snapshot.scrub_id = 0;
+                self.snapshot.playback_marker = Some(self.snapshot.position);
                 let _ = self.event_tx.send(PlaybackEvent::Seeked {
                     position: self.snapshot.position,
                 });
@@ -274,6 +276,10 @@ impl MockPlaybackRuntime {
         if cmd.interrupts_scrub() {
             self.snapshot.scrub_id = 0;
         }
+        self.apply_command(cmd);
+    }
+
+    fn apply_command(&mut self, cmd: PlaybackCommand) {
         match cmd {
             PlaybackCommand::LoadQueue(paths) => self.load_queue(paths, 0),
             PlaybackCommand::LoadQueueAt { paths, current } => self.load_queue(paths, current),
@@ -326,12 +332,17 @@ impl MockPlaybackRuntime {
             }
             PlaybackCommand::Next => self.advance_manually(true),
             PlaybackCommand::Previous => self.advance_manually(false),
-            PlaybackCommand::Play => self.play(),
-            PlaybackCommand::Pause => {
-                if self.snapshot.state == PlaybackState::Playing {
-                    self.snapshot.state = PlaybackState::Paused;
-                }
+            PlaybackCommand::SetPlaybackMarker {
+                track_token,
+                position,
+            } => {
+                self.snapshot.set_playback_marker(track_token, position);
             }
+            PlaybackCommand::TogglePlayPause if self.snapshot.state == PlaybackState::Playing => {
+                self.pause();
+            }
+            PlaybackCommand::Play | PlaybackCommand::TogglePlayPause => self.play(),
+            PlaybackCommand::Pause => self.pause(),
             PlaybackCommand::Stop => self.stop(),
             PlaybackCommand::Scrub(command) => self.scrub(command),
             PlaybackCommand::Seek(pos) => self.seek(pos),
@@ -378,7 +389,20 @@ impl MockPlaybackRuntime {
         );
         self.continue_after_cancelled_advance(cancelled);
     }
+    fn pause(&mut self) {
+        if self.snapshot.state == PlaybackState::Playing {
+            self.snapshot.state = PlaybackState::Paused;
+        }
+    }
     fn play(&mut self) {
+        if self.snapshot.state != PlaybackState::Playing {
+            if let Some(position) = self.snapshot.playback_marker {
+                if self.snapshot.position != position {
+                    self.snapshot.position = position;
+                    let _ = self.event_tx.send(PlaybackEvent::Seeked { position });
+                }
+            }
+        }
         self.snapshot.state = PlaybackState::Playing;
         self.snapshot.current_queue_index = if self.snapshot.current.is_some() {
             self.queue.current_index()
@@ -387,6 +411,7 @@ impl MockPlaybackRuntime {
         };
     }
     fn stop(&mut self) {
+        self.snapshot.playback_marker = None;
         let _ = self.queue.cancel_pending();
         self.about_to_finish_fired = false;
         self.reset_mute();
@@ -402,6 +427,7 @@ impl MockPlaybackRuntime {
         }
         // Like the GStreamer backend, keep the seek away from a successor
         // the pipeline was given.
+        self.snapshot.playback_marker = None;
         self.queue.hold_handoffs();
         let _ = self.queue.cancel_pending();
         self.queue.release_handoffs();
@@ -507,6 +533,7 @@ impl MockPlaybackRuntime {
         }
     }
     fn stop_with_empty_queue(&mut self) {
+        self.snapshot.playback_marker = None;
         self.reset_mute();
         self.snapshot.current = None;
         self.snapshot.current_file = None;

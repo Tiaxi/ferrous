@@ -161,6 +161,20 @@ fn handle_playback_bridge_command(
     context: &mut BridgeCommandContext<'_>,
 ) {
     match cmd {
+        BridgePlaybackCommand::SetPlaybackMarker {
+            track_token,
+            position,
+        } => {
+            context
+                .playback
+                .command(PlaybackCommand::SetPlaybackMarker {
+                    track_token: *track_token,
+                    position: *position,
+                });
+        }
+        BridgePlaybackCommand::TogglePlayPause => {
+            context.playback.command(PlaybackCommand::TogglePlayPause);
+        }
         BridgePlaybackCommand::Play => context.playback.command(PlaybackCommand::Play),
         BridgePlaybackCommand::Pause => context.playback.command(PlaybackCommand::Pause),
         BridgePlaybackCommand::Stop => context.playback.command(PlaybackCommand::Stop),

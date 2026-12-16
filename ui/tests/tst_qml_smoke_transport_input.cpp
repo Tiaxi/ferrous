@@ -1321,14 +1321,45 @@ void TransportInputSmokeTest::plotScrubUsesPressTimeAndSignedDisplacement() {
     auto *wave = qobject_cast<WaveformEditorItem *>(overlay->property("plot").value<QObject *>());
     QVERIFY(wave);
     const QPoint press = sceneRectOf(overlay).center().toPoint();
-    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, press - QPoint(80, 0));
+    const QPoint click = press - QPoint(80, 0);
+    auto *marker = overlay->findChild<QQuickItem *>(QStringLiteral("scrubOrigin"));
+    auto *tick = window->findChild<QQuickItem *>(QStringLiteral("seekPlaybackMarker"));
+    auto *clear = window->findChild<QObject *>(QStringLiteral("clearPlaybackMarkerAction"));
+    QVERIFY(marker && tick && clear);
+    QVERIFY(!marker->isVisible() && !tick->isVisible() && !clear->property("enabled").toBool());
+    const auto marked = [&] { return bridge->property("playbackMarkerSeconds").toDouble(); };
+    const double clickedTime = wave->scrubTimeAt(wave->mapFromScene(click).x());
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, click);
+    QCOMPARE(marked(), clickedTime);
+    QVERIFY(marker->isVisible() && tick->isVisible() && clear->property("enabled").toBool());
     QCOMPARE(bridge->property("scrubStart").toDouble(), -1.0);
+    QCOMPARE(bridge->property("lastSeekSeconds").toDouble(), -1.0);
+    QCOMPARE(bridge->property("toggleCount").toInt(), 0);
+    QTest::keyClick(window, Qt::Key_Space);
+    QCOMPARE(bridge->property("toggleCount").toInt(), 1);
+    QCOMPARE(marked(), clickedTime);
+    viewer->setProperty("visualizationMode", 0);
+    QTRY_VERIFY(!marker->isVisible());
+    QVERIFY(tick->isVisible());
+    viewer->setProperty("visualizationMode", 1);
+    QTRY_VERIFY(marker->isVisible());
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, press);
+    QCOMPARE(marked(), wave->scrubTimeAt(wave->mapFromScene(press).x()));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, press);
+    QCOMPARE(marked(), -1.0);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, click);
+    QVERIFY(QMetaObject::invokeMethod(clear, "trigger"));
+    QCOMPARE(marked(), -1.0);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, click);
     const double origin = wave->scrubTimeAt(wave->mapFromScene(press).x());
     QVERIFY(origin > 0);
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, press);
     QTest::mouseMove(window, press + QPoint(60, 0));
     QTRY_VERIFY(bridge->property("scrubbing").toBool());
     QCOMPARE(bridge->property("scrubStart").toDouble(), origin);
+    QCOMPARE(marked(), -1.0);
+    QVERIFY(marker->isVisible());
+    QCOMPARE(marker->property("seconds").toDouble(), origin);
     QVERIFY(bridge->property("scrubRate").toDouble() > 0);
     QTest::mouseMove(window, press);
     QTRY_COMPARE(bridge->property("scrubRate").toDouble(), 0.0);
@@ -1346,6 +1377,7 @@ void TransportInputSmokeTest::plotScrubUsesPressTimeAndSignedDisplacement() {
     QTest::mouseMove(window, press + QPoint(70, 0));
     QVERIFY(!bridge->property("scrubbing").toBool());
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, press + QPoint(70, 0));
+    QCOMPARE(marked(), -1.0);
 }
 
 void TransportInputSmokeTest::visualizationModeSwitchLeavesTheCornerToTheView() {
@@ -4931,10 +4963,17 @@ void TransportInputSmokeTest::plotScrubAfterFullscreenDoubleClick() {
     const auto at = [overlay](double fraction) {
         return overlay->mapToScene(QPointF(overlay->width() * fraction, overlay->height() * 0.6)).toPoint();
     };
+    const QPoint click = at(0.6);
+    const double marked = lane ? lane->scrubTimeAt(lane->mapFromScene(click).x())
+                               : corner.waveform->scrubTimeAt(corner.waveform->mapFromScene(click).x());
+    QVERIFY(marked > 0.0);
+    QTest::mouseClick(corner.window, Qt::LeftButton, Qt::NoModifier, click);
+    QCOMPARE(bridge->property("playbackMarkerSeconds").toDouble(), marked);
     QTest::mouseDClick(corner.window, Qt::LeftButton, Qt::NoModifier, at(0.25));
     auto *fullscreen = viewerWindowNamed(engine, QStringLiteral("spectrogramFullscreenWindow"));
     QVERIFY(fullscreen && QTest::qWaitForWindowActive(fullscreen));
     QTRY_COMPARE(overlay->window(), fullscreen);
+    QCOMPARE(bridge->property("playbackMarkerSeconds").toDouble(), marked);
     if (lane) QVERIFY(movedViewDrawn(fullscreen, lane));
     const QPoint press = at(0.75);
     const double origin = lane ? lane->scrubTimeAt(lane->mapFromScene(press).x())

@@ -568,6 +568,7 @@ Item {
                     acceptedButtons: Qt.LeftButton
                     onDoubleClicked: function(mouse) {
                         if (mouse.button === Qt.LeftButton) {
+                            root.visualization?.plotDoubleClicked()
                             root.closeViewer()
                         }
                     }
@@ -737,6 +738,7 @@ Item {
                             acceptedButtons: Qt.LeftButton
                             onDoubleClicked: function(mouse) {
                                 if (mouse.button === Qt.LeftButton) {
+                                    root.visualization?.plotDoubleClicked()
                                     root.closeViewer()
                                 }
                             }

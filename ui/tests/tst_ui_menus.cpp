@@ -2529,6 +2529,7 @@ void UiMenusTest::checkMenusListTheirItemsInOrder(QQuickWindow *window) {
                  QStringLiteral("sep"),
                  QStringLiteral("item|Seek Backward|Shift+Left|media-seek-backward"),
                  QStringLiteral("item|Seek Forward|Shift+Right|media-seek-forward"),
+                 QStringLiteral("item|Clear Playback Marker||dialog-cancel"),
                  QStringLiteral("sep"),
                  QStringLiteral("check|Shuffle||"),
                  QStringLiteral("sep"),

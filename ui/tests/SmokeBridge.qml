@@ -204,8 +204,12 @@ SmokeBridgeState {
     function stop() {}
     function next() {}
     function previous() {}
+    function togglePlayPause() { ++toggleCount }
+    property real playbackMarkerSeconds: -1
+    function setPlaybackMarker(seconds) { playbackMarkerSeconds = seconds }
     property bool scrubbing: false
     function beginScrub(seconds, rate) {
+        playbackMarkerSeconds = -1
         scrubStart = seconds
         scrubRate = rate
         scrubbing = true

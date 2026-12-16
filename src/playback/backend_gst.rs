@@ -787,7 +787,7 @@ impl GstPlaybackRuntime {
                 let Some(path) = self.snapshot.current.clone() else {
                     return;
                 };
-                self.finish_scrub();
+                self.finish_scrub(false);
                 let origin = if self.snapshot.duration.is_zero() {
                     origin
                 } else {
@@ -833,6 +833,7 @@ impl GstPlaybackRuntime {
                         // This position supersedes even a seek still waiting
                         // for the locator or pipeline. It did not land.
                         self.snapshot.seek_serial = self.seek_requests;
+                        self.snapshot.playback_marker = None;
                         self.scrub = Some(session);
                         self.emit_snapshot();
                     }
@@ -854,25 +855,32 @@ impl GstPlaybackRuntime {
             }
             ScrubCommand::End { id } => {
                 if self.scrub.as_ref().is_some_and(|s| s.id == id) {
-                    self.finish_scrub();
+                    self.finish_scrub(true);
                 }
             }
         }
     }
 
-    fn finish_scrub(&mut self) {
+    fn finish_scrub(&mut self, released: bool) {
         let Some(session) = self.scrub.take() else {
             return;
         };
         let at = *session.progress.lock();
         drop(session);
         self.snapshot.scrub_travel = at.travel;
-        self.set_position_sample(at.position, false);
+        if released {
+            self.snapshot.playback_marker = Some(at.position);
+        }
+        self.park_at(at.position);
+    }
+
+    fn park_at(&mut self, position: Duration) {
+        self.set_position_sample(position, false);
         // Play must wait for the cue, including a FLAC frame lookup
         // before the pipeline can even take the seek.
         self.restart.get_or_insert(RunRestart::Seeking);
         self.queue_seek(SeekTarget {
-            position: at.position,
+            position,
             serial: 0,
             cue: true,
         });
@@ -889,7 +897,7 @@ impl GstPlaybackRuntime {
             Err(crossbeam_channel::TryRecvError::Empty) => None,
         };
         if let Some(detail) = failure {
-            self.finish_scrub();
+            self.finish_scrub(false);
             self.report_failure(
                 self.snapshot.current.clone(),
                 detail,
@@ -1640,6 +1648,27 @@ impl GstPlaybackRuntime {
         );
     }
 
+    fn play_from_marker(&mut self) {
+        if let Some(position) = self.snapshot.playback_marker {
+            match self.snapshot.state {
+                PlaybackState::Stopped => self.preroll_cue(position),
+                PlaybackState::Paused => {
+                    // A release has already queued the cue. Play can arrive
+                    // before it lands, even before the UI sees the pause.
+                    let target = self
+                        .queued_seek
+                        .or(self.seek_in_flight)
+                        .map_or(self.snapshot.position, |seek| seek.position);
+                    if target != position {
+                        self.park_at(position);
+                    }
+                }
+                PlaybackState::Playing => {}
+            }
+        }
+        self.play();
+    }
+
     fn play(&mut self) {
         let was_stopped = self.snapshot.state == PlaybackState::Stopped;
         let mut restart_path = None;
@@ -1747,7 +1776,7 @@ impl GstPlaybackRuntime {
     }
 
     fn reopen_output(&mut self, pause: bool) {
-        self.finish_scrub();
+        self.finish_scrub(false);
         if pause {
             self.pause();
         }
@@ -1837,8 +1866,6 @@ impl GstPlaybackRuntime {
         self.seek_requests = self.seek_requests.saturating_add(requests);
         let serial = self.seek_requests;
         if self.snapshot.current.is_none() || self.snapshot.state == PlaybackState::Stopped {
-            // Play starts a stopped track from its beginning, so a stopped
-            // track is not seekable.
             self.snapshot.seek_serial = serial;
             self.emit_snapshot();
             return;
@@ -1848,6 +1875,7 @@ impl GstPlaybackRuntime {
         } else {
             position.min(self.snapshot.duration)
         };
+        self.snapshot.playback_marker = None;
         self.queue_seek(SeekTarget {
             position,
             serial,
@@ -1880,6 +1908,12 @@ impl GstPlaybackRuntime {
             Some(stamp) if stamp != expected => return,
             Some(_) => {}
         }
+        self.preroll_cue(position);
+    }
+
+    // A marker belongs to the loaded track. Only a position restored
+    // from disk needs the saved file stamp check above.
+    fn preroll_cue(&mut self, position: Duration) {
         if let Ok(state) = self.queue_state.lock() {
             self.snapshot.current_queue_index = state.current_index();
         }
@@ -2098,6 +2132,15 @@ impl GstPlaybackRuntime {
         #[cfg(feature = "profiling-logs")]
         self.log_seek_hold_release(seek.position);
         if let Some(landing) = landing {
+            // A paused scrub cue can land on a frame boundary. Keep the
+            // marker on that sample so the first Play just resumes. A
+            // click elsewhere while the cue was pending takes precedence.
+            if seek.cue
+                && self.snapshot.state == PlaybackState::Paused
+                && self.snapshot.playback_marker == Some(seek.position)
+            {
+                self.snapshot.playback_marker = Some(landing);
+            }
             let advancing = self.pipeline_advancing();
             self.set_position_sample(landing, advancing);
         } else {
@@ -2444,6 +2487,7 @@ impl GstPlaybackRuntime {
     fn begin_pipeline_run(&mut self, current_continues: bool) {
         if !current_continues {
             self.scrub = None;
+            self.snapshot.playback_marker = None;
             self.snapshot.scrub_travel = Duration::ZERO;
         }
         if let Some(bus) = self.playbin.bus() {
@@ -2755,7 +2799,7 @@ impl GstPlaybackRuntime {
         }) else {
             return;
         };
-        self.finish_scrub();
+        self.finish_scrub(false);
         self.reset_failures();
         self.snapshot.audio_track = number;
         self.reset_channel_mute_state();
@@ -3267,7 +3311,7 @@ impl GstPlaybackRuntime {
 
     fn apply_step(&mut self, step: EngineStep) {
         if matches!(step, EngineStep::Seek { .. } | EngineStep::Navigate(_)) {
-            self.finish_scrub();
+            self.finish_scrub(false);
         }
         match step {
             EngineStep::Command(cmd) => self.apply_command(cmd),
@@ -3287,7 +3331,14 @@ impl GstPlaybackRuntime {
         self.emit_snapshot();
     }
 
-    fn reset_for_command(&mut self, cmd: &PlaybackCommand) {
+    fn prepare_command(&mut self, cmd: &PlaybackCommand) -> bool {
+        if cmd.interrupts_scrub() {
+            self.finish_scrub(false);
+        }
+        let edits_queue = cmd.edits_queue();
+        if edits_queue {
+            self.snapshot.queue_commands += 1;
+        }
         if matches!(
             cmd,
             PlaybackCommand::LoadQueue(_)
@@ -3300,21 +3351,16 @@ impl GstPlaybackRuntime {
                 | PlaybackCommand::Next
                 | PlaybackCommand::Previous
                 | PlaybackCommand::Play
+                | PlaybackCommand::TogglePlayPause
                 | PlaybackCommand::Stop
         ) {
             self.reset_failures();
         }
+        edits_queue
     }
 
     fn apply_command(&mut self, cmd: PlaybackCommand) {
-        let edits_queue = cmd.edits_queue();
-        if cmd.interrupts_scrub() {
-            self.finish_scrub();
-        }
-        if edits_queue {
-            self.snapshot.queue_commands += 1;
-        }
-        self.reset_for_command(&cmd);
+        let edits_queue = self.prepare_command(&cmd);
         match cmd {
             PlaybackCommand::LoadQueue(paths) => self.load_queue(paths, 0, false),
             PlaybackCommand::LoadQueueAt { paths, current } => {
@@ -3346,7 +3392,17 @@ impl GstPlaybackRuntime {
             PlaybackCommand::JumpTo(idx) => self.jump_to(idx),
             PlaybackCommand::Next => self.navigate(&[true]),
             PlaybackCommand::Previous => self.navigate(&[false]),
-            PlaybackCommand::Play => self.play(),
+            PlaybackCommand::SetPlaybackMarker {
+                track_token,
+                position,
+            } => {
+                self.snapshot.set_playback_marker(track_token, position);
+                self.emit_snapshot();
+            }
+            PlaybackCommand::TogglePlayPause if self.snapshot.state == PlaybackState::Playing => {
+                self.pause();
+            }
+            PlaybackCommand::Play | PlaybackCommand::TogglePlayPause => self.play_from_marker(),
             PlaybackCommand::Pause => self.pause(),
             PlaybackCommand::Stop => self.stop(),
             PlaybackCommand::SelectAudioTrack {
@@ -8417,6 +8473,55 @@ mod engine_tests {
     }
 
     #[test]
+    fn play_reuses_the_scrub_cue_then_returns_to_the_marker() {
+        let fixtures = Fixtures::new("playback-marker");
+        let mut engine = Engine::start();
+        engine.send(PlaybackCommand::LoadQueue(vec![
+            fixtures.wav("mark.wav", 6000)
+        ]));
+        let track_token = engine.wait_for_changes(1).token;
+        let marker = |position| PlaybackCommand::SetPlaybackMarker {
+            track_token,
+            position,
+        };
+        engine.send(marker(Some(millis(1500))));
+        engine.send(PlaybackCommand::TogglePlayPause);
+        engine.wait_until("start from stopped marker", |e| {
+            e.snapshot.position_advancing && !e.seeked.is_empty()
+        });
+        assert!(engine.seeked[0].abs_diff(millis(1500)) < millis(10));
+        engine.send(PlaybackCommand::Scrub(ScrubCommand::Begin {
+            id: 8,
+            track_token,
+            origin: millis(800),
+            rate: 0.0,
+        }));
+        engine.send(PlaybackCommand::Scrub(ScrubCommand::End { id: 8 }));
+        engine.send(PlaybackCommand::TogglePlayPause);
+        engine.wait_until("resume after release", |e| {
+            e.seeked.len() >= 2
+                && e.snapshot.position > millis(950)
+                && e.snapshot.position_advancing
+        });
+        assert_eq!(engine.seeked.len(), 2);
+        assert_eq!(engine.snapshot.playback_marker, Some(millis(800)));
+        engine.send(PlaybackCommand::TogglePlayPause);
+        engine.wait_until("pause past marker", |e| {
+            e.snapshot.state == PlaybackState::Paused
+        });
+        assert!(engine.snapshot.position > millis(900));
+        engine.send(PlaybackCommand::Play);
+        engine.wait_until("replay", |e| {
+            e.seeked.len() >= 3 && e.snapshot.position_advancing
+        });
+        assert!(engine.seeked[2].abs_diff(millis(800)) < millis(10));
+        assert_eq!(engine.snapshot.seek_serial, 0);
+        engine.send(marker(None));
+        engine.wait_until("clear marker", |e| e.snapshot.playback_marker.is_none());
+        assert!(engine.errors.is_empty(), "{:?}", engine.errors);
+    }
+
+    #[test]
     fn scrub_supersedes_a_pending_seek_without_losing_its_serial() {
         let fixtures = Fixtures::new("scrub-seek");
         for flac in [false, true] {
@@ -8538,10 +8643,13 @@ mod engine_tests {
         assert_eq!(engine.snapshot.state, PlaybackState::Paused);
         assert_eq!(engine.snapshot.seek_serial, 0);
         let parked = engine.snapshot.position;
+        assert_eq!(engine.snapshot.playback_marker, Some(parked));
+        let cues = engine.seeked.len();
         engine.send(PlaybackCommand::Play);
         engine.wait_until("did not resume", |e| {
             e.snapshot.position > parked + millis(100)
         });
+        assert_eq!(engine.seeked.len(), cues);
         assert_eq!(engine.snapshot.track_token, token);
         assert!(engine.errors.is_empty(), "{:?}", engine.errors);
     }
@@ -8589,6 +8697,7 @@ mod engine_tests {
                 e.snapshot.position >= millis(100)
             });
             assert_eq!(engine.snapshot.scrub_id, 0);
+            assert_eq!(engine.snapshot.playback_marker, None);
             assert_eq!(engine.snapshot.scrub_travel, Duration::ZERO);
             assert!(engine.errors.is_empty(), "{:?}", engine.errors);
         }

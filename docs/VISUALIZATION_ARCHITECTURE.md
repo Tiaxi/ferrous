@@ -427,6 +427,13 @@ range, without waiting for the pan threshold. A rolling spectrogram shows
 playback history and accepts no scrub gestures. Scrubbing the waveform
 leaves that history alone until the final seek.
 
+The engine takes the [playback marker](SHORTCUTS.md#set-a-playback-marker)
+and the paused position from the same scrub progress sample. It handles
+Play/Pause in command order, so Space immediately after release can use
+the pending cue before the UI receives a paused snapshot. Subsequent plays
+return to the marker. Like the scrub cue, that jump takes no user seek serial.
+The marker belongs to the current play and is omitted from saved sessions.
+
 **Switching from centered to rolling** needs a whole view of history behind
 the playhead. A centered session can fill the missing left half. If the session
 followed a user-moved view, analysis restarts around the playhead instead.

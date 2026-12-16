@@ -13,6 +13,7 @@ QtObject {
     property int lastStateSaveRequestId: 0
     // Where the latest seek went, or -1 before any.
     property real lastSeekSeconds: -1
+    property int toggleCount: 0
     property real scrubStart: -1
     property real scrubRate: 0
     property int spectralPlotTag: 0

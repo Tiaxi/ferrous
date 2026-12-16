@@ -350,8 +350,6 @@ bool MprisController::canPause() const {
 }
 
 bool MprisController::canSeek() const {
-    // Play starts a stopped track from its beginning, so the bridge does not
-    // seek a stopped track.
     return m_bridge != nullptr
         && !m_bridge->currentTrackPath().trimmed().isEmpty()
         && m_bridge->durationSeconds() > 0.0
@@ -412,14 +410,9 @@ void MprisController::pause() {
 
 void MprisController::playPause() {
     logCommand(QStringLiteral("PlayPause"));
-    if (m_bridge == nullptr) {
-        return;
+    if (m_bridge != nullptr) {
+        m_bridge->togglePlayPause();
     }
-    if (normalizedPlaybackState(m_bridge) == QStringLiteral("Playing")) {
-        m_bridge->pause();
-        return;
-    }
-    m_bridge->play();
 }
 
 void MprisController::stop() {

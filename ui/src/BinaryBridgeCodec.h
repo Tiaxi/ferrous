@@ -279,6 +279,8 @@ enum CommandId : quint16 {
     CmdSetMoggMode = 101, // u64 track token, u8 automatic
     CmdSetChannelPan = 102, // u64 track token, u8 channel, i8 pan
     CmdResetChannelPans = 103, // u64 track token
+    CmdSetPlaybackMarker = 104, // u64 track token, optional f64 seconds (absent clears)
+    CmdTogglePlayPause = 105,
 };
 
 enum PlaylistSaveResult : quint8 {
@@ -441,6 +443,7 @@ struct DecodedPlayback {
     quint64 scrubId{0};
     // The scrub tail carries the id and signed source seconds per second.
     double scrubRate{0.0};
+    double playbackMarkerSeconds{-1.0};
     // Advances whenever a play starts, also when the same file plays again
     // or a stopped track plays again, which keeps its trackToken.
     quint64 playSerial{0};
@@ -994,6 +997,7 @@ QByteArray encodeCommandSelectAudioTrack(quint64 token, quint32 number);
 QByteArray encodeCommandStopAfterCurrent(quint64 playSerial, bool enabled);
 QByteArray encodeCommandF32(quint16 cmdId, float value);
 QByteArray encodeCommandF64(quint16 cmdId, double value);
+QByteArray encodePlaybackMarker(quint64 trackToken, double seconds);
 QByteArray encodeScrub(CommandId command, quint64 id, double rate = 0.0,
                        quint64 trackToken = 0, double origin = 0.0);
 // CmdSetSpectrogramViewAnchor: the u64 token of the track the view is of, a
