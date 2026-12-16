@@ -50,6 +50,7 @@ Item {
     property int viewerIconSize: root.uiPalette.toolIconSize
     property real readoutPointSize: root.uiPalette.smallPointSize
     // The viewer's own buttons, before Close.
+    property alias leadingControls: controls.leadingControls
     default property alias viewerControls: controls.viewerControls
 
     readonly property real padding: 4

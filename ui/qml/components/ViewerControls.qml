@@ -37,6 +37,8 @@ Item {
     // The readout's size: the small font's, or a title strip's own.
     property real readoutPointSize: root.uiPalette.smallPointSize
     property string closeButtonName: "viewerCloseButton"
+    // Optional controls before zoom, such as the channel mixer.
+    property alias leadingControls: leading.data
     // The viewer's own button before Close, if it has one.
     default property alias viewerControls: viewerControlsRow.data
     // The zoom set off from the viewer's controls by a 1 px divider,
@@ -154,11 +156,28 @@ Item {
         color: root.plotColors ? root.plotColors.plotPlateEdge : root.uiPalette.seam
     }
 
-    // Its text 6 px from the issues' divider, as from a plate's edge.
+    Row {
+        id: leading
+        x: root._afterIssues
+        anchors.verticalCenter: parent.verticalCenter
+    }
+
+    readonly property real _beforeZoom: root._afterIssues
+        + (leading.implicitWidth > 0 ? leading.implicitWidth + 2 * root.dividerGap + 1 : 0)
+
+    Rectangle {
+        visible: leading.implicitWidth > 0
+        x: leading.x + leading.implicitWidth + root.dividerGap
+        y: root._dividerInset
+        width: 1
+        height: Math.max(0, root.height - 2 * root._dividerInset)
+        color: root.plotColors ? root.plotColors.plotPlateEdge : root.uiPalette.seam
+    }
+
     Components.FollowNotice {
         id: notice
         objectName: "viewerFollowNotice"
-        x: root.issuesShown ? root._afterIssues - root._dividerInset : 0
+        x: Math.max(0, root._beforeZoom - root._dividerInset)
         visible: root.noticeShown
         height: root.viewerButtonSize
         uiPalette: root.uiPalette
@@ -166,7 +185,7 @@ Item {
         pointSize: root.readoutPointSize
         // The extra modes leave less space for the notice in a narrow
         // fullscreen strip. Keep the buttons and the zoom readout anchored.
-        maximumTextWidth: root.availableWidth - root._afterIssues
+        maximumTextWidth: root.availableWidth - root._beforeZoom
             - (root.readoutShown ? readout.width + root.spacing : 0)
             - (root.resetShown ? resetButton.width : 0)
             - viewerControlsRow.implicitWidth - closeButton.width
@@ -184,8 +203,7 @@ Item {
         // Its text 6 px from the notice's or the issues' divider, as from
         // a plate's edge.
         x: root.noticeShown ? notice.x + notice.implicitWidth + root.platePadding
-            : root.issuesShown ? root._afterIssues - root._dividerInset
-            : 0
+            : Math.max(0, root._beforeZoom - root._dividerInset)
         leftPadding: 6 - root.platePadding
         visible: root.readoutShown
         height: root.viewerButtonSize
@@ -222,7 +240,7 @@ Item {
     readonly property bool _viewShown: root.readoutShown || root.noticeShown
     readonly property bool _zoomDivided: root.dividers && root._viewShown
     readonly property real _dividerInset: 6 - root.platePadding
-    readonly property real _afterZoom: !root._viewShown ? root._afterIssues
+    readonly property real _afterZoom: !root._viewShown ? root._beforeZoom
         : root._zoomDivided ? root._zoomEnd + 2 * root.dividerGap + 1
         : root._zoomEnd + root.spacing
 
