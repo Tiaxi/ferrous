@@ -115,7 +115,8 @@ Item {
     property real clickedPlay: -1
     property bool hitMarker: false
     function cancelClick() {
-        if (clickedPlay === bridge.currentPlaySerial)
+        // The viewer also accepts double-clicks outside the plot (meter).
+        if (pointer.active && clickedPlay === bridge.currentPlaySerial)
             bridge.setPlaybackMarker(previousMarker)
         resetGesture()
     }

@@ -4951,12 +4951,15 @@ void setSharedPosition(PlaybackClock &clock, double seconds, quint64 token = 0) 
 
 void TransportInputSmokeTest::plotScrubAfterFullscreenDoubleClick_data() {
     QTest::addColumn<int>("mode");
-    QTest::newRow("spectrogram") << 0;
-    QTest::newRow("waveform") << 1;
+    QTest::addColumn<bool>("onMeter");
+    QTest::newRow("spectrogram") << 0 << false;
+    QTest::newRow("waveform") << 1 << false;
+    QTest::newRow("level meter") << 1 << true;
 }
 
 void TransportInputSmokeTest::plotScrubAfterFullscreenDoubleClick() {
     QFETCH(int, mode);
+    QFETCH(bool, onMeter);
     PlaybackClock clock;
     LibraryTreeModel libraryModel;
     QQmlApplicationEngine engine;
@@ -4967,6 +4970,7 @@ void TransportInputSmokeTest::plotScrubAfterFullscreenDoubleClick() {
     auto *overlay = corner.window->findChild<QQuickItem *>(QStringLiteral("plotScrub"));
     QVERIFY(bridge && overlay);
     bridge->setProperty("viewerFullscreenMode", 1);
+    bridge->setProperty("showLevelMeter", onMeter);
     QVERIFY(shareClock(corner.window, clock, 2.0));
     auto *lane = qobject_cast<SpectrogramItem *>(overlay->property("plot").value<QObject *>());
     if (mode == 0) QVERIFY(lane && movedViewDrawn(corner.window, lane));
@@ -4983,7 +4987,14 @@ void TransportInputSmokeTest::plotScrubAfterFullscreenDoubleClick() {
     QTRY_COMPARE(corner.window->cursor().shape(), Qt::PointingHandCursor);
     QTest::mouseMove(corner.window, at(0.25));
     QTRY_COMPARE(corner.window->cursor().shape(), Qt::ArrowCursor);
-    QTest::mouseDClick(corner.window, Qt::LeftButton, Qt::NoModifier, at(0.25));
+    QPoint target = at(0.25);
+    if (onMeter) {
+        auto *meter = corner.window->findChild<QQuickItem *>(QStringLiteral("levelMeter"));
+        QVERIFY(meter && meter->isVisible());
+        target = sceneRectOf(meter).center().toPoint();
+        QVERIFY(target.x() > sceneRectOf(overlay).right());
+    }
+    QTest::mouseDClick(corner.window, Qt::LeftButton, Qt::NoModifier, target);
     auto *fullscreen = viewerWindowNamed(engine, QStringLiteral("spectrogramFullscreenWindow"));
     QVERIFY(fullscreen && QTest::qWaitForWindowActive(fullscreen));
     QTRY_COMPARE(overlay->window(), fullscreen);

@@ -1665,6 +1665,9 @@ impl GstPlaybackRuntime {
                         .or(self.seek_in_flight)
                         .map_or(self.snapshot.position, |seek| seek.position);
                     if target != position {
+                        // The cue supersedes any pending user seek without
+                        // reporting that it landed.
+                        self.snapshot.seek_serial = self.seek_requests;
                         self.park_at(position);
                     }
                 }
@@ -8538,7 +8541,7 @@ mod engine_tests {
     }
 
     #[test]
-    fn scrub_supersedes_a_pending_seek_without_losing_its_serial() {
+    fn scrub_and_marker_play_supersede_pending_seeks_without_losing_their_serials() {
         let fixtures = Fixtures::new("scrub-seek");
         for flac in [false, true] {
             let path = fixtures.wav_or_flac(flac, "seek", 6000);
@@ -8561,6 +8564,18 @@ mod engine_tests {
             assert_eq!(engine.runtime.snapshot.seek_serial, 1);
             assert_eq!(engine.runtime.snapshot.seek_landed_serial, 0);
             assert!(engine.runtime.snapshot.position.abs_diff(millis(1500)) < millis(50));
+
+            let r = &mut engine.runtime;
+            r.seek(millis(4000), 1);
+            assert!(r.seek_pending());
+            r.snapshot
+                .set_playback_marker(r.snapshot.track_token, Some(millis(2000)));
+            r.play_from_marker();
+            engine.wait_until("playing from marker", |r| {
+                !r.seek_pending() && r.snapshot.position_advancing
+            });
+            assert_eq!(engine.runtime.snapshot.seek_serial, 2);
+            assert_eq!(engine.runtime.snapshot.seek_landed_serial, 0);
         }
     }
 

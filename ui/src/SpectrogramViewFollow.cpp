@@ -103,6 +103,12 @@ void SpectrogramViewFollow::setGeometry(double spanSeconds, ViewFollow::Edge edg
             && edge.columns == m_edge.columns && edge.shownColumns == m_edge.shownColumns) {
             return;
         }
+        // Playback can cross a parked view. Zoom around the playhead
+        // where it is now, even if it has moved away from the marker.
+        if (m_state.mode == ViewFollow::Mode::Parked && m_spanSeconds > 0.0 && spanSeconds != m_spanSeconds) {
+            m_anchorFraction = (position - detachedLeftLocked()) / m_spanSeconds;
+            m_anchorSeconds = position;
+        }
         m_spanSeconds = spanSeconds;
         m_edge = edge;
         m_endSeconds = endSeconds;

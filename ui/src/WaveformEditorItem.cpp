@@ -533,7 +533,14 @@ void WaveformEditorItem::setZoomLevel(double value) {
         QMutexLocker lock(&m_stateMutex);
         value = std::clamp(value, 1.0, maximumZoomLevelLocked());
         if (std::abs(m_zoomLevel - value) < 0.0001) return;
-        settleFollowLocked(m_nowNs());
+        const qint64 nowNs = m_nowNs();
+        settleFollowLocked(nowNs);
+        if (m_follow == Follow::Parked) {
+            // Zoom around the current playhead as it crosses the view.
+            const auto [start, end] = visibleRangeLocked(nowNs);
+            m_glideFrom = displayedPositionSecondsLocked(nowNs);
+            m_glideFromFraction = (m_glideFrom - start) / (end - start);
+        }
         const bool previousSampleCurve = sampleCurveVisibleLocked();
         const bool previousSamplePoints = samplePointsVisibleLocked();
         const double previousPresentedZoom = m_presentedZoomLevel;

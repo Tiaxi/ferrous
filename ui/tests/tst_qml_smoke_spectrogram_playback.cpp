@@ -1183,6 +1183,17 @@ void SpectrogramPlaybackSmokeTest::markerPlayGlidesFromTheDrawnView() {
         time.advance(elapsed);
         checkView(2.0);
         report(marker + elapsed, false);
+        // Zoom around the paused playhead, which has left the marker.
+        const double paused = marker + elapsed;
+        const double expected = paused - (paused - 2.0) / 4.0;
+        wave.setZoomLevel(20.0);
+        spectrum.viewFollow()->setGeometry(1.0, {400, 400}, 20.0, false, paused);
+        const auto zoomed = spectrum.centeredViewLocked(paused, 400, 100, 1.0, 400.0);
+        QVERIFY(std::abs(zoomed.left / 400.0 - expected) <= 0.003);
+        QCOMPARE(wave.visibleRangeLocked().first, expected);
+        wave.setZoomLevel(5.0);
+        spectrum.viewFollow()->setGeometry(4.0, {400, 400}, 20.0, false, paused);
+        checkView(2.0);
         ++sample.markerPlaySerial;
         report(marker, true);
         time.advance(glideAt - marker);
