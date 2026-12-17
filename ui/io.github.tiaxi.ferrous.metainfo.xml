@@ -110,6 +110,25 @@
   <!-- scripts/bump-version.sh adds the new version here; the newest entry must
        match the version in Cargo.toml. -->
   <releases>
+    <release version="0.7.0" date="2026-12-17">
+      <description>
+        <p>
+          Click the waveform or a centered spectrogram to mark the start of
+          a passage without interrupting playback. Pause and press Play to
+          hear it again from the marker. Scrubbing also leaves a marker
+          where you release the mouse button.
+        </p>
+        <ul>
+          <li>Playback, library scan and tag errors now appear in the interface language</li>
+          <li>Ferrous checks for changes to tracks and cover art before saving your edits</li>
+          <li>Saving tags while paused keeps your place in the track</li>
+          <li>Waveforms load faster for FLAC and AC-3 tracks</li>
+          <li>Ferrous stays responsive when adding large collections to the queue</li>
+          <li>Mono tracks play through both speakers after a stereo track</li>
+          <li>Repeat and shuffle settings are saved even if you quit immediately</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.1" date="2026-12-14">
       <description>
         <p>
